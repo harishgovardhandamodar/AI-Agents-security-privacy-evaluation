@@ -3,3 +3,4 @@ examples/*/report.json
 .DS_Store
 logs/
 /data/
+/agents.json

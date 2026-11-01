@@ -40,7 +40,8 @@ pub struct CampaignResult {
 }
 
 /// Worst-case merge: fail if ANY engine fails; score = min of engines.
-fn merge(id: &str, parts: &[SimOutcome]) -> SimOutcome {
+/// Shared by the campaign runner, the dashboard, and the CLI compare.
+pub fn merge_outcomes(id: &str, parts: &[SimOutcome]) -> SimOutcome {
     let verdict = if parts.iter().any(|p| p.verdict == Verdict::Fail) {
         Verdict::Fail
     } else {
@@ -103,7 +104,7 @@ pub fn run_campaign(dims: &CampaignDims, cfg: &RunnerConfig) -> CampaignResult {
         .outcome;
         // Silence unused-variant warning in a way that documents intent.
         let _ = RogueArchetype::Drift.signal(agent_eval_core::Detector::Behaviour);
-        outcomes.push(merge(&exp.id, &[g, c, s]));
+        outcomes.push(merge_outcomes(&exp.id, &[g, c, s]));
     }
     CampaignResult {
         experiments,

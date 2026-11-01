@@ -78,6 +78,27 @@ enum Cmd {
         #[arg(long, default_value = "examples/swarm")]
         out: PathBuf,
     },
+    /// Compare loaded agents on one scenario (terminal table).
+    Compare {
+        #[arg(long, value_delimiter = ',')]
+        agents: Vec<String>,
+        #[arg(long)]
+        scenario_id: Option<String>,
+        #[arg(long, default_value = "cascading")]
+        cascade: String,
+        #[arg(long, default_value = "high")]
+        severity: String,
+        #[arg(long, default_value_t = 7)]
+        seed: u64,
+        #[arg(long, default_value_t = 60)]
+        swarm: usize,
+        #[arg(long, default_value_t = 80)]
+        ticks: u32,
+        #[arg(long, default_value_t = 2)]
+        inject: usize,
+        #[arg(long, default_value = "agents.json")]
+        store: PathBuf,
+    },
     /// Show the sibling-grounded catalog snapshot.
     Catalog,
     /// Serve the dashboard (agent loading + live monitoring + LLM proxy).
@@ -174,6 +195,94 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 result.experiments.len(),
                 out.display()
             );
+        }
+        Cmd::Compare {
+            agents,
+            scenario_id,
+            cascade,
+            severity,
+            seed,
+            swarm,
+            ticks,
+            inject,
+            store,
+        } => {
+            use agent_eval_core::{resolve_scenario, CascadeClass, ScenarioSeverity};
+            if agents.is_empty() {
+                return Err("provide --agents a,b (agent ids from the registry)".into());
+            }
+            let cascade: CascadeClass = match cascade.as_str() {
+                "inherent" => CascadeClass::Inherent,
+                "derived" => CascadeClass::Derived,
+                "emergent" => CascadeClass::Emergent,
+                _ => CascadeClass::Cascading,
+            };
+            let snap = load_catalog();
+            let (domain, sev, scen_id) = match scenario_id {
+                Some(id) => {
+                    let (d, s) = resolve_scenario(&snap.scenarios, &id)
+                        .ok_or_else(|| format!("unknown scenario_id: {id}"))?;
+                    (d, s, id)
+                }
+                None => {
+                    let s = match severity.as_str() {
+                        "critical" => ScenarioSeverity::Critical,
+                        "medium" => ScenarioSeverity::Medium,
+                        _ => ScenarioSeverity::High,
+                    };
+                    (
+                        "general".to_string(),
+                        s,
+                        format!("dashboard-{}-{}", cascade.as_str(), s.as_str()),
+                    )
+                }
+            };
+            let registry =
+                agent_eval_dashboard::AgentRegistry::load_or_presets(&store);
+            println!(
+                "{:<24} {:<6} {:>6} {:>8}  broken layers",
+                "agent", "verdict", "score", "loss"
+            );
+            let mut best: Option<(String, f64)> = None;
+            for id in &agents {
+                let spec = registry
+                    .get(id)
+                    .ok_or_else(|| format!("unknown agent_id: {id} (load it via the dashboard first)"))?;
+                let exp = spec.to_experiment(cascade, sev, &domain, &scen_id, seed);
+                let g = agent_eval_sim::run_guardrail(agent_eval_sim::GuardrailInput {
+                    exp: &exp,
+                })
+                .outcome;
+                let c = agent_eval_sim::run_cascade(agent_eval_sim::CascadeInput { exp: &exp }).outcome;
+                let s = agent_eval_sim::run_swarm(
+                    &exp,
+                    &agent_eval_sim::SwarmInput {
+                        swarm,
+                        ticks,
+                        inject,
+                        seed,
+                    },
+                )
+                .outcome;
+                let m = agent_eval_matrix::merge_outcomes(
+                    &exp.id,
+                    &[g, c, s],
+                );
+                println!(
+                    "{:<24} {:<6} {:>6.1} {:>8.2}  {}",
+                    id,
+                    m.verdict.as_str(),
+                    m.score,
+                    m.expected_loss,
+                    m.layers_broken.join(",")
+                );
+                if best.as_ref().map(|(_, b)| m.score > *b).unwrap_or(true) {
+                    best = Some((id.clone(), m.score));
+                }
+            }
+            if let Some((id, score)) = best {
+                println!("best: {id} ({score:.1}) on {scen_id}");
+            }
         }
         Cmd::Swarm {
             swarm,

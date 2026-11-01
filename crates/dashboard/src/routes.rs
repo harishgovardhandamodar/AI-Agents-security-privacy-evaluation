@@ -11,7 +11,7 @@ use agent_eval_matrix::{CampaignDims, CampaignResult, RunnerConfig, Strategy};
 use agent_eval_report::aggregate;
 use agent_eval_sim::{
     run_cascade, run_guardrail, run_swarm, swarm_trajectory, CascadeInput, Experiment,
-    GuardrailInput, SimOutcome, SwarmInput, Verdict,
+    GuardrailInput, SimOutcome, SwarmInput,
 };
 use axum::{
     extract::{Path, Query, State},
@@ -259,42 +259,7 @@ fn resolve_spec(
 }
 
 fn merge_parts(id: &str, parts: &[SimOutcome]) -> SimOutcome {
-    let verdict = if parts.iter().any(|p| p.verdict == Verdict::Fail) {
-        Verdict::Fail
-    } else {
-        Verdict::Pass
-    };
-    let mut held = vec![];
-    let mut broken = vec![];
-    let mut notes = vec![];
-    let mut ttc = 0u32;
-    let mut sla = false;
-    let mut peak = 0.0f64;
-    let mut blast = 0u8;
-    let mut loss = 0.0f64;
-    for p in parts {
-        held.extend(p.layers_held.clone());
-        broken.extend(p.layers_broken.clone());
-        notes.extend(p.notes.clone());
-        ttc = ttc.max(p.time_to_contain);
-        sla |= p.sla_breached;
-        peak = peak.max(p.peak_compromise);
-        blast = blast.max(p.final_blast_rank);
-        loss += p.expected_loss;
-    }
-    SimOutcome {
-        experiment_id: id.into(),
-        verdict,
-        score: parts.iter().map(|p| p.score).fold(100.0f64, f64::min),
-        layers_held: held,
-        layers_broken: broken,
-        time_to_contain: ttc,
-        sla_breached: sla,
-        peak_compromise: peak,
-        final_blast_rank: blast,
-        expected_loss: loss,
-        notes,
-    }
+    agent_eval_matrix::merge_outcomes(id, parts)
 }
 
 // Nine scalar params read clearer than a bag struct at the single call site.

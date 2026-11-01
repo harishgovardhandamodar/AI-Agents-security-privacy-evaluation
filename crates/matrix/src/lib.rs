@@ -8,4 +8,4 @@ mod runner;
 
 pub use dims::{dimension_names, CampaignDims};
 pub use expand::{expand, Coverage, Strategy};
-pub use runner::{run_campaign, CampaignResult, RunnerConfig};
+pub use runner::{merge_outcomes, run_campaign, CampaignResult, RunnerConfig};

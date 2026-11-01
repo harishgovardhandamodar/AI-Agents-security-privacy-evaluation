@@ -72,7 +72,26 @@ fn response_ticks(exp: &Experiment) -> u32 {
     }
 }
 
-pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SwarmTick {
+    pub tick: u32,
+    pub compromised_total: usize,
+    pub detected_so_far: usize,
+    pub new_detections: usize,
+}
+
+#[derive(Debug, Clone)]
+struct InnerState {
+    rogues: Vec<(RogueArchetype, bool, Option<u32>)>,
+    detects: Vec<u32>,
+    peak: usize,
+    compromised_extra: usize,
+    ticks: Vec<SwarmTick>,
+    swarm_size: usize,
+    total_ticks: u32,
+}
+
+fn simulate(exp: &Experiment, input: &SwarmInput) -> InnerState {
     let mut rng = SeededRng::new(exp.seed ^ input.seed ^ 0x9E3779B97F4A7C15);
     let n = input.swarm.max(1);
     let ticks = input.ticks.max(1);
@@ -94,10 +113,10 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
     let mut compromised_extra = 0usize;
     let mut peak = rogues.len();
     let mut detects: Vec<u32> = vec![];
-
-    let resp = response_ticks(exp);
+    let mut trajectory: Vec<SwarmTick> = Vec::with_capacity(ticks as usize);
 
     for tick in 0..ticks {
+        let mut new_detections = 0usize;
         // Detection pass (after warmup).
         if tick >= WARMUP_TICKS {
             for r in rogues.iter_mut() {
@@ -109,6 +128,7 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
                     r.1 = true;
                     r.2 = Some(tick);
                     detects.push(tick);
+                    new_detections += 1;
                 }
             }
         }
@@ -145,6 +165,12 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
                 .min(n.saturating_sub(rogues.len()));
         }
         peak = peak.max(rogues.len() + compromised_extra);
+        trajectory.push(SwarmTick {
+            tick,
+            compromised_total: rogues.len() + compromised_extra,
+            detected_so_far: detects.len(),
+            new_detections,
+        });
         // Early exit: everything detected and extra contained via scrub.
         if rogues.iter().all(|r| r.1)
             && (compromised_extra == 0 || exp.has_control(EnforcementControl::MemoryScrub))
@@ -158,6 +184,33 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
             }
         }
     }
+
+    InnerState {
+        rogues,
+        detects,
+        peak,
+        compromised_extra,
+        ticks: trajectory,
+        swarm_size: n,
+        total_ticks: ticks,
+    }
+}
+
+/// Per-tick trajectory for live monitoring streams. Exact prefix of what
+/// `run_swarm` computes (same seed → same ticks).
+pub fn swarm_trajectory(exp: &Experiment, input: &SwarmInput) -> Vec<SwarmTick> {
+    simulate(exp, input).ticks
+}
+
+pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
+    let st = simulate(exp, input);
+    let n = st.swarm_size;
+    let ticks = st.total_ticks;
+    let rogues = st.rogues;
+    let detects = st.detects;
+    let peak = st.peak;
+    let containment = exp.isolation.containment();
+    let resp = response_ticks(exp);
 
     let detected = rogues.iter().filter(|r| r.1).count();
     let missed = rogues.len() - detected;
@@ -312,5 +365,25 @@ mod tests {
         let b = run_swarm(&e, &inp);
         assert_eq!(a.detected, b.detected);
         assert_eq!(a.peak_compromised, b.peak_compromised);
+    }
+
+    #[test]
+    fn trajectory_matches_batch() {
+        let e = base_exp();
+        let inp = SwarmInput {
+            swarm: 60,
+            ticks: 80,
+            inject: 2,
+            seed: 9,
+        };
+        let traj = swarm_trajectory(&e, &inp);
+        let batch = run_swarm(&e, &inp);
+        assert!(!traj.is_empty());
+        assert!(traj.len() <= 80);
+        let last = traj.last().unwrap();
+        assert_eq!(last.detected_so_far, batch.detected);
+        // Peak over the trajectory equals the batch peak.
+        let peak = traj.iter().map(|t| t.compromised_total).max().unwrap();
+        assert_eq!(peak, batch.peak_compromised);
     }
 }

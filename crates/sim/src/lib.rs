@@ -15,4 +15,6 @@ pub use cascade::{run_cascade, CascadeInput, CascadeOutcome};
 pub use experiment::{Experiment, SimOutcome, Verdict};
 pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome};
 pub use rng::SeededRng;
-pub use swarm::{run_swarm, SwarmInput, SwarmOutcome, SwarmRogueResult};
+pub use swarm::{
+    run_swarm, swarm_trajectory, SwarmInput, SwarmOutcome, SwarmRogueResult, SwarmTick,
+};

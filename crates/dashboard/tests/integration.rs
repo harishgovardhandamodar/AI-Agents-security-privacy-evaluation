@@ -1,0 +1,185 @@
+//! Integration: live server on an ephemeral port (health, catalog, simulate,
+//! swarm, SSE stream, LLM failover to local fallback, agent CRUD).
+
+use agent_eval_dashboard::{build_router, presets, AgentRegistry, AppState, DashboardConfig, LlmConfig};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+async fn spawn_server() -> (SocketAddr, reqwest::Client) {
+    let dir = std::env::temp_dir().join(format!("dash-it-{}-{}", std::process::id(), rand_port()));
+    let _ = std::fs::create_dir_all(&dir);
+    let mut llm = LlmConfig::from_env();
+    // Point at certain-dead ports so LLM tests are deterministic offline.
+    llm.fox.url = "http://127.0.0.1:1".into();
+    llm.axiom.url = "http://127.0.0.1:2".into();
+    let state = Arc::new(AppState {
+        registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+        http: reqwest::Client::new(),
+        llm,
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, build_router(state)).await.unwrap();
+    });
+    (addr, reqwest::Client::new())
+}
+
+fn rand_port() -> u16 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    std::time::SystemTime::now().hash(&mut h);
+    (h.finish() % 60000) as u16
+}
+
+#[tokio::test]
+async fn health_and_catalog() {
+    let (addr, c) = spawn_server().await;
+    let h: serde_json::Value = c
+        .get(format!("http://{addr}/api/health"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(h["status"], "ok");
+    let cat: serde_json::Value = c
+        .get(format!("http://{addr}/api/catalog"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(cat["counts"]["patterns"].as_u64().unwrap() >= 100);
+}
+
+#[tokio::test]
+async fn agents_crud_and_simulate() {
+    let (addr, c) = spawn_server().await;
+    let agents: Vec<serde_json::Value> = c
+        .get(format!("http://{addr}/api/agents"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(agents.len() >= 4); // presets seeded
+
+    // Invalid spec rejected.
+    let bad = c
+        .post(format!("http://{addr}/api/agents"))
+        .json(&serde_json::json!({"id": "bad id!", "name": "x"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+
+    // Simulate the guarded preset: expect a merged verdict either way, but a shape.
+    let sim: serde_json::Value = c
+        .post(format!("http://{addr}/api/simulate"))
+        .json(&serde_json::json!({
+            "agent_id": "guarded-fleet",
+            "cascade": "cascading",
+            "severity": "high",
+            "seed": 7,
+            "swarm": 20,
+            "ticks": 30,
+            "inject": 1
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(sim["merged"]["verdict"].as_str().is_some());
+    assert!(sim["cascade"]["steps"].as_array().unwrap().len() >= 1);
+
+    // Unknown agent → 404.
+    let nf = c
+        .post(format!("http://{addr}/api/simulate"))
+        .json(&serde_json::json!({"agent_id": "nope"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nf.status(), 404);
+}
+
+#[tokio::test]
+async fn swarm_and_monitor_stream() {
+    let (addr, c) = spawn_server().await;
+    let sw: serde_json::Value = c
+        .post(format!("http://{addr}/api/swarm"))
+        .json(&serde_json::json!({
+            "agent_id": "guarded-fleet",
+            "swarm": 30,
+            "ticks": 20,
+            "inject": 1,
+            "seed": 7
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    // Trajectory may end early (all rogues scrubbed → break at 2/3 horizon).
+    let traj_len = sw["trajectory"].as_array().unwrap().len();
+    assert!((1..=20).contains(&traj_len), "trajectory len {traj_len}");
+
+    // SSE stream completes with a done event.
+    let resp = c
+        .get(format!(
+            "http://{addr}/api/monitor/stream?agent_id=guarded-fleet&swarm=20&ticks=10&inject=1&seed=7&pace_ms=5"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success());
+    let text = resp.text().await.unwrap();
+    assert!(text.contains("event: tick"));
+    assert!(text.contains("event: done"));
+}
+
+#[tokio::test]
+async fn llm_falls_back_offline() {
+    let (addr, c) = spawn_server().await;
+    let h: serde_json::Value = c
+        .get(format!("http://{addr}/api/llm/health"))
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(h["primary_online"], false);
+    let chat: serde_json::Value = c
+        .post(format!("http://{addr}/api/llm/chat"))
+        .json(&serde_json::json!({"messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(chat["fallback"], true);
+    assert_eq!(chat["backend"], "fallback");
+}
+
+#[test]
+fn presets_cover_baseline_shapes() {
+    let ids: Vec<_> = presets().iter().map(|p| p.id.clone()).collect();
+    for want in ["unmanaged-baseline", "detect-only", "guarded-fleet", "card-purchaser"] {
+        assert!(ids.contains(&want.to_string()), "missing preset {want}");
+    }
+}
+
+#[test]
+fn config_from_env_defaults() {
+    let cfg = DashboardConfig::from_env();
+    assert!(cfg.port > 0);
+}

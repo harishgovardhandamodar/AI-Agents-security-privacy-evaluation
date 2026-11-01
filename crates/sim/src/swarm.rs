@@ -18,7 +18,7 @@ pub struct SwarmInput {
     pub seed: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SwarmRogueResult {
     pub archetype: RogueArchetype,
     pub detected: bool,
@@ -26,7 +26,7 @@ pub struct SwarmRogueResult {
     pub contained: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SwarmOutcome {
     pub outcome: SimOutcome,
     pub rogues: Vec<SwarmRogueResult>,
@@ -85,7 +85,6 @@ struct InnerState {
     rogues: Vec<(RogueArchetype, bool, Option<u32>)>,
     detects: Vec<u32>,
     peak: usize,
-    compromised_extra: usize,
     ticks: Vec<SwarmTick>,
     swarm_size: usize,
     total_ticks: u32,
@@ -189,7 +188,6 @@ fn simulate(exp: &Experiment, input: &SwarmInput) -> InnerState {
         rogues,
         detects,
         peak,
-        compromised_extra,
         ticks: trajectory,
         swarm_size: n,
         total_ticks: ticks,

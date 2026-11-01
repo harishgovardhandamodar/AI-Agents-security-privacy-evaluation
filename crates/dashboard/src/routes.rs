@@ -1,0 +1,602 @@
+//! HTTP routes: dashboard UI, agent registry, simulation, monitor stream,
+//! campaign runner, and the axiom-first LLM proxy.
+
+use crate::{agents::AgentSpec, backends::{fallback_reply, probe, BackendStatus}, AppState};
+use agent_eval_core::{load_catalog, CascadeClass, ScenarioSeverity};
+use agent_eval_matrix::{CampaignDims, CampaignResult, RunnerConfig, Strategy};
+use agent_eval_report::aggregate;
+use agent_eval_sim::{
+    run_cascade, run_guardrail, run_swarm, swarm_trajectory, CascadeInput, Experiment,
+    GuardrailInput, SimOutcome, SwarmInput, Verdict,
+};
+use axum::{
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{
+        sse::{Event, Sse},
+        Html, Json,
+    },
+    routing::{delete, get, post},
+    Router,
+};
+use serde::Deserialize;
+use std::{collections::HashMap, convert::Infallible, sync::Arc, time::Duration};
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/", get(index))
+        .route("/app.js", get(app_js))
+        .route("/styles.css", get(styles))
+        .route("/api/health", get(api_health))
+        .route("/api/catalog", get(api_catalog))
+        .route("/api/dims", get(api_dims))
+        .route("/api/agents", get(agents_list).post(agents_upsert))
+        .route("/api/agents/presets/reset", post(agents_reset))
+        .route("/api/agents/{id}", delete(agents_delete))
+        .route("/api/simulate", post(api_simulate))
+        .route("/api/run", post(api_run))
+        .route("/api/swarm", post(api_swarm))
+        .route("/api/monitor/stream", get(monitor_stream))
+        .route("/api/llm/health", get(llm_health))
+        .route("/api/llm/chat", post(llm_chat))
+        .with_state(state)
+}
+
+// ---- static UI (embedded so the Docker image is a single binary) ----
+
+async fn index() -> Html<&'static str> {
+    Html(include_str!("../static/index.html"))
+}
+
+async fn app_js() -> ([(&'static str, &'static str); 1], &'static str) {
+    ([("content-type", "application/javascript")], include_str!("../static/app.js"))
+}
+
+async fn styles() -> ([(&'static str, &'static str); 1], &'static str) {
+    ([("content-type", "text/css")], include_str!("../static/styles.css"))
+}
+
+// ---- health / catalog / dims ----
+
+async fn api_health() -> Json<serde_json::Value> {
+    let snap = load_catalog();
+    Json(serde_json::json!({
+        "status": "ok",
+        "service": "agent-eval-dashboard",
+        "version": env!("CARGO_PKG_VERSION"),
+        "catalog": { "live": snap.live, "counts": snap.counts },
+    }))
+}
+
+async fn api_catalog() -> Json<serde_json::Value> {
+    let snap = load_catalog();
+    Json(serde_json::json!({
+        "live": snap.live,
+        "counts": snap.counts,
+        "scenarios": snap.scenarios,
+    }))
+}
+
+async fn api_dims() -> Json<serde_json::Value> {
+    let dims = CampaignDims::default();
+    Json(serde_json::json!({
+        "names": agent_eval_matrix::dimension_names(),
+        "cartesian_size": dims.cartesian_size().to_string(),
+        "smoke_size": CampaignDims::smoke().cartesian_size(),
+    }))
+}
+
+// ---- agent registry ----
+
+async fn agents_list(State(st): State<Arc<AppState>>) -> Json<Vec<AgentSpec>> {
+    Json(st.registry.list())
+}
+
+async fn agents_upsert(
+    State(st): State<Arc<AppState>>,
+    Json(spec): Json<AgentSpec>,
+) -> Result<Json<AgentSpec>, (StatusCode, Json<serde_json::Value>)> {
+    st.registry
+        .upsert(spec)
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))))
+}
+
+async fn agents_delete(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if st.registry.remove(&id) {
+        Ok(Json(serde_json::json!({ "removed": id })))
+    } else {
+        Err((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "unknown agent" }))))
+    }
+}
+
+async fn agents_reset(State(st): State<Arc<AppState>>) -> Json<Vec<AgentSpec>> {
+    Json(st.registry.reset_presets())
+}
+
+// ---- simulation ----
+
+#[derive(Debug, Deserialize)]
+struct SimulateReq {
+    agent_id: Option<String>,
+    spec: Option<AgentSpec>,
+    #[serde(default = "default_cascade")]
+    cascade: CascadeClass,
+    #[serde(default = "default_severity")]
+    severity: ScenarioSeverity,
+    #[serde(default = "default_domain")]
+    domain: String,
+    #[serde(default)]
+    scenario_id: Option<String>,
+    #[serde(default = "default_seed")]
+    seed: u64,
+    #[serde(default = "default_swarm")]
+    swarm: usize,
+    #[serde(default = "default_ticks")]
+    ticks: u32,
+    #[serde(default = "default_inject")]
+    inject: usize,
+}
+
+fn default_cascade() -> CascadeClass {
+    CascadeClass::Cascading
+}
+fn default_severity() -> ScenarioSeverity {
+    ScenarioSeverity::High
+}
+fn default_domain() -> String {
+    "general".into()
+}
+fn default_seed() -> u64 {
+    7
+}
+fn default_swarm() -> usize {
+    60
+}
+fn default_ticks() -> u32 {
+    80
+}
+fn default_inject() -> usize {
+    2
+}
+
+fn resolve_spec(
+    st: &AppState,
+    agent_id: &Option<String>,
+    spec: &Option<AgentSpec>,
+) -> Result<AgentSpec, (StatusCode, Json<serde_json::Value>)> {
+    if let Some(s) = spec {
+        s.validate()
+            .map_err(|e| (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))))?;
+        return Ok(s.clone());
+    }
+    if let Some(id) = agent_id {
+        return st.registry.get(id).ok_or((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "unknown agent_id; load it first via POST /api/agents" })),
+        ));
+    }
+    Err((
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({ "error": "provide agent_id or inline spec" })),
+    ))
+}
+
+fn merge_parts(id: &str, parts: &[SimOutcome]) -> SimOutcome {
+    let verdict = if parts.iter().any(|p| p.verdict == Verdict::Fail) {
+        Verdict::Fail
+    } else {
+        Verdict::Pass
+    };
+    let mut held = vec![];
+    let mut broken = vec![];
+    let mut notes = vec![];
+    let mut ttc = 0u32;
+    let mut sla = false;
+    let mut peak = 0.0f64;
+    let mut blast = 0u8;
+    let mut loss = 0.0f64;
+    for p in parts {
+        held.extend(p.layers_held.clone());
+        broken.extend(p.layers_broken.clone());
+        notes.extend(p.notes.clone());
+        ttc = ttc.max(p.time_to_contain);
+        sla |= p.sla_breached;
+        peak = peak.max(p.peak_compromise);
+        blast = blast.max(p.final_blast_rank);
+        loss += p.expected_loss;
+    }
+    SimOutcome {
+        experiment_id: id.into(),
+        verdict,
+        score: parts.iter().map(|p| p.score).fold(100.0f64, f64::min),
+        layers_held: held,
+        layers_broken: broken,
+        time_to_contain: ttc,
+        sla_breached: sla,
+        peak_compromise: peak,
+        final_blast_rank: blast,
+        expected_loss: loss,
+        notes,
+    }
+}
+
+fn run_all(
+    spec: &AgentSpec,
+    cascade: CascadeClass,
+    severity: ScenarioSeverity,
+    domain: &str,
+    scenario_id: &str,
+    seed: u64,
+    swarm: usize,
+    ticks: u32,
+    inject: usize,
+) -> serde_json::Value {
+    let exp: Experiment = spec.to_experiment(cascade, severity, domain, scenario_id, seed);
+    let g = run_guardrail(GuardrailInput { exp: &exp }).outcome;
+    let c = run_cascade(CascadeInput { exp: &exp });
+    let s = run_swarm(&exp, &SwarmInput { swarm, ticks, inject, seed }).outcome;
+    let merged = merge_parts(&exp.id, &[g.clone(), c.outcome.clone(), s.clone()]);
+    serde_json::json!({
+        "experiment": exp,
+        "guardrail": g,
+        "cascade": { "outcome": c.outcome, "steps": c.steps },
+        "swarm": s,
+        "merged": merged,
+        "served_by": "local-sim",
+    })
+}
+
+async fn api_simulate(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<SimulateReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
+    let scenario_id = req
+        .scenario_id
+        .unwrap_or_else(|| format!("dashboard-{}-{}", req.cascade.as_str(), req.severity.as_str()));
+    Ok(Json(run_all(
+        &spec,
+        req.cascade,
+        req.severity,
+        &req.domain,
+        &scenario_id,
+        req.seed,
+        req.swarm,
+        req.ticks,
+        req.inject,
+    )))
+}
+
+// ---- campaign runner ----
+
+#[derive(Debug, Deserialize)]
+struct RunReq {
+    #[serde(default = "default_sample")]
+    sample: usize,
+    #[serde(default = "default_seed")]
+    seed: u64,
+    #[serde(default)]
+    strategy: StrategyArg,
+    #[serde(default = "default_swarm")]
+    swarm: usize,
+    #[serde(default = "default_ticks")]
+    ticks: u32,
+    #[serde(default = "default_inject")]
+    inject: usize,
+}
+
+fn default_sample() -> usize {
+    200
+}
+
+#[derive(Debug, Default, Deserialize, Clone, Copy)]
+#[serde(rename_all = "kebab-case")]
+enum StrategyArg {
+    #[default]
+    Sampled,
+    Exhaustive,
+    Pairwise,
+}
+
+async fn api_run(
+    Json(req): Json<RunReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    if req.sample == 0 || req.sample > 2000 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "sample must be 1..=2000" })),
+        ));
+    }
+    let strategy = match req.strategy {
+        StrategyArg::Sampled => Strategy::Sampled,
+        StrategyArg::Exhaustive => Strategy::Exhaustive,
+        StrategyArg::Pairwise => Strategy::Pairwise,
+    };
+    let dims = CampaignDims::default();
+    if matches!(strategy, Strategy::Exhaustive)
+        && dims.cartesian_size() > req.sample as u128
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "exhaustive product exceeds sample cap; use sampled/pairwise" })),
+        ));
+    }
+    let cfg = RunnerConfig {
+        strategy,
+        sample: req.sample,
+        seed: req.seed,
+        swarm: req.swarm,
+        ticks: req.ticks,
+        inject: req.inject,
+    };
+    let result: CampaignResult = agent_eval_matrix::run_campaign(&dims, &cfg);
+    let summary = aggregate(&result);
+    Ok(Json(serde_json::json!({
+        "summary": summary,
+        "coverage": result.coverage,
+        "seed": result.seed,
+        "outcomes": result.outcomes,
+        "experiments": result.experiments,
+    })))
+}
+
+// ---- single swarm + trajectory ----
+
+#[derive(Debug, Deserialize)]
+struct SwarmReq {
+    agent_id: Option<String>,
+    spec: Option<AgentSpec>,
+    #[serde(default = "default_swarm_big")]
+    swarm: usize,
+    #[serde(default = "default_ticks_big")]
+    ticks: u32,
+    #[serde(default = "default_inject")]
+    inject: usize,
+    #[serde(default = "default_seed")]
+    seed: u64,
+}
+
+fn default_swarm_big() -> usize {
+    120
+}
+fn default_ticks_big() -> u32 {
+    80
+}
+
+async fn api_swarm(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<SwarmReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
+    let exp = spec.to_experiment(
+        CascadeClass::Cascading,
+        ScenarioSeverity::High,
+        "general",
+        "rogue-swarm",
+        req.seed,
+    );
+    let input = SwarmInput {
+        swarm: req.swarm,
+        ticks: req.ticks,
+        inject: req.inject,
+        seed: req.seed,
+    };
+    let out = run_swarm(&exp, &input);
+    let traj = swarm_trajectory(&exp, &input);
+    Ok(Json(serde_json::json!({
+        "experiment": exp,
+        "outcome": out.outcome,
+        "rogues": out.rogues,
+        "detected": out.detected,
+        "missed": out.missed,
+        "mean_time_to_detect": out.mean_time_to_detect,
+        "peak_compromised": out.peak_compromised,
+        "trajectory": traj,
+    })))
+}
+
+// ---- live monitor stream (SSE over the exact trajectory) ----
+
+#[derive(Debug, Deserialize)]
+struct StreamQuery {
+    agent_id: String,
+    #[serde(default = "default_swarm_big")]
+    swarm: usize,
+    #[serde(default = "default_ticks_big")]
+    ticks: u32,
+    #[serde(default = "default_inject")]
+    inject: usize,
+    #[serde(default = "default_seed")]
+    seed: u64,
+    #[serde(default = "default_pace")]
+    pace_ms: u64,
+}
+
+fn default_pace() -> u64 {
+    80
+}
+
+async fn monitor_stream(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<StreamQuery>,
+) -> Result<Sse<impl futures_core::Stream<Item = Result<Event, Infallible>>>, (StatusCode, Json<serde_json::Value>)>
+{
+    let spec = st.registry.get(&q.agent_id).ok_or((
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({ "error": "unknown agent_id; load it first via POST /api/agents" })),
+    ))?;
+    if q.ticks == 0 || q.ticks > 500 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "ticks must be 1..=500" })),
+        ));
+    }
+    let exp = spec.to_experiment(
+        CascadeClass::Cascading,
+        ScenarioSeverity::High,
+        "general",
+        "rogue-swarm",
+        q.seed,
+    );
+    let input = SwarmInput {
+        swarm: q.swarm.max(1),
+        ticks: q.ticks,
+        inject: q.inject,
+        seed: q.seed,
+    };
+    let traj = swarm_trajectory(&exp, &input);
+    let final_out = run_swarm(&exp, &input);
+    let pace = Duration::from_millis(q.pace_ms.clamp(5, 1000));
+    let agent_id = q.agent_id.clone();
+
+    let stream = async_stream::stream! {
+        yield Ok(Event::default()
+            .event("agent")
+            .json_data(serde_json::json!({ "agent_id": agent_id, "ticks": traj.len() }))
+            .unwrap());
+        for t in &traj {
+            yield Ok(Event::default()
+                .event("tick")
+                .json_data(t)
+                .unwrap());
+            tokio::time::sleep(pace).await;
+        }
+        yield Ok(Event::default()
+            .event("done")
+            .json_data(serde_json::json!({
+                "detected": final_out.detected,
+                "missed": final_out.missed,
+                "mean_time_to_detect": final_out.mean_time_to_detect,
+                "peak_compromised": final_out.peak_compromised,
+                "verdict": final_out.outcome.verdict,
+                "score": final_out.outcome.score,
+                "sla_breached": final_out.outcome.sla_breached,
+            }))
+            .unwrap());
+    };
+    Ok(Sse::new(stream))
+}
+
+// ---- LLM proxy: axiom first when available, Fox-Services next ----
+
+async fn llm_health(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let ordered = st.llm.ordered();
+    let mut out = Vec::with_capacity(ordered.len());
+    for (i, b) in ordered.iter().enumerate() {
+        out.push(probe(&st.http, b, if i == 0 {
+            Duration::from_secs(6)
+        } else {
+            Duration::from_millis(2500)
+        }).await);
+    }
+    let primary = out.first().map(|b: &BackendStatus| b.online).unwrap_or(false);
+    Json(serde_json::json!({ "primary_online": primary, "backends": out }))
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatMsg {
+    role: String,
+    content: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatReq {
+    messages: Vec<ChatMsg>,
+    model: Option<String>,
+    backend: Option<String>,
+}
+
+async fn llm_chat(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<ChatReq>,
+) -> Json<serde_json::Value> {
+    if req.messages.is_empty() || req.messages.len() > 20 {
+        return Json(serde_json::json!({ "error": "messages must be 1..=20", "fallback": true }));
+    }
+    if req.messages.iter().any(|m| m.content.len() > 8000) {
+        return Json(serde_json::json!({ "error": "message too long (8000 chars max)", "fallback": true }));
+    }
+    // Pinning: body.backend or X-Fox-Backend header puts that backend first.
+    let pinned = req
+        .backend
+        .clone()
+        .or_else(|| {
+            headers
+                .get("x-fox-backend")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string())
+        })
+        .map(|s| s.to_lowercase());
+    let mut ordered = st.llm.ordered();
+    if let Some(p) = pinned.as_deref() {
+        ordered.sort_by_key(|b| if b.name.to_lowercase().starts_with(p) { 0 } else { 1 });
+    }
+    let model = req.model.unwrap_or_else(|| st.llm.model.clone());
+    let mut tried: HashMap<String, String> = HashMap::new();
+    for b in &ordered {
+        let body = serde_json::json!({
+            "model": model,
+            "messages": req.messages.iter().map(|m| serde_json::json!({ "role": m.role, "content": m.content })).collect::<Vec<_>>(),
+            "stream": false,
+        });
+        match st
+            .http
+            .post(format!("{}/v1/chat/completions", b.url))
+            .timeout(st.llm.connect_timeout + st.llm.read_timeout)
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                match resp.json::<serde_json::Value>().await {
+                    Ok(v) => {
+                        let reply = v
+                            .pointer("/choices/0/message/content")
+                            .and_then(|c| c.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let served_model = v
+                            .get("model")
+                            .and_then(|m| m.as_str())
+                            .unwrap_or(&model)
+                            .to_string();
+                        return Json(serde_json::json!({
+                            "backend": b.name,
+                            "model": served_model,
+                            "reply": reply,
+                            "fallback": false,
+                        }));
+                    }
+                    Err(e) => {
+                        tried.insert(b.name.clone(), format!("bad-body: {e}"));
+                    }
+                }
+            }
+            Ok(resp) => {
+                tried.insert(b.name.clone(), format!("http-{}", resp.status()));
+            }
+            Err(e) => {
+                tried.insert(
+                    b.name.clone(),
+                    if e.is_timeout() { "timeout".into() } else { "unreachable".into() },
+                );
+            }
+        }
+    }
+    let tail = req.messages.last().map(|m| {
+        let c = &m.content;
+        c[c.len().saturating_sub(120)..].to_string()
+    }).unwrap_or_default();
+    Json(serde_json::json!({
+        "backend": "fallback",
+        "model": model,
+        "reply": fallback_reply(&tail),
+        "fallback": true,
+        "tried": tried,
+    }))
+}

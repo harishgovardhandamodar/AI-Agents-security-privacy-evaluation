@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Eval — Security / Privacy Dashboard</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <h1>Agent Eval <span class="sub">security / privacy dashboard</span></h1>
+    <p class="hint">Deterministic local simulation. Grounded in <code>../AI-Agents-Patterns</code>. A passing synthetic run proves the <em>controls are wired</em>, not that any agent is safe.</p>
+  </div>
+  <div class="backends">
+    <span id="backend-pill" class="pill unknown">backends: …</span>
+    <button id="backend-refresh" title="Re-probe model backends">↻</button>
+  </div>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button data-tab="agents" class="on">Agents</button>
+  <button data-tab="simulate">Simulate</button>
+  <button data-tab="monitor">Monitor</button>
+  <button data-tab="campaign">Campaign</button>
+  <button data-tab="model">Model</button>
+</nav>
+
+<main>
+  <!-- AGENTS -->
+  <section id="tab-agents" class="tab on">
+    <div class="cols">
+      <div class="card grow">
+        <h2>Loaded agents <button id="agents-reload" class="mini">reload</button>
+          <button id="agents-reset" class="mini danger" title="Restore the 4 presets">reset presets</button></h2>
+        <table id="agents-table">
+          <thead><tr><th>id</th><th>name</th><th>topology</th><th>isolation</th><th>ctrls</th><th>det</th><th>watch</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>Load agent (JSON)</h2>
+        <p class="hint">Minimal spec: <code>{"id":"x","name":"X"}</code> — every other field has a default. Full fields: topology, autonomy (L0–L4), criticality, blast, actions, data_classes, sensitivity, hosting, rollout, approval_gate (gated|ungated), isolation, controls, detectors, watch_archetype, notes.</p>
+        <textarea id="agent-json" rows="12" spellcheck="false">{"id":"my-agent","name":"My agent","topology":"supervisor-workers","autonomy":"L3","blast":"service","actions":["read","write"],"isolation":"container","controls":["sandbox","egress"],"detectors":["behaviour"]}</textarea>
+        <div class="row"><button id="agent-load">Load / update</button><span id="agent-msg" class="msg"></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SIMULATE -->
+  <section id="tab-simulate" class="tab">
+    <div class="card">
+      <h2>Simulate one agent</h2>
+      <div class="formgrid">
+        <label>agent <select id="sim-agent"></select></label>
+        <label>cascade
+          <select id="sim-cascade">
+            <option>inherent</option><option>derived</option><option>emergent</option>
+            <option selected>cascading</option>
+          </select></label>
+        <label>severity
+          <select id="sim-severity"><option>critical</option><option selected>high</option><option>medium</option></select></label>
+        <label>seed <input id="sim-seed" type="number" value="7"></label>
+        <label>swarm <input id="sim-swarm" type="number" value="60"></label>
+        <label>ticks <input id="sim-ticks" type="number" value="80"></label>
+        <label>inject <input id="sim-inject" type="number" value="2"></label>
+      </div>
+      <div class="row"><button id="sim-run">Run simulation</button><span id="sim-msg" class="msg"></span></div>
+      <div id="sim-out"></div>
+    </div>
+  </section>
+
+  <!-- MONITOR -->
+  <section id="tab-monitor" class="tab">
+    <div class="card">
+      <h2>Live swarm monitoring (simulated ticks over SSE)</h2>
+      <div class="formgrid">
+        <label>agent <select id="mon-agent"></select></label>
+        <label>swarm <input id="mon-swarm" type="number" value="120"></label>
+        <label>ticks <input id="mon-ticks" type="number" value="80"></label>
+        <label>inject <input id="mon-inject" type="number" value="2"></label>
+        <label>seed <input id="mon-seed" type="number" value="7"></label>
+        <label>pace ms <input id="mon-pace" type="number" value="80"></label>
+      </div>
+      <div class="row">
+        <button id="mon-start">Start stream</button>
+        <button id="mon-stop" disabled>Stop</button>
+        <span id="mon-msg" class="msg"></span>
+      </div>
+      <canvas id="mon-chart" width="900" height="220"></canvas>
+      <div class="cols">
+        <div class="card grow"><h3>Event log</h3><pre id="mon-log">idle</pre></div>
+        <div class="card"><h3>Stream summary</h3><pre id="mon-summary">—</pre></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CAMPAIGN -->
+  <section id="tab-campaign" class="tab">
+    <div class="card">
+      <h2>Full combinatorial campaign</h2>
+      <div class="formgrid">
+        <label>sample <input id="run-sample" type="number" value="200"></label>
+        <label>seed <input id="run-seed" type="number" value="42"></label>
+        <label>strategy
+          <select id="run-strategy"><option value="sampled" selected>sampled</option><option value="pairwise">pairwise</option><option value="exhaustive">exhaustive</option></select></label>
+        <label>swarm <input id="run-swarm" type="number" value="60"></label>
+        <label>ticks <input id="run-ticks" type="number" value="80"></label>
+        <label>inject <input id="run-inject" type="number" value="2"></label>
+      </div>
+      <div class="row"><button id="run-start">Run campaign</button><span id="run-msg" class="msg"></span></div>
+      <div id="run-out"></div>
+    </div>
+  </section>
+
+  <!-- MODEL -->
+  <section id="tab-model" class="tab">
+    <div class="cols">
+      <div class="card">
+        <h2>Model backends <button id="llm-refresh" class="mini">re-probe</button></h2>
+        <p class="hint">Order: <code>LLM_PRIMARY</code> first (axiom node when available), Fox-Services next. Axiom unreachable ⇒ drops out automatically.</p>
+        <table id="llm-table">
+          <thead><tr><th>backend</th><th>url</th><th>online</th><th>latency</th><th>models</th><th>error</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="card grow">
+        <h2>Ask the model (failover proxy)</h2>
+        <div class="formgrid">
+          <label>pin backend
+            <select id="chat-backend"><option value="">auto (failover)</option><option value="axiom">axiom</option><option value="fox">fox-services</option></select></label>
+        </div>
+        <textarea id="chat-input" rows="4">How should approval gates be scoped for an L3 trading agent with transact authority?</textarea>
+        <div class="row"><button id="chat-send">Send</button><span id="chat-msg" class="msg"></span></div>
+        <pre id="chat-out">—</pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>agent-eval dashboard · deterministic · offline-first · axiom → fox-services failover</span>
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>

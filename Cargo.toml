@@ -6,6 +6,7 @@ members = [
   "crates/matrix",
   "crates/report",
   "crates/cli",
+  "crates/dashboard",
 ]
 default-members = ["crates/cli"]
 
@@ -25,3 +26,4 @@ agent-eval-core = { path = "crates/core" }
 agent-eval-sim = { path = "crates/sim" }
 agent-eval-matrix = { path = "crates/matrix" }
 agent-eval-report = { path = "crates/report" }
+agent-eval-dashboard = { path = "crates/dashboard" }

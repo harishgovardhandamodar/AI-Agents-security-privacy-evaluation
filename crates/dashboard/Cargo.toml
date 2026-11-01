@@ -1,0 +1,31 @@
+[package]
+name = "agent-eval-dashboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "agent-eval-dashboard"
+path = "src/main.rs"
+
+[lib]
+name = "agent_eval_dashboard"
+path = "src/lib.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+agent-eval-core = { workspace = true }
+agent-eval-sim = { workspace = true }
+agent-eval-matrix = { workspace = true }
+agent-eval-report = { workspace = true }
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+async-stream = "0.3"
+futures-core = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }

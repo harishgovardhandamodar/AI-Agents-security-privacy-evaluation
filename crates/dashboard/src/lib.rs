@@ -1,0 +1,77 @@
+//! Dashboard backend: agent registry, simulation APIs, live monitor streams,
+//! and the axiom-first / Fox-Services-fallback LLM proxy.
+//!
+//! Backend selection mirrors sibling `serve.py`: `LLM_PRIMARY` picks the
+//! primary (`axiom`, the GPU tailnet node, when available); the other backend
+//! is tried next. The dashboard always works with both backends down.
+
+mod agents;
+mod backends;
+mod routes;
+
+pub use agents::{presets, AgentRegistry, AgentSpec};
+pub use backends::{BackendStatus, LlmConfig};
+pub use routes::build_router;
+
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+
+/// Runtime state shared by all handlers.
+pub struct AppState {
+    pub registry: AgentRegistry,
+    pub http: reqwest::Client,
+    pub llm: LlmConfig,
+}
+
+impl AppState {
+    pub fn new(store: PathBuf, llm: LlmConfig) -> Self {
+        Self {
+            registry: AgentRegistry::load_or_presets(&store),
+            http: reqwest::Client::new(),
+            llm,
+        }
+    }
+}
+
+/// Server configuration, read from the environment (same names as sibling).
+#[derive(Debug, Clone)]
+pub struct DashboardConfig {
+    pub host: String,
+    pub port: u16,
+    pub store: PathBuf,
+    pub llm: LlmConfig,
+}
+
+impl DashboardConfig {
+    pub fn from_env() -> Self {
+        let llm = LlmConfig::from_env();
+        Self {
+            host: std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into()),
+            port: std::env::var("PORT")
+                .ok()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(8080),
+            store: std::env::var("AGENT_STORE")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| PathBuf::from("agents.json")),
+            llm,
+        }
+    }
+}
+
+/// Run the dashboard server until Ctrl-C.
+pub async fn serve(cfg: DashboardConfig) -> Result<(), Box<dyn std::error::Error>> {
+    let state = Arc::new(AppState::new(cfg.store.clone(), cfg.llm.clone()));
+    let app = build_router(state);
+    let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port).parse()?;
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    eprintln!(
+        "agent-eval dashboard on http://{} (axiom-first, fox-services fallback)",
+        listener.local_addr()?
+    );
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}

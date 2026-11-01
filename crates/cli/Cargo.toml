@@ -18,3 +18,5 @@ agent-eval-core = { workspace = true }
 agent-eval-sim = { workspace = true }
 agent-eval-matrix = { workspace = true }
 agent-eval-report = { workspace = true }
+agent-eval-dashboard = { workspace = true }
+tokio = { version = "1", features = ["rt", "rt-multi-thread"] }

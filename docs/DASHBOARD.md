@@ -1,0 +1,50 @@
+# Dashboard — load agents, simulate, monitor
+
+Single binary (`agent-eval-dashboard`, UI embedded — no static dir needed in
+the image), or via the CLI: `agent-eval serve --port 5176`.
+
+```bash
+cargo run -p agent-eval-dashboard -- --port 5176
+# or
+agent-eval serve --port 5176
+# docker
+docker compose up -d --build   # -> http://localhost:5176
+```
+
+Configuration is all environment (see `.env.example`); CLI flags override
+`HOST` / `PORT` / `AGENT_STORE`.
+
+## Pages
+
+| Tab | What it does |
+|---|---|
+| Agents | Load agent specs (JSON, validated), list/delete, reset the 4 presets (unmanaged-baseline, detect-only, guarded-fleet, card-purchaser). Registry persists to `AGENT_STORE` (`./data/agents.json` in compose). |
+| Simulate | Pick a loaded agent + cascade/severity → guardrail + cascade + swarm verdict, layers held/broken, propagation steps, SLA state. |
+| Monitor | Live tick stream (SSE) with compromised-vs-detected chart, detection event log, done summary (verdict, score, MTTD, peak, SLA). |
+| Campaign | Bounded combinatorial run (sample/seed/strategy) → summary, worst cells, per-dimension table. Cap: 2000 cells per request. |
+| Model | Backend health (axiom / fox-services), failover chat with backend pin. |
+
+## API
+
+| Endpoint | Method | Notes |
+|---|---|---|
+| `/api/health` | GET | liveness + catalog counts |
+| `/api/catalog` | GET | live sibling catalog or pinned fallback |
+| `/api/dims` | GET | dimension names + cartesian sizes |
+| `/api/agents` | GET/POST | list / load-or-update (validated) |
+| `/api/agents/presets/reset` | POST | restore the 4 presets |
+| `/api/agents/{id}` | DELETE | remove |
+| `/api/simulate` | POST | `{agent_id\|spec, cascade, severity, seed, swarm, ticks, inject}` |
+| `/api/run` | POST | `{sample≤2000, seed, strategy, swarm, ticks, inject}` |
+| `/api/swarm` | POST | single swarm + full trajectory |
+| `/api/monitor/stream?agent_id=…` | GET (SSE) | `agent` → `tick`* → `done` |
+| `/api/llm/health` | GET | per-backend probe (axiom first) |
+| `/api/llm/chat` | POST | `{messages≤20, model?, backend?}` + `X-Fox-Backend` pin; failover, deterministic local fallback |
+
+## Backend failover
+
+Order comes from `LLM_PRIMARY` (`axiom` default — the tailnet GPU node when
+reachable; `fox` flips it). Empty URLs drop out. Probes are fast-fail on the
+secondary (2.5 s) so the status pill settles quickly. Both down ⇒ chat
+returns `fallback: true` with a deterministic guardrail checklist, and every
+simulation endpoint keeps working (all sim math is local and seeded).

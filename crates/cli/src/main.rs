@@ -5,6 +5,7 @@
 //! agent-eval matrix --list-dims
 //! agent-eval run --sample 200 --seed 42 --out examples/demo
 //! agent-eval swarm --swarm 300 --ticks 120 --inject 3 --out examples/swarm
+//! agent-eval serve --port 5176   # dashboard: load agents, simulate, monitor
 //! ```
 use agent_eval_core::{
     load_catalog, AgentTopology, CascadeClass, Detector, EnforcementControl, IsolationLevel,
@@ -79,6 +80,15 @@ enum Cmd {
     },
     /// Show the sibling-grounded catalog snapshot.
     Catalog,
+    /// Serve the dashboard (agent loading + live monitoring + LLM proxy).
+    Serve {
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        port: Option<u16>,
+        #[arg(long)]
+        store: Option<PathBuf>,
+    },
     /// Show matrix dimensions + cartesian size.
     Matrix {
         #[arg(long)]
@@ -237,6 +247,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 result.experiments.len(),
                 out.display()
             );
+        }
+        Cmd::Serve { host, port, store } => {
+            let mut cfg = agent_eval_dashboard::DashboardConfig::from_env();
+            if let Some(h) = host {
+                cfg.host = h;
+            }
+            if let Some(p) = port {
+                cfg.port = p;
+            }
+            if let Some(s) = store {
+                cfg.store = s;
+            }
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?
+                .block_on(agent_eval_dashboard::serve(cfg))?;
         }
     }
     Ok(())

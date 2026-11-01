@@ -7,6 +7,7 @@ name = "agent-eval-cli"
 version = "0.1.0"
 dependencies = [
  "agent-eval-core",
+ "agent-eval-dashboard",
  "agent-eval-matrix",
  "agent-eval-report",
  "agent-eval-sim",
@@ -14,6 +15,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 1.0.69",
+ "tokio",
 ]
 
 [[package]]

@@ -2,7 +2,7 @@
 use agent_eval_dashboard::DashboardConfig;
 
 fn usage() -> ! {
-    eprintln!("usage: agent-eval-dashboard [--host 0.0.0.0] [--port 8080]");
+    eprintln!("usage: agent-eval-dashboard [--host 0.0.0.0] [--port 5176]");
     eprintln!("env: HOST PORT AGENT_STORE LLM_PRIMARY FOX_LLM_URL AXIOM_LLM_URL LLM_MODEL");
     std::process::exit(2);
 }

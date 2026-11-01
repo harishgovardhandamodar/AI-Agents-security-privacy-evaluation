@@ -1,0 +1,59 @@
+# agent-eval dashboard — default deployment.
+#
+#   docker compose up -d --build
+#
+# The dashboard is published on 0.0.0.0:${APP_PORT:-5176}, so it is reachable from:
+#   * your LAN        ->  http://<host-lan-ip>:5176
+#   * your Tailscale  ->  http://<host-tailscale-ip>:5176
+#                         http://<host-name>.<tailnet>.ts.net:5176
+#
+# (This rides on the host's existing Tailscale connection — no auth key needed,
+#  exactly like the sibling AI-Agents-Patterns deployment.)
+#
+# Model backends: the axiom tailnet node is tried first when reachable
+# (LLM_PRIMARY=axiom); Fox-Services is the fallback. Both down = the
+# dashboard keeps working on deterministic local simulation + fallback text.
+
+name: agent-eval
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: agent-eval-dashboard:latest
+    container_name: agent-eval-dashboard
+    user: "${UID:-1000}:${GID:-1000}"
+    ports:
+      - "0.0.0.0:${APP_PORT:-5176}:8080"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      AGENT_STORE: "/data/agents.json"
+      LLM_PRIMARY: "${LLM_PRIMARY:-axiom}"
+      # host.docker.internal resolves to the host via extra_hosts below.
+      FOX_LLM_URL: "${FOX_LLM_URL:-http://host.docker.internal:8210}"
+      FOX_LLM_NAME: "${FOX_LLM_NAME:-fox-services}"
+      AXIOM_LLM_URL: "${AXIOM_LLM_URL:-http://100.101.3.115:8210}"
+      AXIOM_LLM_NAME: "${AXIOM_LLM_NAME:-axiom}"
+      LLM_MODEL: "${LLM_MODEL:-quai-qwen3.8-27b:latest}"
+      LLM_CONNECT_TIMEOUT: "${LLM_CONNECT_TIMEOUT:-5}"
+      LLM_READ_TIMEOUT: "${LLM_READ_TIMEOUT:-120}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

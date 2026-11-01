@@ -1,0 +1,7 @@
+target/
+.git/
+.gitignore
+.env
+data/
+examples/*/report.json
+.DS_Store

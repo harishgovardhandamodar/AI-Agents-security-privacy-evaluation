@@ -49,7 +49,7 @@ impl DashboardConfig {
             port: std::env::var("PORT")
                 .ok()
                 .and_then(|p| p.parse().ok())
-                .unwrap_or(8080),
+                .unwrap_or(5176),
             store: std::env::var("AGENT_STORE")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| PathBuf::from("agents.json")),

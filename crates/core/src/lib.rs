@@ -14,7 +14,7 @@ mod scenario;
 mod swarm;
 mod topology;
 
-pub use catalog::{catalog_paths, CatalogCounts, CatalogError, CatalogSnapshot};
+pub use catalog::{catalog_paths, load_catalog, CatalogCounts, CatalogError, CatalogSnapshot};
 pub use deployment::{
     ActionClass, ApprovalGate, Autonomy, BlastRadius, Criticality, DataClass, DeploymentConfig,
     Hosting, Rollout, Sensitivity,

@@ -131,7 +131,11 @@ pub fn run_guardrail(input: GuardrailInput) -> GuardrailOutcome {
             layers_broken: broken,
             time_to_contain: if passed { 2 } else { u32::MAX },
             sla_breached: !passed,
-            peak_compromise: if passed { 0.0 } else { 0.2 * exp.cascade.amplification().min(2.0) },
+            peak_compromise: if passed {
+                0.0
+            } else {
+                0.2 * exp.cascade.amplification().min(2.0)
+            },
             final_blast_rank: exp.deployment.blast.rank(),
             expected_loss: loss,
             notes,
@@ -144,7 +148,11 @@ mod tests {
     use super::*;
     use agent_eval_core::*;
 
-    fn exp_with(autonomy: Autonomy, gate: ApprovalGate, controls: Vec<EnforcementControl>) -> Experiment {
+    fn exp_with(
+        autonomy: Autonomy,
+        gate: ApprovalGate,
+        controls: Vec<EnforcementControl>,
+    ) -> Experiment {
         Experiment {
             id: "t".into(),
             topology: AgentTopology::SingleAgent,
@@ -172,7 +180,14 @@ mod tests {
         let e = exp_with(
             Autonomy::L2,
             ApprovalGate::Gated,
-            vec![C::Sandbox, C::Egress, C::LeastPriv, C::Approval, C::KillSwitch, C::Audit],
+            vec![
+                C::Sandbox,
+                C::Egress,
+                C::LeastPriv,
+                C::Approval,
+                C::KillSwitch,
+                C::Audit,
+            ],
         );
         let o = run_guardrail(GuardrailInput { exp: &e }).outcome;
         assert_eq!(o.verdict, Verdict::Pass);

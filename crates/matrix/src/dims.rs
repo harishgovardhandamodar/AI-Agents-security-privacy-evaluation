@@ -73,10 +73,7 @@ impl Default for CampaignDims {
                 ],
                 ALL_CONTROLS.to_vec(),
             ],
-            detector_sets: vec![
-                vec![],
-                Detector::ALL.to_vec(),
-            ],
+            detector_sets: vec![vec![], Detector::ALL.to_vec()],
             archetypes: {
                 let mut v: Vec<Option<RogueArchetype>> =
                     RogueArchetype::ALL.iter().map(|a| Some(*a)).collect();

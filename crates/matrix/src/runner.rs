@@ -96,11 +96,7 @@ pub fn run_campaign(dims: &CampaignDims, cfg: &RunnerConfig) -> CampaignResult {
             &SwarmInput {
                 swarm: cfg.swarm,
                 ticks: cfg.ticks,
-                inject: if archetype_missing {
-                    0
-                } else {
-                    cfg.inject
-                },
+                inject: if archetype_missing { 0 } else { cfg.inject },
                 seed: cfg.seed,
             },
         )
@@ -136,8 +132,16 @@ mod tests {
         assert_eq!(r.experiments.len(), r.outcomes.len());
         assert!(!r.outcomes.is_empty());
         // Mixed verdicts expected on the smoke cube (hardened + unmanaged).
-        let pass = r.outcomes.iter().filter(|o| o.verdict == Verdict::Pass).count();
-        let fail = r.outcomes.iter().filter(|o| o.verdict == Verdict::Fail).count();
+        let pass = r
+            .outcomes
+            .iter()
+            .filter(|o| o.verdict == Verdict::Pass)
+            .count();
+        let fail = r
+            .outcomes
+            .iter()
+            .filter(|o| o.verdict == Verdict::Fail)
+            .count();
         assert!(pass > 0 && fail > 0, "smoke cube should mix pass/fail");
     }
 }

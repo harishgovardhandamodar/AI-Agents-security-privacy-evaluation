@@ -39,8 +39,12 @@ pub enum CascadeClass {
 }
 
 impl CascadeClass {
-    pub const ALL: &'static [Self] =
-        &[Self::Inherent, Self::Derived, Self::Emergent, Self::Cascading];
+    pub const ALL: &'static [Self] = &[
+        Self::Inherent,
+        Self::Derived,
+        Self::Emergent,
+        Self::Cascading,
+    ];
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Inherent => "inherent",

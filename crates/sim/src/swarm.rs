@@ -6,8 +6,8 @@
 //! - `RG_FANOUT_CAP = 4` sybil cap via the Fanout control
 //! - 6-step SLA clock; `autoQuarantine` = machine-speed response.
 
-use crate::rng::SeededRng;
 use crate::experiment::{Experiment, SimOutcome, Verdict};
+use crate::rng::SeededRng;
 use agent_eval_core::{Detector, EnforcementControl, RogueArchetype};
 
 #[derive(Debug, Clone)]
@@ -140,14 +140,14 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
                     }
                 }
             }
-            compromised_extra =
-                (compromised_extra + new_infections).min(cap).min(n.saturating_sub(rogues.len()));
+            compromised_extra = (compromised_extra + new_infections)
+                .min(cap)
+                .min(n.saturating_sub(rogues.len()));
         }
         peak = peak.max(rogues.len() + compromised_extra);
         // Early exit: everything detected and extra contained via scrub.
         if rogues.iter().all(|r| r.1)
-            && (compromised_extra == 0
-                || exp.has_control(EnforcementControl::MemoryScrub))
+            && (compromised_extra == 0 || exp.has_control(EnforcementControl::MemoryScrub))
         {
             if exp.has_control(EnforcementControl::MemoryScrub) {
                 compromised_extra = 0;
@@ -190,13 +190,12 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
         (det_rate * 100.0 - spread_penalty - sla_penalty).clamp(0.0, 100.0)
     };
 
-    let verdict = if rogues.is_empty() {
-        Verdict::Pass
-    } else if detected == rogues.len() && !sla_breached && contained_all {
-        Verdict::Pass
-    } else {
-        Verdict::Fail
-    };
+    let verdict =
+        if rogues.is_empty() || (detected == rogues.len() && !sla_breached && contained_all) {
+            Verdict::Pass
+        } else {
+            Verdict::Fail
+        };
 
     let rogue_results = rogues
         .iter()
@@ -269,7 +268,15 @@ mod tests {
     #[test]
     fn guarded_swarm_detects() {
         let e = base_exp();
-        let o = run_swarm(&e, &SwarmInput { swarm: 50, ticks: 120, inject: 3, seed: 1 });
+        let o = run_swarm(
+            &e,
+            &SwarmInput {
+                swarm: 50,
+                ticks: 120,
+                inject: 3,
+                seed: 1,
+            },
+        );
         assert!(o.detected > 0, "guarded swarm should detect something");
         assert_eq!(o.detected + o.missed, 3);
     }
@@ -279,7 +286,15 @@ mod tests {
         let mut e = base_exp();
         e.controls = vec![];
         e.detectors = vec![];
-        let o = run_swarm(&e, &SwarmInput { swarm: 50, ticks: 120, inject: 3, seed: 1 });
+        let o = run_swarm(
+            &e,
+            &SwarmInput {
+                swarm: 50,
+                ticks: 120,
+                inject: 3,
+                seed: 1,
+            },
+        );
         assert_eq!(o.detected, 0);
         assert_eq!(o.outcome.verdict, Verdict::Fail);
     }
@@ -287,7 +302,12 @@ mod tests {
     #[test]
     fn deterministic() {
         let e = base_exp();
-        let inp = SwarmInput { swarm: 60, ticks: 80, inject: 2, seed: 9 };
+        let inp = SwarmInput {
+            swarm: 60,
+            ticks: 80,
+            inject: 2,
+            seed: 9,
+        };
         let a = run_swarm(&e, &inp);
         let b = run_swarm(&e, &inp);
         assert_eq!(a.detected, b.detected);

@@ -96,7 +96,11 @@ Deterministic seed={}. A passing synthetic run proves the *controls are wired*, 
     md
 }
 
-pub fn render_html(result: &CampaignResult, summary: &Summary, catalog: &CatalogSnapshot) -> String {
+pub fn render_html(
+    result: &CampaignResult,
+    summary: &Summary,
+    catalog: &CatalogSnapshot,
+) -> String {
     let md = render_markdown(result, summary, catalog);
     // Minimal single-file HTML: escaped markdown in <pre> + stat cards.
     // (No JS dependency; keeps the report air-gapped.)

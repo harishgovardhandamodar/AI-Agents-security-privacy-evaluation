@@ -187,7 +187,12 @@ pub enum Sensitivity {
 }
 
 impl Sensitivity {
-    pub const ALL: &'static [Self] = &[Self::Public, Self::Internal, Self::Confidential, Self::Restricted];
+    pub const ALL: &'static [Self] = &[
+        Self::Public,
+        Self::Internal,
+        Self::Confidential,
+        Self::Restricted,
+    ];
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Public => "public",
@@ -216,8 +221,12 @@ pub enum Hosting {
 }
 
 impl Hosting {
-    pub const ALL: &'static [Self] =
-        &[Self::CloudManaged, Self::Hybrid, Self::OnPrem, Self::Serverless];
+    pub const ALL: &'static [Self] = &[
+        Self::CloudManaged,
+        Self::Hybrid,
+        Self::OnPrem,
+        Self::Serverless,
+    ];
     pub fn as_str(self) -> &'static str {
         match self {
             Self::CloudManaged => "cloud-managed",

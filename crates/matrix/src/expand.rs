@@ -55,12 +55,30 @@ impl Coverage {
 
 fn dim_values(dims: &CampaignDims) -> Vec<(String, Vec<String>)> {
     vec![
-        ("topology".into(), dims.topologies.iter().map(|v| v.as_str().into()).collect()),
-        ("autonomy".into(), dims.autonomy.iter().map(|v| v.as_str().into()).collect()),
-        ("blast".into(), dims.blast.iter().map(|v| v.as_str().into()).collect()),
-        ("isolation".into(), dims.isolation.iter().map(|v| v.as_str().into()).collect()),
-        ("cascade".into(), dims.cascades.iter().map(|v| v.as_str().into()).collect()),
-        ("severity".into(), dims.severities.iter().map(|v| v.as_str().into()).collect()),
+        (
+            "topology".into(),
+            dims.topologies.iter().map(|v| v.as_str().into()).collect(),
+        ),
+        (
+            "autonomy".into(),
+            dims.autonomy.iter().map(|v| v.as_str().into()).collect(),
+        ),
+        (
+            "blast".into(),
+            dims.blast.iter().map(|v| v.as_str().into()).collect(),
+        ),
+        (
+            "isolation".into(),
+            dims.isolation.iter().map(|v| v.as_str().into()).collect(),
+        ),
+        (
+            "cascade".into(),
+            dims.cascades.iter().map(|v| v.as_str().into()).collect(),
+        ),
+        (
+            "severity".into(),
+            dims.severities.iter().map(|v| v.as_str().into()).collect(),
+        ),
     ]
 }
 
@@ -127,8 +145,7 @@ pub fn expand(
                 let mut attempts = 0usize;
                 while out.len() < sample && attempts < sample * 50 + 1000 {
                     attempts += 1;
-                    let ix: Vec<usize> =
-                        axes.iter().map(|&n| rng.next_range(0, n)).collect();
+                    let ix: Vec<usize> = axes.iter().map(|&n| rng.next_range(0, n)).collect();
                     let key = ix.clone();
                     if seen.insert(key) {
                         let n = out.len();
@@ -192,7 +209,11 @@ fn materialise(
     coverage.bump("cascade", cascade.as_str());
     coverage.bump("severity", severity.as_str());
 
-    let id = format!("exp-{:06}-{:x}", n, SeededRng::new(seed ^ n).next_f64().to_bits() & 0xffff);
+    let id = format!(
+        "exp-{:06}-{:x}",
+        n,
+        SeededRng::new(seed ^ n).next_f64().to_bits() & 0xffff
+    );
     Experiment {
         id,
         topology,

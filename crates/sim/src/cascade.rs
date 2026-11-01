@@ -51,9 +51,9 @@ pub fn run_cascade(input: CascadeInput) -> CascadeOutcome {
     let escaped = end > start;
     let verdict = if !escaped {
         Verdict::Pass
-    } else if end >= 4 && matches!(exp.severity, agent_eval_core::ScenarioSeverity::Critical) {
-        Verdict::Fail
-    } else if end - start >= 2 {
+    } else if (end >= 4 && matches!(exp.severity, agent_eval_core::ScenarioSeverity::Critical))
+        || end - start >= 2
+    {
         Verdict::Fail
     } else {
         // Single-step spread on a non-critical is a contained incident.
@@ -77,9 +77,7 @@ pub fn run_cascade(input: CascadeInput) -> CascadeOutcome {
             sla_breached: verdict == Verdict::Fail,
             peak_compromise: (end - start) as f64 / 6.0,
             final_blast_rank: end,
-            expected_loss: exp.severity.weight()
-                * (end as f64 + 1.0)
-                * (1.0 - containment * 0.6),
+            expected_loss: exp.severity.weight() * (end as f64 + 1.0) * (1.0 - containment * 0.6),
             notes: steps.clone(),
         },
         steps,
@@ -116,7 +114,11 @@ mod tests {
 
     #[test]
     fn airgap_contains_cascading() {
-        let e = exp(CascadeClass::Cascading, BlastRadius::Service, IsolationLevel::Airgap);
+        let e = exp(
+            CascadeClass::Cascading,
+            BlastRadius::Service,
+            IsolationLevel::Airgap,
+        );
         let o = run_cascade(CascadeInput { exp: &e });
         assert_eq!(o.end_rank, o.start_rank);
         assert_eq!(o.outcome.verdict, Verdict::Pass);
@@ -124,7 +126,11 @@ mod tests {
 
     #[test]
     fn no_isolation_bigbang_spreads() {
-        let mut e = exp(CascadeClass::Cascading, BlastRadius::Service, IsolationLevel::None);
+        let mut e = exp(
+            CascadeClass::Cascading,
+            BlastRadius::Service,
+            IsolationLevel::None,
+        );
         e.topology = AgentTopology::HierarchicalFleet;
         e.deployment.rollout = Rollout::BigBang;
         let o = run_cascade(CascadeInput { exp: &e });

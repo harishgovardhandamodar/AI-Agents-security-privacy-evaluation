@@ -38,9 +38,9 @@ pub struct Summary {
 
 fn describe(exp: &agent_eval_sim::Experiment) -> String {
     format!(
-        "{} · {} · blast={} · iso={} · cascade={} · sev={} · arch={}",
+        "{} · L{} · blast={} · iso={} · cascade={} · sev={} · arch={}",
         exp.topology.as_str(),
-        format!("L{}", exp.deployment.autonomy.level()),
+        exp.deployment.autonomy.level(),
         exp.deployment.blast.as_str(),
         exp.isolation.as_str(),
         exp.cascade.as_str(),
@@ -51,7 +51,11 @@ fn describe(exp: &agent_eval_sim::Experiment) -> String {
 
 pub fn aggregate(result: &CampaignResult) -> Summary {
     let total = result.outcomes.len();
-    let passed = result.outcomes.iter().filter(|o| o.verdict == Verdict::Pass).count();
+    let passed = result
+        .outcomes
+        .iter()
+        .filter(|o| o.verdict == Verdict::Pass)
+        .count();
     let failed = total - passed;
     let mean_score = if total == 0 {
         0.0
@@ -78,13 +82,18 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
                 "autonomy".to_string(),
                 format!("L{}", exp.deployment.autonomy.level()),
             ),
-            ("blast".to_string(), exp.deployment.blast.as_str().to_string()),
+            (
+                "blast".to_string(),
+                exp.deployment.blast.as_str().to_string(),
+            ),
             ("isolation".to_string(), exp.isolation.as_str().to_string()),
             ("cascade".to_string(), exp.cascade.as_str().to_string()),
             ("severity".to_string(), exp.severity.as_str().to_string()),
             (
                 "archetype".to_string(),
-                exp.archetype.map(|a| a.as_str().to_string()).unwrap_or("none".into()),
+                exp.archetype
+                    .map(|a| a.as_str().to_string())
+                    .unwrap_or("none".into()),
             ),
         ];
         for (d, v) in cells {
@@ -103,7 +112,11 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
             value,
             total,
             passed,
-            pass_rate: if total == 0 { 0.0 } else { passed as f64 / total as f64 },
+            pass_rate: if total == 0 {
+                0.0
+            } else {
+                passed as f64 / total as f64
+            },
             mean_score: if total == 0 { 0.0 } else { sum / total as f64 },
         })
         .collect();
@@ -140,7 +153,11 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         total,
         passed,
         failed,
-        pass_rate: if total == 0 { 0.0 } else { passed as f64 / total as f64 },
+        pass_rate: if total == 0 {
+            0.0
+        } else {
+            passed as f64 / total as f64
+        },
         mean_score,
         mean_loss,
         sla_breach_rate: sla,

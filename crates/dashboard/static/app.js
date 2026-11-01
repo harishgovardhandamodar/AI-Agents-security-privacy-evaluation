@@ -214,7 +214,7 @@ function hbars(cv, items, fmt) {
     ctx.fillStyle = d.color || C_BLUE;
     ctx.fillRect(labelW, y + 3, bw, 13);
     ctx.fillStyle = "#e6edf3"; ctx.textAlign = "left";
-    ctx.fillText(fmt ? fmt(d) : d.value.toFixed(1), labelW + bw + 5, y + 13);
+    ctx.fillText(fmt ? fmt(d, i) : d.value.toFixed(1), labelW + bw + 5, y + 13);
   });
 }
 
@@ -386,6 +386,55 @@ $("cmp-run").onclick = async () => {
     }).join("");
     $("cmp-out").innerHTML = "<h3>Layer matrix (green = held, red = broke)</h3>" +
       "<table class='heat'><thead>" + head + "</thead><tbody>" + rows + "</tbody></table>";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+};
+
+/* ---------- sensitivity sweep ---------- */
+$("sen-run").onclick = async () => {
+  const msg = $("sen-msg");
+  msg.textContent = "sweeping…";
+  try {
+    const body = {
+      agent_id: $("sim-agent").value,
+      cascade: $("sim-cascade").value,
+      severity: $("sim-severity").value,
+      seed: +$("sim-seed").value,
+      swarm: +$("sim-swarm").value,
+      ticks: +$("sim-ticks").value,
+      inject: +$("sim-inject").value,
+    };
+    if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
+    const r = await api("/api/sensitivity", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    msg.textContent = "";
+    const b = r.baseline;
+    if (!r.deltas.length) {
+      $("sen-out").innerHTML = "<p class='hint'>nothing to drop — this agent carries no controls or detectors.</p>";
+      $("sen-chart").getContext("2d").clearRect(0, 0, $("sen-chart").width, $("sen-chart").height);
+      return;
+    }
+    hbars($("sen-chart"), r.deltas.map((d) => ({
+      label: d.kind + ":" + d.dropped,
+      value: Math.max(0, -d.score_delta),
+      max: Math.max(1, ...r.deltas.map((x) => -x.score_delta)),
+      color: d.flipped ? C_BAD : (-d.score_delta > 0 ? C_GOLD : C_DIM),
+    })), (d, i) => r.deltas[i].score_delta.toFixed(1));
+    const rows = r.deltas.map((d) =>
+      "<tr><td>" + esc(d.kind) + "</td><td><code>" + esc(d.dropped) + "</code></td>" +
+      "<td><span class='verdict " + d.verdict + "'>" + d.verdict + "</span></td>" +
+      "<td>" + d.score.toFixed(1) + "</td><td>" + (d.score_delta >= 0 ? "+" : "") + d.score_delta.toFixed(1) + "</td>" +
+      "<td>" + (d.flipped ? "<strong>FLIPPED</strong>" : "—") + "</td></tr>").join("");
+    $("sen-out").innerHTML =
+      "<h3>Baseline: <span class='verdict " + b.verdict + "'>" + b.verdict + "</span> " +
+      b.score.toFixed(1) + " · load-bearing: <code>" +
+      (r.load_bearing == null ? "none" : esc(r.load_bearing)) + "</code></h3>" +
+      "<table><thead><tr><th>kind</th><th>dropped</th><th>verdict</th><th>score</th><th>Δ</th><th>flip?</th></tr></thead>" +
+      "<tbody>" + rows + "</tbody></table>";
   } catch (e) {
     msg.textContent = "error: " + e.message;
   }

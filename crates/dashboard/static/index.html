@@ -79,6 +79,13 @@
       <canvas id="cmp-chart" width="900" height="240"></canvas>
       <div id="cmp-out"></div>
     </div>
+    <div class="card">
+      <h2>Sensitivity sweep (leave-one-out)</h2>
+      <p class="hint">Drops each control and detector once on the selected agent + scenario. The top bar names the load-bearing control — the one whose removal hurts most.</p>
+      <div class="row"><button id="sen-run">Run sensitivity sweep</button><span id="sen-msg" class="msg"></span></div>
+      <canvas id="sen-chart" width="900" height="240"></canvas>
+      <div id="sen-out"></div>
+    </div>
   </section>
 
   <!-- MONITOR -->

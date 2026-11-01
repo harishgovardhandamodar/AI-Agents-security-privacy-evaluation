@@ -109,8 +109,10 @@ async fn agents_list(State(st): State<Arc<AppState>>) -> Json<Vec<AgentSpec>> {
 
 async fn agents_upsert(
     State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(spec): Json<AgentSpec>,
 ) -> Result<Json<AgentSpec>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
     st.registry.upsert(spec).map(Json).map_err(|e| {
         (
             StatusCode::BAD_REQUEST,
@@ -121,8 +123,10 @@ async fn agents_upsert(
 
 async fn agents_delete(
     State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
     if st.registry.remove(&id) {
         Ok(Json(serde_json::json!({ "removed": id })))
     } else {
@@ -133,8 +137,53 @@ async fn agents_delete(
     }
 }
 
-async fn agents_reset(State(st): State<Arc<AppState>>) -> Json<Vec<AgentSpec>> {
-    Json(st.registry.reset_presets())
+async fn agents_reset(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<AgentSpec>>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    Ok(Json(st.registry.reset_presets()))
+}
+
+/// Operator auth for mutating endpoints. Disabled when no OPERATOR_TOKEN is
+/// set. Otherwise same-origin browser traffic (Origin/Referer authority ==
+/// Host) is exempt; everyone else must send `x-operator-token`.
+fn require_operator(
+    st: &AppState,
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    let token = match st.operator_token.as_deref().filter(|t| !t.is_empty()) {
+        Some(t) => t,
+        None => return Ok(()),
+    };
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    for key in ["origin", "referer"] {
+        if let Some(v) = headers.get(key).and_then(|v| v.to_str().ok()) {
+            let authority = v
+                .split("://")
+                .nth(1)
+                .unwrap_or(v)
+                .split('/')
+                .next()
+                .unwrap_or("");
+            if !authority.is_empty() && authority.eq_ignore_ascii_case(host) {
+                return Ok(());
+            }
+        }
+    }
+    match headers
+        .get("x-operator-token")
+        .and_then(|v| v.to_str().ok())
+    {
+        Some(v) if v == token => Ok(()),
+        _ => Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "operator token required (x-operator-token)" })),
+        )),
+    }
 }
 
 // ---- simulation ----

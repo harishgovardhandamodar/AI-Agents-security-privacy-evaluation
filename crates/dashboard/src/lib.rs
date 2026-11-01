@@ -22,14 +22,23 @@ pub struct AppState {
     pub registry: AgentRegistry,
     pub http: reqwest::Client,
     pub llm: LlmConfig,
+    /// Shared secret for mutating endpoints. `None`/empty = auth disabled
+    /// (dev default). Mirrors the sibling's OPERATOR_TOKEN: same-origin
+    /// browser traffic stays exempt, scripts/curl must send the token.
+    pub operator_token: Option<String>,
 }
 
 impl AppState {
     pub fn new(store: PathBuf, llm: LlmConfig) -> Self {
+        let token = std::env::var("OPERATOR_TOKEN").ok().filter(|t| !t.is_empty());
+        if token.is_some() {
+            eprintln!("operator auth enabled for mutating /api/agents endpoints");
+        }
         Self {
             registry: AgentRegistry::load_or_presets(&store),
             http: reqwest::Client::new(),
             llm,
+            operator_token: token,
         }
     }
 }

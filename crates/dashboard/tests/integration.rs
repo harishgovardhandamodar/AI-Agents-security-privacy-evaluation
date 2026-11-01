@@ -17,6 +17,7 @@ async fn spawn_server() -> (SocketAddr, reqwest::Client) {
         registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
         http: reqwest::Client::new(),
         llm,
+        operator_token: None,
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -234,6 +235,76 @@ async fn design_docs_and_vendor() {
         .await
         .unwrap();
     assert!(v.status() == 200 || v.status() == 404);
+}
+
+#[tokio::test]
+async fn operator_auth_gates_mutations() {
+    use agent_eval_dashboard::{AgentRegistry, AppState, LlmConfig};
+    let dir = std::env::temp_dir().join(format!("dash-auth-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let state = Arc::new(AppState {
+        registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+        http: reqwest::Client::new(),
+        llm: LlmConfig::from_env(),
+        operator_token: Some("s3cret".into()),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, agent_eval_dashboard::build_router(state))
+            .await
+            .unwrap();
+    });
+    let c = reqwest::Client::new();
+    let body = serde_json::json!({"id": "auth-t", "name": "T"});
+
+    // No token, no origin → 401.
+    let r = c
+        .post(format!("http://{addr}/api/agents"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+
+    // Wrong token → 401.
+    let r = c
+        .post(format!("http://{addr}/api/agents"))
+        .header("x-operator-token", "wrong")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+
+    // Right token → 200.
+    let r = c
+        .post(format!("http://{addr}/api/agents"))
+        .header("x-operator-token", "s3cret")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    // Same-origin browser traffic (Origin == Host) is exempt.
+    let r = c
+        .post(format!("http://{addr}/api/agents"))
+        .header("origin", format!("http://{addr}"))
+        .json(&serde_json::json!({"id": "auth-t2", "name": "T2"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    // Reads stay open.
+    let r = c
+        .get(format!("http://{addr}/api/agents"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

@@ -259,6 +259,15 @@ pub struct AgentRegistry {
 
 impl AgentRegistry {
     pub fn load_or_presets(store: &Path) -> Self {
+        // The store's parent (e.g. ./data) may not exist on first boot;
+        // create it so the registry is durable from the start.
+        if let Some(parent) = store.parent() {
+            if !parent.as_os_str().is_empty() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    eprintln!("agent registry: cannot create {}: {e}", parent.display());
+                }
+            }
+        }
         let agents: HashMap<String, AgentSpec> = std::fs::read(store)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -276,10 +285,25 @@ impl AgentRegistry {
     }
 
     fn persist(&self) {
-        if let Ok(map) = self.agents.read() {
-            if let Ok(bytes) = serde_json::to_vec_pretty(&*map) {
-                let _ = std::fs::write(&self.store, bytes);
+        let map = match self.agents.read() {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("agent registry: lock poisoned, not persisting: {e}");
+                return;
             }
+        };
+        let bytes = match serde_json::to_vec_pretty(&*map) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("agent registry: serialize failed: {e}");
+                return;
+            }
+        };
+        if let Err(e) = std::fs::write(&self.store, bytes) {
+            eprintln!(
+                "agent registry: write to {} failed: {e}",
+                self.store.display()
+            );
         }
     }
 

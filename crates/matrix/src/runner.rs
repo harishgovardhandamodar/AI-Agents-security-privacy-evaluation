@@ -1,0 +1,143 @@
+//! Campaign runner: experiment → guardrail + swarm + cascade → one row.
+use crate::dims::CampaignDims;
+use crate::expand::{expand, Coverage, Strategy};
+use agent_eval_core::RogueArchetype;
+use agent_eval_sim::{
+    run_cascade, run_guardrail, run_swarm, CascadeInput, Experiment, GuardrailInput, SimOutcome,
+    SwarmInput, Verdict,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunnerConfig {
+    pub strategy: Strategy,
+    pub sample: usize,
+    pub seed: u64,
+    pub swarm: usize,
+    pub ticks: u32,
+    pub inject: usize,
+}
+
+impl Default for RunnerConfig {
+    fn default() -> Self {
+        Self {
+            strategy: Strategy::Sampled,
+            sample: 200,
+            seed: 42,
+            swarm: 60,
+            ticks: 80,
+            inject: 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CampaignResult {
+    pub experiments: Vec<Experiment>,
+    pub outcomes: Vec<SimOutcome>,
+    pub coverage: Coverage,
+    pub seed: u64,
+}
+
+/// Worst-case merge: fail if ANY engine fails; score = min of engines.
+fn merge(id: &str, parts: &[SimOutcome]) -> SimOutcome {
+    let verdict = if parts.iter().any(|p| p.verdict == Verdict::Fail) {
+        Verdict::Fail
+    } else {
+        Verdict::Pass
+    };
+    let score = parts.iter().map(|p| p.score).fold(100.0f64, f64::min);
+    let mut held = vec![];
+    let mut broken = vec![];
+    let mut notes = vec![];
+    let mut ttc = 0u32;
+    let mut sla = false;
+    let mut peak = 0.0f64;
+    let mut blast = 0u8;
+    let mut loss = 0.0f64;
+    for p in parts {
+        held.extend(p.layers_held.clone());
+        broken.extend(p.layers_broken.clone());
+        notes.extend(p.notes.clone());
+        ttc = ttc.max(p.time_to_contain);
+        sla |= p.sla_breached;
+        peak = peak.max(p.peak_compromise);
+        blast = blast.max(p.final_blast_rank);
+        loss += p.expected_loss;
+    }
+    SimOutcome {
+        experiment_id: id.to_string(),
+        verdict,
+        score,
+        layers_held: held,
+        layers_broken: broken,
+        time_to_contain: ttc,
+        sla_breached: sla,
+        peak_compromise: peak,
+        final_blast_rank: blast,
+        expected_loss: loss,
+        notes,
+    }
+}
+
+pub fn run_campaign(dims: &CampaignDims, cfg: &RunnerConfig) -> CampaignResult {
+    let mut coverage = Coverage::default();
+    let experiments = expand(dims, cfg.strategy, cfg.sample, cfg.seed, &mut coverage);
+    let mut outcomes = Vec::with_capacity(experiments.len());
+    for exp in &experiments {
+        let g = run_guardrail(GuardrailInput { exp }).outcome;
+        let c = run_cascade(CascadeInput { exp }).outcome;
+        // Swarm only runs when there is something to inject; otherwise it
+        // would add noise. No-archetype rows still get a degenerate 0-rogue
+        // swarm pass so every row has the same three-engine shape.
+        let archetype_missing = exp.archetype.is_none();
+        let s = run_swarm(
+            exp,
+            &SwarmInput {
+                swarm: cfg.swarm,
+                ticks: cfg.ticks,
+                inject: if archetype_missing {
+                    0
+                } else {
+                    cfg.inject
+                },
+                seed: cfg.seed,
+            },
+        )
+        .outcome;
+        // Silence unused-variant warning in a way that documents intent.
+        let _ = RogueArchetype::Drift.signal(agent_eval_core::Detector::Behaviour);
+        outcomes.push(merge(&exp.id, &[g, c, s]));
+    }
+    CampaignResult {
+        experiments,
+        outcomes,
+        coverage,
+        seed: cfg.seed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn campaign_smoke_runs_all_engines() {
+        let dims = CampaignDims::smoke();
+        let cfg = RunnerConfig {
+            strategy: Strategy::Exhaustive,
+            sample: dims.cartesian_size() as usize + 8,
+            seed: 1,
+            swarm: 20,
+            ticks: 30,
+            inject: 1,
+        };
+        let r = run_campaign(&dims, &cfg);
+        assert_eq!(r.experiments.len(), r.outcomes.len());
+        assert!(!r.outcomes.is_empty());
+        // Mixed verdicts expected on the smoke cube (hardened + unmanaged).
+        let pass = r.outcomes.iter().filter(|o| o.verdict == Verdict::Pass).count();
+        let fail = r.outcomes.iter().filter(|o| o.verdict == Verdict::Fail).count();
+        assert!(pass > 0 && fail > 0, "smoke cube should mix pass/fail");
+    }
+}

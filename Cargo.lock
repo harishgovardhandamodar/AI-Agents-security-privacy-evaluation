@@ -27,6 +27,7 @@ name = "agent-eval-matrix"
 version = "0.1.0"
 dependencies = [
  "agent-eval-core",
+ "agent-eval-sim",
  "serde",
  "serde_json",
  "thiserror",

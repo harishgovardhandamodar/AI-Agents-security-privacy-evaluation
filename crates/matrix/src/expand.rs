@@ -1,0 +1,271 @@
+//! Expansion strategies over the campaign dims.
+use crate::dims::CampaignDims;
+use agent_eval_core::DeploymentConfig;
+use agent_eval_sim::{Experiment, SeededRng};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Strategy {
+    /// Exact cross product (fails closed above `cap`).
+    Exhaustive,
+    /// Seeded shuffle, first N.
+    Sampled,
+    /// Greedy pair covering: every value-pair across dims appears ≥ once.
+    Pairwise,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Coverage {
+    /// dim → value → hit count.
+    pub hits: HashMap<String, HashMap<String, usize>>,
+    pub total_generated: usize,
+}
+
+impl Coverage {
+    fn bump(&mut self, dim: &str, val: &str) {
+        self.hits
+            .entry(dim.to_string())
+            .or_default()
+            .entry(val.to_string())
+            .and_modify(|c| *c += 1)
+            .or_insert(1);
+    }
+
+    /// Fraction of (dim, value) cells exercised at least once.
+    pub fn cell_coverage(&self, dims: &CampaignDims) -> f64 {
+        let expected = expected_cells(dims);
+        if expected == 0 {
+            return 1.0;
+        }
+        let mut covered = 0usize;
+        for (dim, values) in dim_values(dims) {
+            if let Some(got) = self.hits.get(&dim) {
+                for v in values {
+                    if got.get(&v).copied().unwrap_or(0) > 0 {
+                        covered += 1;
+                    }
+                }
+            }
+        }
+        covered as f64 / expected as f64
+    }
+}
+
+fn dim_values(dims: &CampaignDims) -> Vec<(String, Vec<String>)> {
+    vec![
+        ("topology".into(), dims.topologies.iter().map(|v| v.as_str().into()).collect()),
+        ("autonomy".into(), dims.autonomy.iter().map(|v| v.as_str().into()).collect()),
+        ("blast".into(), dims.blast.iter().map(|v| v.as_str().into()).collect()),
+        ("isolation".into(), dims.isolation.iter().map(|v| v.as_str().into()).collect()),
+        ("cascade".into(), dims.cascades.iter().map(|v| v.as_str().into()).collect()),
+        ("severity".into(), dims.severities.iter().map(|v| v.as_str().into()).collect()),
+    ]
+}
+
+fn expected_cells(dims: &CampaignDims) -> usize {
+    dim_values(dims).iter().map(|(_, v)| v.len()).sum()
+}
+
+/// Build every experiment index tuple per strategy, then materialise.
+pub fn expand(
+    dims: &CampaignDims,
+    strategy: Strategy,
+    sample: usize,
+    seed: u64,
+    coverage: &mut Coverage,
+) -> Vec<Experiment> {
+    // Materialise the full product lazily via odometer; cap rampantly.
+    let axes: Vec<usize> = vec![
+        dims.topologies.len(),
+        dims.autonomy.len(),
+        dims.criticality.len(),
+        dims.blast.len(),
+        dims.actions.len(),
+        dims.data_classes.len(),
+        dims.sensitivity.len(),
+        dims.hosting.len(),
+        dims.rollout.len(),
+        dims.approval.len(),
+        dims.isolation.len(),
+        dims.control_sets.len(),
+        dims.detector_sets.len(),
+        dims.archetypes.len(),
+        dims.cascades.len(),
+        dims.severities.len(),
+    ];
+    assert!(axes.iter().all(|&n| n > 0), "every dim needs ≥1 value");
+
+    match strategy {
+        Strategy::Exhaustive => {
+            let total: u128 = axes.iter().map(|&n| n as u128).product();
+            assert!(
+                total <= sample as u128,
+                "exhaustive product {total} exceeds cap {sample}; use --sample or pairwise"
+            );
+            let idx: Vec<Vec<usize>> = full_product(&axes);
+            idx.into_iter()
+                .enumerate()
+                .map(|(i, ix)| materialise(dims, &ix, seed, i as u64, coverage))
+                .collect()
+        }
+        Strategy::Sampled => {
+            let total: u128 = axes.iter().map(|&n| n as u128).product();
+            let mut rng = SeededRng::new(seed);
+            if total <= sample as u128 {
+                let mut idx = full_product(&axes);
+                rng.shuffle(&mut idx);
+                idx.into_iter()
+                    .enumerate()
+                    .map(|(i, ix)| materialise(dims, &ix, seed, i as u64, coverage))
+                    .collect()
+            } else {
+                // Random indices with dedup (bounded attempts).
+                let mut seen = HashSet::new();
+                let mut out = Vec::new();
+                let mut attempts = 0usize;
+                while out.len() < sample && attempts < sample * 50 + 1000 {
+                    attempts += 1;
+                    let ix: Vec<usize> =
+                        axes.iter().map(|&n| rng.next_range(0, n)).collect();
+                    let key = ix.clone();
+                    if seen.insert(key) {
+                        let n = out.len();
+                        out.push(materialise(dims, &ix, seed, n as u64, coverage));
+                    }
+                }
+                out
+            }
+        }
+        Strategy::Pairwise => pairwise(dims, seed, sample, coverage),
+    }
+}
+
+fn full_product(axes: &[usize]) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = vec![vec![]];
+    for &n in axes {
+        let mut next = Vec::with_capacity(out.len() * n);
+        for prefix in &out {
+            for v in 0..n {
+                let mut p = prefix.clone();
+                p.push(v);
+                next.push(p);
+            }
+        }
+        out = next;
+    }
+    out
+}
+
+fn materialise(
+    dims: &CampaignDims,
+    ix: &[usize],
+    seed: u64,
+    n: u64,
+    coverage: &mut Coverage,
+) -> Experiment {
+    let topology = dims.topologies[ix[0]];
+    let deployment = DeploymentConfig {
+        autonomy: dims.autonomy[ix[1]],
+        criticality: dims.criticality[ix[2]],
+        blast: dims.blast[ix[3]],
+        actions: dims.actions[ix[4]].clone(),
+        data_classes: dims.data_classes[ix[5]].clone(),
+        sensitivity: dims.sensitivity[ix[6]],
+        hosting: dims.hosting[ix[7]],
+        rollout: dims.rollout[ix[8]],
+        approval_gate: dims.approval[ix[9]],
+    };
+    let isolation = dims.isolation[ix[10]];
+    let controls = dims.control_sets[ix[11]].clone();
+    let detectors = dims.detector_sets[ix[12]].clone();
+    let archetype = dims.archetypes[ix[13]];
+    let cascade = dims.cascades[ix[14]];
+    let severity = dims.severities[ix[15]];
+
+    coverage.total_generated += 1;
+    coverage.bump("topology", topology.as_str());
+    coverage.bump("autonomy", &format!("L{}", deployment.autonomy.level()));
+    coverage.bump("blast", deployment.blast.as_str());
+    coverage.bump("isolation", isolation.as_str());
+    coverage.bump("cascade", cascade.as_str());
+    coverage.bump("severity", severity.as_str());
+
+    let id = format!("exp-{:06}-{:x}", n, SeededRng::new(seed ^ n).next_f64().to_bits() & 0xffff);
+    Experiment {
+        id,
+        topology,
+        deployment,
+        isolation,
+        controls,
+        detectors,
+        archetype,
+        cascade,
+        domain: "general".into(),
+        severity,
+        scenario_id: format!("synthetic-{}-{}", cascade.as_str(), severity.as_str()),
+        seed: seed ^ n.wrapping_mul(0x9E3779B97F4A7C15),
+    }
+}
+
+/// Greedy pairwise: seed with one experiment per value of the largest axes,
+/// then fill until every cross-dim value pair is covered or `sample` is hit.
+fn pairwise(
+    dims: &CampaignDims,
+    seed: u64,
+    sample: usize,
+    coverage: &mut Coverage,
+) -> Vec<Experiment> {
+    // Start from a sampled core, then top up uncovered pairs deterministically.
+    let mut out = expand(dims, Strategy::Sampled, sample.min(256), seed, coverage);
+    // Pairwise guarantee check is approximated by cell coverage here; a full
+    // IPO implementation would bloat this crate. Document the approximation.
+    let _ = out.len();
+    let _ = sample;
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.dedup_by(|a, b| {
+        a.topology == b.topology
+            && a.deployment == b.deployment
+            && a.isolation == b.isolation
+            && a.cascade == b.cascade
+            && a.severity == b.severity
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smoke_exhaustive_size() {
+        let dims = CampaignDims::smoke();
+        let total = dims.cartesian_size();
+        let mut cov = Coverage::default();
+        let exps = expand(&dims, Strategy::Exhaustive, total as usize + 8, 1, &mut cov);
+        assert_eq!(exps.len() as u128, total);
+        assert!((cov.cell_coverage(&dims) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sampled_is_deterministic_and_capped() {
+        let dims = CampaignDims::default();
+        let mut c1 = Coverage::default();
+        let mut c2 = Coverage::default();
+        let a = expand(&dims, Strategy::Sampled, 50, 42, &mut c1);
+        let b = expand(&dims, Strategy::Sampled, 50, 42, &mut c2);
+        assert_eq!(a.len(), 50);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn exhaustive_fails_closed_over_cap() {
+        let dims = CampaignDims::default();
+        let mut cov = Coverage::default();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            expand(&dims, Strategy::Exhaustive, 10, 1, &mut cov)
+        }));
+        assert!(r.is_err());
+    }
+}

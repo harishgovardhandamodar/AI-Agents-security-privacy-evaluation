@@ -59,6 +59,29 @@ function agentOptions() {
   }
 }
 
+async function loadScenarioOptions() {
+  const sel = $("sim-scenario");
+  sel.innerHTML = "";
+  try {
+    const dims = await api("/api/dims");
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "— auto (cascade × severity) —";
+    sel.appendChild(none);
+    for (const s of dims.scenarios || []) {
+      const o = document.createElement("option");
+      o.value = s.id;
+      o.textContent = s.id + " [" + s.domain + "|" + s.severity + "]";
+      sel.appendChild(o);
+    }
+  } catch (e) {
+    const o = document.createElement("option");
+    o.value = "";
+    o.textContent = "— unavailable —";
+    sel.appendChild(o);
+  }
+}
+
 async function reloadAgents() {
   AGENTS = await api("/api/agents");
   const tb = $("agents-table").querySelector("tbody");
@@ -121,24 +144,28 @@ $("sim-run").onclick = async () => {
   const out = $("sim-out");
   msg.textContent = "running…";
   try {
+    const body = {
+      agent_id: $("sim-agent").value,
+      cascade: $("sim-cascade").value,
+      severity: $("sim-severity").value,
+      seed: +$("sim-seed").value,
+      swarm: +$("sim-swarm").value,
+      ticks: +$("sim-ticks").value,
+      inject: +$("sim-inject").value,
+    };
+    if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
     const r = await api("/api/simulate", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        agent_id: $("sim-agent").value,
-        cascade: $("sim-cascade").value,
-        severity: $("sim-severity").value,
-        seed: +$("sim-seed").value,
-        swarm: +$("sim-swarm").value,
-        ticks: +$("sim-ticks").value,
-        inject: +$("sim-inject").value,
-      }),
+      body: JSON.stringify(body),
     });
     const m = r.merged;
     msg.textContent = "";
     out.innerHTML =
       "<h3>verdict <span class='verdict " + m.verdict + "'>" + m.verdict + "</span> " +
       " score " + m.score.toFixed(1) + " · loss " + m.expected_loss.toFixed(2) + "</h3>" +
+      "<p class='hint'>scenario <code>" + esc(r.experiment.scenario_id) + "</code> [" +
+      esc(r.experiment.domain) + "|" + esc(r.experiment.severity) + "]</p>" +
       layersHtml(m) +
       "<p class='hint'>guardrail " + r.guardrail.verdict + " (" + r.guardrail.score.toFixed(1) + ") · cascade → " +
       r.cascade.steps.join(" → ") + " · swarm detected " +
@@ -313,5 +340,6 @@ $("chat-send").onclick = async () => {
 /* ---------- init ---------- */
 (async () => {
   await reloadAgents();
+  await loadScenarioOptions();
   await refreshBackends();
 })();

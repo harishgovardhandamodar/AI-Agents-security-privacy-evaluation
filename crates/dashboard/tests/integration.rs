@@ -109,6 +109,53 @@ async fn agents_crud_and_simulate() {
 }
 
 #[tokio::test]
+async fn simulate_with_named_scenario() {
+    let (addr, c) = spawn_server().await;
+    // Live catalog id resolves to its own domain/severity.
+    let sim: serde_json::Value = c
+        .post(format!("http://{addr}/api/simulate"))
+        .json(&serde_json::json!({
+            "agent_id": "card-purchaser",
+            "scenario_id": "fin-card-injection",
+            "cascade": "derived",
+            "seed": 7,
+            "swarm": 20,
+            "ticks": 30,
+            "inject": 1
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sim["experiment"]["scenario_id"], "fin-card-injection");
+    assert_eq!(sim["experiment"]["domain"], "finance");
+    assert_eq!(sim["experiment"]["severity"], "critical");
+
+    // Unknown scenario → 400.
+    let bad = c
+        .post(format!("http://{addr}/api/simulate"))
+        .json(&serde_json::json!({"agent_id": "card-purchaser", "scenario_id": "nope"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+
+    // Dims expose the full scenario + domain lists.
+    let dims: serde_json::Value = c
+        .get(format!("http://{addr}/api/dims"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(dims["scenarios"].as_array().unwrap().len() >= 54);
+    assert_eq!(dims["domains"].as_array().unwrap().len(), 26);
+}
+
+#[tokio::test]
 async fn swarm_and_monitor_stream() {
     let (addr, c) = spawn_server().await;
     let sw: serde_json::Value = c

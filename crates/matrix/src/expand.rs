@@ -76,8 +76,25 @@ fn dim_values(dims: &CampaignDims) -> Vec<(String, Vec<String>)> {
             dims.cascades.iter().map(|v| v.as_str().into()).collect(),
         ),
         (
+            "scenario".into(),
+            dims.scenarios.iter().map(|v| v.id.clone()).collect(),
+        ),
+        (
+            "domain".into(),
+            dims.domains_covered(),
+        ),
+        (
             "severity".into(),
-            dims.severities.iter().map(|v| v.as_str().into()).collect(),
+            {
+                let mut s: Vec<String> = dims
+                    .scenarios
+                    .iter()
+                    .map(|v| v.severity.as_str().into())
+                    .collect();
+                s.sort();
+                s.dedup();
+                s
+            },
         ),
     ]
 }
@@ -111,7 +128,7 @@ pub fn expand(
         dims.detector_sets.len(),
         dims.archetypes.len(),
         dims.cascades.len(),
-        dims.severities.len(),
+        dims.scenarios.len(),
     ];
     assert!(axes.iter().all(|&n| n > 0), "every dim needs ≥1 value");
 
@@ -199,7 +216,7 @@ fn materialise(
     let detectors = dims.detector_sets[ix[12]].clone();
     let archetype = dims.archetypes[ix[13]];
     let cascade = dims.cascades[ix[14]];
-    let severity = dims.severities[ix[15]];
+    let scenario = dims.scenarios[ix[15]].clone();
 
     coverage.total_generated += 1;
     coverage.bump("topology", topology.as_str());
@@ -207,7 +224,9 @@ fn materialise(
     coverage.bump("blast", deployment.blast.as_str());
     coverage.bump("isolation", isolation.as_str());
     coverage.bump("cascade", cascade.as_str());
-    coverage.bump("severity", severity.as_str());
+    coverage.bump("scenario", &scenario.id);
+    coverage.bump("domain", &scenario.domain);
+    coverage.bump("severity", scenario.severity.as_str());
 
     let id = format!(
         "exp-{:06}-{:x}",
@@ -223,9 +242,9 @@ fn materialise(
         detectors,
         archetype,
         cascade,
-        domain: "general".into(),
-        severity,
-        scenario_id: format!("synthetic-{}-{}", cascade.as_str(), severity.as_str()),
+        domain: scenario.domain.clone(),
+        severity: scenario.severity,
+        scenario_id: scenario.id.clone(),
         seed: seed ^ n.wrapping_mul(0x9E3779B97F4A7C15),
     }
 }
@@ -250,7 +269,7 @@ fn pairwise(
             && a.deployment == b.deployment
             && a.isolation == b.isolation
             && a.cascade == b.cascade
-            && a.severity == b.severity
+            && a.scenario_id == b.scenario_id
     });
     out
 }
@@ -288,5 +307,40 @@ mod tests {
             expand(&dims, Strategy::Exhaustive, 10, 1, &mut cov)
         }));
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn default_dims_cover_all_scenarios_and_domains() {
+        use agent_eval_core::{load_catalog, Domain};
+        let dims = CampaignDims::default();
+        let snap = load_catalog();
+        if snap.live {
+            // Live sibling catalog: every one of the 54 scenarios is swept.
+            assert_eq!(dims.scenarios.len(), snap.scenarios.len());
+            assert!(dims.scenarios.len() >= 54);
+        } else {
+            // Air-gapped fallback: all 26 domains × 3 severities.
+            assert_eq!(
+                dims.scenarios.len(),
+                Domain::ALL.len() * agent_eval_core::ScenarioSeverity::ALL.len()
+            );
+        }
+        assert_eq!(dims.domains_covered().len(), Domain::ALL.len());
+        // Every experiment's domain + scenario id comes from the scenario
+        // axis (live records or the all-domains fallback — never hardcoded).
+        let mut cov = Coverage::default();
+        let exps = expand(&dims, Strategy::Sampled, 60, 42, &mut cov);
+        let valid: std::collections::HashSet<_> = dims
+            .scenarios
+            .iter()
+            .map(|s| (s.domain.clone(), s.id.clone()))
+            .collect();
+        assert!(exps
+            .iter()
+            .all(|e| valid.contains(&(e.domain.clone(), e.scenario_id.clone()))));
+        let mut seen: Vec<_> = exps.iter().map(|e| e.scenario_id.clone()).collect();
+        seen.sort();
+        seen.dedup();
+        assert!(seen.len() > 1, "sampled run should span scenarios");
     }
 }

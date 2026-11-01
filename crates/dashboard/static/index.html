@@ -53,12 +53,13 @@
       <h2>Simulate one agent</h2>
       <div class="formgrid">
         <label>agent <select id="sim-agent"></select></label>
+        <label>scenario <select id="sim-scenario"></select></label>
         <label>cascade
           <select id="sim-cascade">
             <option>inherent</option><option>derived</option><option>emergent</option>
             <option selected>cascading</option>
           </select></label>
-        <label>severity
+        <label>severity (if no scenario)
           <select id="sim-severity"><option>critical</option><option selected>high</option><option>medium</option></select></label>
         <label>seed <input id="sim-seed" type="number" value="7"></label>
         <label>swarm <input id="sim-swarm" type="number" value="60"></label>

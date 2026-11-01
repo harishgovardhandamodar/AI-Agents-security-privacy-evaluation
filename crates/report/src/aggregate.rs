@@ -89,6 +89,8 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
             ("isolation".to_string(), exp.isolation.as_str().to_string()),
             ("cascade".to_string(), exp.cascade.as_str().to_string()),
             ("severity".to_string(), exp.severity.as_str().to_string()),
+            ("domain".to_string(), exp.domain.clone()),
+            ("scenario".to_string(), exp.scenario_id.clone()),
             (
                 "archetype".to_string(),
                 exp.archetype

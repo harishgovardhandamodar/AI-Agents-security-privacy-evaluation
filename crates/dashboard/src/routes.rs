@@ -83,6 +83,8 @@ async fn api_dims() -> Json<serde_json::Value> {
         "names": agent_eval_matrix::dimension_names(),
         "cartesian_size": dims.cartesian_size().to_string(),
         "smoke_size": CampaignDims::smoke().cartesian_size(),
+        "scenarios": dims.scenarios,
+        "domains": dims.domains_covered(),
     }))
 }
 
@@ -255,14 +257,28 @@ async fn api_simulate(
     Json(req): Json<SimulateReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
-    let scenario_id = req
-        .scenario_id
-        .unwrap_or_else(|| format!("dashboard-{}-{}", req.cascade.as_str(), req.severity.as_str()));
+    // A named scenario overrides domain/severity from the catalog (live
+    // record first, synthetic-<domain>-<severity> shape next).
+    let (domain, severity, scenario_id) = match req.scenario_id {
+        Some(id) => {
+            let snap = load_catalog();
+            match agent_eval_core::resolve_scenario(&snap.scenarios, &id) {
+                Some((d, s)) => (d, s, id),
+                None => {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        Json(serde_json::json!({ "error": "unknown scenario_id" })),
+                    ))
+                }
+            }
+        }
+        None => (req.domain, req.severity, format!("dashboard-{}-{}", req.cascade.as_str(), req.severity.as_str())),
+    };
     Ok(Json(run_all(
         &spec,
         req.cascade,
-        req.severity,
-        &req.domain,
+        severity,
+        &domain,
         &scenario_id,
         req.seed,
         req.swarm,

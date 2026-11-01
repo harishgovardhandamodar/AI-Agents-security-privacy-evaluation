@@ -15,13 +15,14 @@ Override with `AGENT_EVAL_CATALOG_DIR=/path/to/data`.
 ## Air-gapped mode
 
 Without the sibling checkout, the suite falls back to pinned counts
-(107 / 54 / 191 / 55) and synthetic scenario ids
-(`synthetic-<cascade>-<severity>`), so `cargo test` never needs the network.
+(107 / 54 / 191 / 55) and synthetic scenario refs covering all 26 domains
+(`synthetic-<domain>-<severity>`), so `cargo test` never needs the network.
 
 ## Scenario → experiment mapping
 
-Each matrix cell binds one `(cascade, severity)` pair plus a synthetic or
-live scenario id; the guardrail oracle grades severity-weighted strictness
+Each matrix cell binds one catalog scenario (id + its own domain + severity)
+plus one cascade class and the rest of the axes; the guardrail oracle grades
+severity-weighted strictness
 (critical needs all 5 layers, high 4, medium 3) — the same honesty rule as
 the Battle Bench oracle (`js/bench.js`): errored/skipped is never a pass,
 and the report prints the caveat that a synthetic pass proves the controls

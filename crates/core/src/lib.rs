@@ -20,6 +20,9 @@ pub use deployment::{
     Hosting, Rollout, Sensitivity,
 };
 pub use isolation::{EnforcementControl, IsolationLevel, ALL_CONTROLS};
-pub use scenario::{CascadeClass, Domain, ScenarioRecord, ScenarioSeverity};
+pub use scenario::{
+    refs_from_snapshot, resolve_scenario, synthetic_fallback_refs, CascadeClass, Domain,
+    ScenarioRecord, ScenarioRef, ScenarioSeverity,
+};
 pub use swarm::{Detector, DetectorThresholds, RogueArchetype, SlaStep, ALL_SLA_STEPS};
 pub use topology::{AgentTopology, PatternCategory};

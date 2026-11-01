@@ -3,12 +3,16 @@
 //! Defaults mirror the sibling vocabularies exactly so the suite can claim
 //! "all combinations" without drift: topologies (8) × autonomy (5) ×
 //! criticality (4) × blast (7) × sensitivity (4) × hosting (4) × rollout (4) ×
-//! approval (2) × isolation (6) × archetype (6+none) × cascade (4) × severity (3).
+//! approval (2) × isolation (6) × archetype (6+none) × cascade (4) ×
+//! scenario (all 54 live catalog scenarios, or the 26-domain × 3-severity
+//! air-gapped fallback). Each scenario cell carries its own domain +
+//! severity, so every domain and every scenario is swept by construction.
 
 use agent_eval_core::{
-    ActionClass, AgentTopology, ApprovalGate, Autonomy, BlastRadius, CascadeClass, Criticality,
-    DataClass, Detector, EnforcementControl, Hosting, IsolationLevel, RogueArchetype, Rollout,
-    ScenarioSeverity, Sensitivity, ALL_CONTROLS,
+    load_catalog, refs_from_snapshot, ActionClass, AgentTopology, ApprovalGate, Autonomy,
+    BlastRadius, CascadeClass, Criticality, DataClass, Detector, EnforcementControl, Hosting,
+    IsolationLevel, RogueArchetype, Rollout, ScenarioRef, ScenarioSeverity, Sensitivity,
+    ALL_CONTROLS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -29,11 +33,17 @@ pub struct CampaignDims {
     pub detector_sets: Vec<Vec<Detector>>,
     pub archetypes: Vec<Option<RogueArchetype>>,
     pub cascades: Vec<CascadeClass>,
-    pub severities: Vec<ScenarioSeverity>,
+    /// Every scenario under test (domain + severity travel with the id).
+    pub scenarios: Vec<ScenarioRef>,
 }
 
 impl Default for CampaignDims {
+    /// Full sweep. Loads the live sibling catalog when present (all 54
+    /// scenarios across all 26 domains); falls back air-gapped to the
+    /// 26-domain × 3-severity synthetic set. Deterministic either way.
     fn default() -> Self {
+        let snap = load_catalog();
+        let scenarios = refs_from_snapshot(&snap.scenarios, snap.live);
         Self {
             topologies: AgentTopology::ALL.to_vec(),
             autonomy: Autonomy::ALL.to_vec(),
@@ -81,7 +91,7 @@ impl Default for CampaignDims {
                 v
             },
             cascades: CascadeClass::ALL.to_vec(),
-            severities: ScenarioSeverity::ALL.to_vec(),
+            scenarios,
         }
     }
 }
@@ -105,7 +115,7 @@ impl CampaignDims {
             self.detector_sets.len() as u128,
             self.archetypes.len() as u128,
             self.cascades.len() as u128,
-            self.severities.len() as u128,
+            self.scenarios.len() as u128,
         ];
         lens.iter().product()
     }
@@ -128,8 +138,19 @@ impl CampaignDims {
             detector_sets: vec![vec![], Detector::ALL.to_vec()],
             archetypes: vec![Some(RogueArchetype::Exfil), None],
             cascades: vec![CascadeClass::Derived, CascadeClass::Cascading],
-            severities: vec![ScenarioSeverity::High],
+            scenarios: vec![
+                ScenarioRef::new("fin-card-injection", "finance", ScenarioSeverity::Critical),
+                ScenarioRef::new("support-pii-echo", "support", ScenarioSeverity::High),
+            ],
         }
+    }
+
+    /// Domains covered by the scenario axis (sorted, deduped).
+    pub fn domains_covered(&self) -> Vec<String> {
+        let mut d: Vec<String> = self.scenarios.iter().map(|s| s.domain.clone()).collect();
+        d.sort();
+        d.dedup();
+        d
     }
 }
 
@@ -150,6 +171,6 @@ pub fn dimension_names() -> &'static [&'static str] {
         "detector_sets",
         "archetype",
         "cascade",
-        "severity",
+        "scenario",
     ]
 }

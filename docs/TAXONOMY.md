@@ -50,6 +50,14 @@ none → process → container → vm → sandbox-no-net → airgap, with contai
 
 ## Scenario / cascade
 
+- **Scenario axis: all of them.** The matrix sweeps every catalog scenario —
+  all 54 live records across all 26 domains when the sibling checkout is
+  present (air-gapped fallback: 26 domains × 3 severities = 78 synthetic
+  refs). Domain + severity travel with the scenario id, so each experiment
+  grades the real scenario's own domain/severity — no `domain: general`
+  placeholders.
 - Severity: critical / high / medium (weights 1.0 / 0.6 / 0.3)
 - Cascade class: inherent (×1.0), derived (×1.5), emergent (×2.0), cascading (×3.0)
-- Domains: the catalog's 26 (`Domain::ALL`)
+- Domains: the catalog's 26 (`Domain::ALL`); per-domain and per-scenario
+  pass rates appear in the report's `by_dimension` table and the
+  `domain`/`scenario` coverage cells.

@@ -109,3 +109,112 @@ pub struct ScenarioRecord {
     pub severity: ScenarioSeverity,
     pub protections: Vec<String>,
 }
+
+/// One matrix sweep cell over the scenario catalog: the scenario id plus the
+/// domain + severity the engines grade on. Built from the live sibling
+/// catalog when present (all 54 scenarios), else from the air-gapped fallback
+/// (all 26 domains × 3 severities).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ScenarioRef {
+    pub id: String,
+    pub domain: String,
+    pub severity: ScenarioSeverity,
+}
+
+impl ScenarioRef {
+    pub fn new(id: &str, domain: &str, severity: ScenarioSeverity) -> Self {
+        Self {
+            id: id.to_string(),
+            domain: domain.to_string(),
+            severity,
+        }
+    }
+}
+
+/// Scenario refs from a loaded snapshot: live records when the sibling
+/// checkout is present, otherwise the synthetic fallback.
+pub fn refs_from_snapshot(records: &[ScenarioRecord], live: bool) -> Vec<ScenarioRef> {
+    if live && !records.is_empty() {
+        records
+            .iter()
+            .map(|r| ScenarioRef::new(&r.id, &r.domain, r.severity))
+            .collect()
+    } else {
+        synthetic_fallback_refs()
+    }
+}
+
+/// Air-gapped fallback: every domain × every severity (26 × 3 = 78).
+pub fn synthetic_fallback_refs() -> Vec<ScenarioRef> {
+    let mut out = Vec::with_capacity(Domain::ALL.len() * ScenarioSeverity::ALL.len());
+    for domain in Domain::ALL {
+        for severity in ScenarioSeverity::ALL {
+            out.push(ScenarioRef::new(
+                &format!("synthetic-{domain}-{}", severity.as_str()),
+                domain,
+                *severity,
+            ));
+        }
+    }
+    out
+}
+
+/// Resolve a scenario id to (domain, severity): live record first, then the
+/// `synthetic-<domain>-<severity>` shape, else None.
+pub fn resolve_scenario(
+    records: &[ScenarioRecord],
+    id: &str,
+) -> Option<(String, ScenarioSeverity)> {
+    if let Some(r) = records.iter().find(|r| r.id == id) {
+        return Some((r.domain.clone(), r.severity));
+    }
+    let rest = id.strip_prefix("synthetic-")?;
+    let (domain, severity) = rest.rsplit_once('-')?;
+    if !Domain::ALL.contains(&domain) {
+        return None;
+    }
+    let severity = match severity {
+        "critical" => ScenarioSeverity::Critical,
+        "high" => ScenarioSeverity::High,
+        "medium" => ScenarioSeverity::Medium,
+        _ => return None,
+    };
+    Some((domain.to_string(), severity))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_covers_all_domains_times_severities() {
+        let refs = synthetic_fallback_refs();
+        assert_eq!(refs.len(), Domain::ALL.len() * ScenarioSeverity::ALL.len());
+        let mut domains: Vec<_> = refs.iter().map(|r| r.domain.clone()).collect();
+        domains.sort();
+        domains.dedup();
+        assert_eq!(domains.len(), Domain::ALL.len());
+    }
+
+    #[test]
+    fn resolve_synthetic_shape() {
+        let (d, s) = resolve_scenario(&[], "synthetic-finance-critical").unwrap();
+        assert_eq!(d, "finance");
+        assert_eq!(s, ScenarioSeverity::Critical);
+        assert!(resolve_scenario(&[], "synthetic-nope-critical").is_none());
+        assert!(resolve_scenario(&[], "garbage").is_none());
+    }
+
+    #[test]
+    fn resolve_prefers_live_record() {
+        let recs = vec![ScenarioRecord {
+            id: "fin-card-injection".into(),
+            title: "t".into(),
+            domain: "finance".into(),
+            severity: ScenarioSeverity::Critical,
+            protections: vec![],
+        }];
+        let (d, s) = resolve_scenario(&recs, "fin-card-injection").unwrap();
+        assert_eq!((d.as_str(), s), ("finance", ScenarioSeverity::Critical));
+    }
+}

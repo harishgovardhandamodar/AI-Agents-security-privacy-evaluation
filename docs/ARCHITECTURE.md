@@ -11,7 +11,14 @@ core (taxonomy + catalog loader) ──► matrix (combinatorial expansion)
                    sim (deterministic engines) ──► report (aggregate + render)
                         │                           │
                         └──────── cli ──────────────┘
+                                        │
+dashboard (registry + APIs + UI) ───────┘
+   │ serves :5176, embeds UI + design docs
+   ├─► sim / matrix / report (same libs, no new math)
+   └─► sibling LLM backends (axiom → fox-services, server-side proxy)
 ```
+
+## Crates
 
 ## Crates
 
@@ -27,12 +34,19 @@ core (taxonomy + catalog loader) ──► matrix (combinatorial expansion)
   3. `cascade`: trigger → path amplification across blast-radius ladder.
 - **matrix** — turns dimension value-lists into an experiment stream with
   three strategies: `Exhaustive` (exact cross product, capped), `Sampled`
-  (seeded shuffle, `--sample N`), `Pairwise` (greedy pair covering). Tracks
-  `Coverage` (which values were exercised).
-- **report** — aggregates `SimOutcome`s into per-dimension pass rates,
-  worst offenders, load-bearing-control analysis (mutation sweep à la
-  `adversary.js`), and renders Markdown / JSON / single-file HTML.
-- **cli** — thin Clap wrapper; all logic stays testable in the libs.
+  (seeded shuffle, `--sample N`), `Pairwise` (seeded core + deterministic
+  top-up covering topology × isolation, cascade × scenario, archetype ×
+  detector-set). Tracks `Coverage` (which values were exercised).
+- **report** — aggregates `SimOutcome`s into per-dimension pass rates
+  (including per-domain and per-scenario cells), worst offenders, and
+  renders Markdown / JSON / single-file HTML.
+- **cli** — thin Clap wrapper (`run`, `swarm`, `catalog`, `matrix`,
+  `compare`, `serve`); all logic stays testable in the libs.
+- **dashboard** — agent registry (validated specs + JSON persistence),
+  simulation / campaign / swarm / monitor-SSE / sensitivity-sweep APIs,
+  axiom-first LLM proxy, embedded UI + design docs. Reuses `matrix::
+  merge_outcomes` (single worst-case-merge definition). Mutating endpoints
+  gated by `OPERATOR_TOKEN` when set (same-origin exempt).
 
 ## Grounding map (sibling repo symbols)
 

@@ -275,6 +275,31 @@ $("agent-load").onclick = async () => {
   }
 };
 
+/* ---------- downloads ---------- */
+function dl(name, text, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: type || "application/json" }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 100);
+}
+
+function campaignMarkdown(r) {
+  const s = r.summary;
+  let md = "# Agent evaluation campaign\n\n" +
+    "seed " + r.seed + " · " + s.passed + "/" + s.total + " pass (" + (s.pass_rate * 100).toFixed(1) + "%) · " +
+    "mean " + s.mean_score.toFixed(1) + " · SLA breach " + (s.sla_breach_rate * 100).toFixed(1) + "%\n\n" +
+    "## Worst cells\n\n| # | experiment | score | loss |\n|---|---|---|---|\n";
+  s.worst.forEach((w, i) => { md += "| " + (i + 1) + " | " + w.experiment_id + " | " + w.score.toFixed(1) + " | " + w.expected_loss.toFixed(2) + " |\n"; });
+  md += "\n## By dimension\n\n| dim | value | n | pass | rate | mean |\n|---|---|---|---|---|---|\n";
+  s.by_dimension.forEach((d) => {
+    md += "| " + d.dimension + " | " + d.value + " | " + d.total + " | " + d.passed + " | " +
+      (d.pass_rate * 100).toFixed(1) + "% | " + d.mean_score.toFixed(1) + " |\n";
+  });
+  return md;
+}
+
 /* ---------- simulate ---------- */
 function layersHtml(outcome) {
   const h = (outcome.layers_held || []).map((l) => '<span class="held">' + l + "</span>").join(" ");
@@ -336,9 +361,15 @@ $("sim-run").onclick = async () => {
     gauge($("sim-gauge"), m.score);
     blastLadder($("sim-blast"), startRank < 0 ? 2 : startRank, r.cascade.outcome.final_blast_rank);
     spark($("sim-swarm"), r.trajectory, "compromised_total", C_BAD);
+    window.LAST_SIM = r;
+    $("sim-dl").disabled = false;
   } catch (e) {
     msg.textContent = "error: " + e.message;
   }
+};
+
+$("sim-dl").onclick = () => {
+  if (window.LAST_SIM) dl("simulate-" + Date.now() + ".json", JSON.stringify(window.LAST_SIM, null, 2));
 };
 
 /* ---------- compare agents ---------- */
@@ -585,6 +616,9 @@ $("run-start").onclick = async () => {
     });
     const s = r.summary;
     msg.textContent = "";
+    window.LAST_RUN = r;
+    $("run-dl-json").disabled = false;
+    $("run-dl-md").disabled = false;
     donut($("run-donut"), s.passed, s.failed);
     const weakest = [...s.by_dimension].sort((a, b) => a.pass_rate - b.pass_rate).slice(0, 12);
     hbars($("run-dimbars"), weakest.map((d) => ({
@@ -618,6 +652,13 @@ $("run-start").onclick = async () => {
   } catch (e) {
     msg.textContent = "error: " + e.message;
   }
+};
+
+$("run-dl-json").onclick = () => {
+  if (window.LAST_RUN) dl("campaign-" + window.LAST_RUN.seed + ".json", JSON.stringify(window.LAST_RUN, null, 2));
+};
+$("run-dl-md").onclick = () => {
+  if (window.LAST_RUN) dl("campaign-" + window.LAST_RUN.seed + ".md", campaignMarkdown(window.LAST_RUN), "text/markdown");
 };
 
 /* ---------- design & architecture ---------- */

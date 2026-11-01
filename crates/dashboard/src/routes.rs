@@ -321,7 +321,16 @@ fn run_all(
 fn evaluate(exp: &Experiment, swarm: usize, ticks: u32, inject: usize, seed: u64) -> SimOutcome {
     let g = run_guardrail(GuardrailInput { exp }).outcome;
     let c = run_cascade(CascadeInput { exp }).outcome;
-    let s = run_swarm(exp, &SwarmInput { swarm, ticks, inject, seed }).outcome;
+    let s = run_swarm(
+        exp,
+        &SwarmInput {
+            swarm,
+            ticks,
+            inject,
+            seed,
+        },
+    )
+    .outcome;
     merge_parts(&exp.id, &[g, c, s])
 }
 
@@ -406,13 +415,7 @@ async fn api_sensitivity(
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
     let (domain, severity, scenario_id) =
         scenario_of(req.scenario_id, req.cascade, req.severity, req.domain)?;
-    let base_exp = spec.to_experiment(
-        req.cascade,
-        severity,
-        &domain,
-        &scenario_id,
-        req.seed,
-    );
+    let base_exp = spec.to_experiment(req.cascade, severity, &domain, &scenario_id, req.seed);
     let base = evaluate(&base_exp, req.swarm, req.ticks, req.inject, req.seed);
     let mut deltas = vec![];
     for c in &spec.controls {

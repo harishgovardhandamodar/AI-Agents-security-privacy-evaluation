@@ -198,8 +198,14 @@ mod tests {
         assert!(snap.counts.scenarios >= 54);
         if snap.live {
             let first = &snap.scenarios[0];
-            assert!(!first.attack_chain.is_empty(), "live records carry attack chains");
-            assert!(!first.protections.is_empty(), "live records carry protections");
+            assert!(
+                !first.attack_chain.is_empty(),
+                "live records carry attack chains"
+            );
+            assert!(
+                !first.protections.is_empty(),
+                "live records carry protections"
+            );
         }
     }
 }

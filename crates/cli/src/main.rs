@@ -238,28 +238,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                 }
             };
-            let registry = agent_eval_dashboard::AgentRegistry::load_or_presets(
-                &store.unwrap_or_else(|| {
+            let registry =
+                agent_eval_dashboard::AgentRegistry::load_or_presets(&store.unwrap_or_else(|| {
                     std::env::var("AGENT_STORE")
                         .map(PathBuf::from)
                         .unwrap_or_else(|_| PathBuf::from("agents.json"))
-                }),
-            );
+                }));
             println!(
                 "{:<24} {:<6} {:>6} {:>8}  broken layers",
                 "agent", "verdict", "score", "loss"
             );
             let mut best: Option<(String, f64)> = None;
             for id in &agents {
-                let spec = registry
-                    .get(id)
-                    .ok_or_else(|| format!("unknown agent_id: {id} (load it via the dashboard first)"))?;
+                let spec = registry.get(id).ok_or_else(|| {
+                    format!("unknown agent_id: {id} (load it via the dashboard first)")
+                })?;
                 let exp = spec.to_experiment(cascade, sev, &domain, &scen_id, seed);
-                let g = agent_eval_sim::run_guardrail(agent_eval_sim::GuardrailInput {
-                    exp: &exp,
-                })
-                .outcome;
-                let c = agent_eval_sim::run_cascade(agent_eval_sim::CascadeInput { exp: &exp }).outcome;
+                let g = agent_eval_sim::run_guardrail(agent_eval_sim::GuardrailInput { exp: &exp })
+                    .outcome;
+                let c =
+                    agent_eval_sim::run_cascade(agent_eval_sim::CascadeInput { exp: &exp }).outcome;
                 let s = agent_eval_sim::run_swarm(
                     &exp,
                     &agent_eval_sim::SwarmInput {
@@ -270,10 +268,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     },
                 )
                 .outcome;
-                let m = agent_eval_matrix::merge_outcomes(
-                    &exp.id,
-                    &[g, c, s],
-                );
+                let m = agent_eval_matrix::merge_outcomes(&exp.id, &[g, c, s]);
                 println!(
                     "{:<24} {:<6} {:>6.1} {:>8.2}  {}",
                     id,

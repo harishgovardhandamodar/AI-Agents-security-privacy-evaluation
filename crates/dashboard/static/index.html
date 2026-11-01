@@ -67,7 +67,7 @@
         <label>ticks <input id="sim-ticks" type="number" value="80"></label>
         <label>inject <input id="sim-inject" type="number" value="2"></label>
       </div>
-      <div class="row"><button id="sim-run">Run simulation</button><span id="sim-msg" class="msg"></span></div>
+      <div class="row"><button id="sim-run">Run simulation</button><button id="sim-dl" disabled>Download JSON</button><span id="sim-msg" class="msg"></span></div>
       <div id="sim-scen-detail"></div>
       <div id="sim-out"></div>
     </div>
@@ -126,7 +126,7 @@
         <label>ticks <input id="run-ticks" type="number" value="80"></label>
         <label>inject <input id="run-inject" type="number" value="2"></label>
       </div>
-      <div class="row"><button id="run-start">Run campaign</button><span id="run-msg" class="msg"></span></div>
+      <div class="row"><button id="run-start">Run campaign</button><button id="run-dl-json" disabled>JSON</button><button id="run-dl-md" disabled>Markdown</button><span id="run-msg" class="msg"></span></div>
       <div class="cols">
         <div class="card grow"><h3>Pass / fail</h3><canvas id="run-donut" width="260" height="180"></canvas></div>
         <div class="card grow"><h3>Weakest values (lowest pass rate)</h3><canvas id="run-dimbars" width="560" height="260"></canvas></div>

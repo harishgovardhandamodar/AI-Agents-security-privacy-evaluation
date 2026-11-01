@@ -38,7 +38,9 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | `/api/agents` | GET/POST | list / load-or-update (validated) |
 | `/api/agents/presets/reset` | POST | restore the 4 presets |
 | `/api/agents/{id}` | DELETE | remove |
-| `/api/simulate` | POST | `{agent_id\|spec, cascade, severity, seed, swarm, ticks, inject}` |
+| `/api/simulate` | POST | `{agent_id\|spec, scenario_id?, cascade, severity, seed, swarm, ticks, inject}` → guardrail + cascade + swarm + trajectory + rogue detail + merged verdict |
+| `/api/sensitivity` | POST | leave-one-out sweep: drop each control/detector once → deltas, flips, load-bearing control |
+| `/api/scenarios` | GET | full scenario records (attack chain, protections, detection, trace id) |
 | `/api/run` | POST | `{sample≤2000, seed, strategy, swarm, ticks, inject}` |
 | `/api/swarm` | POST | single swarm + full trajectory |
 | `/api/monitor/stream?agent_id=…` | GET (SSE) | `agent` → `tick`* → `done` |
@@ -46,6 +48,14 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | `/api/llm/chat` | POST | `{messages≤20, model?, backend?}` + `X-Fox-Backend` pin; failover, deterministic local fallback |
 | `/api/design` / `/api/design/{id}` | GET | 5 architecture docs (grouped) + markdown |
 | `/vendor/mermaid.min.js` | GET | Sibling-vendored Mermaid when the checkout is present (404 → code blocks) |
+
+## Operator auth
+
+Set `OPERATOR_TOKEN` to gate the mutating endpoints (`POST /api/agents`,
+`POST /api/agents/presets/reset`, `DELETE /api/agents/{id}`). Same-origin
+browser traffic (Origin/Referer authority == Host) stays exempt — the
+dashboard UI keeps working tokenless; scripts and `curl` must send
+`x-operator-token`. Unset = open (dev default).
 
 ## Backend failover
 

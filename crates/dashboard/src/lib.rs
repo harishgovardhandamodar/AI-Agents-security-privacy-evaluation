@@ -30,7 +30,9 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(store: PathBuf, llm: LlmConfig) -> Self {
-        let token = std::env::var("OPERATOR_TOKEN").ok().filter(|t| !t.is_empty());
+        let token = std::env::var("OPERATOR_TOKEN")
+            .ok()
+            .filter(|t| !t.is_empty());
         if token.is_some() {
             eprintln!("operator auth enabled for mutating /api/agents endpoints");
         }

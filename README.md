@@ -29,24 +29,30 @@ crates/core    taxonomy: agents, deployment, swarm, isolation, scenario, cascade
 crates/sim     deterministic simulation: seeded RNG, swarm sim, guardrail oracle, cascade spread
 crates/matrix  combinatorial expansion: exhaustive / pairwise / sampled + coverage
 crates/report  aggregation + Markdown / JSON / HTML reporting
-crates/cli     `agent-eval` binary: run | matrix | swarm | catalog | report
-tests/         end-to-end integration tests (in cli crate)
-examples/      sample report outputs (generated, git-ignored except .gitkeep)
-docs/          ARCHITECTURE.md, TAXONOMY.md, SCENARIOS.md
+crates/cli     `agent-eval` binary: run | matrix | swarm | compare | catalog | serve
+crates/dashboard `agent-eval-dashboard` binary + lib: registry, APIs, SSE monitor, LLM proxy, embedded UI
+tests/         end-to-end integration tests (in cli + dashboard crates)
+examples/      sample report outputs (generated, report.json git-ignored)
+docs/          ARCHITECTURE.md, TAXONOMY.md, SCENARIOS.md, DASHBOARD.md
 ```
 
 ## Quick start
 
 ```bash
 cargo build --release
-cargo test
+cargo test --workspace
 # Full combinatorial campaign (sampled by default; --exhaustive for the full cross product)
 ./target/release/agent-eval run --sample 200 --seed 42 --out examples/demo
 # Swarm / rogue-agent campaign
 ./target/release/agent-eval swarm --swarm 300 --ticks 120 --inject 3 --out examples/swarm
+# Compare loaded agents on one scenario
+./target/release/agent-eval compare --agents guarded-fleet,unmanaged-baseline --scenario-id fin-card-injection
 # Inspect what the suite knows
 ./target/release/agent-eval catalog
 ./target/release/agent-eval matrix --list-dims
+# Dashboard (agents, simulate, monitor, campaign, design, model) on :5176
+./target/release/agent-eval serve --port 5176
+# …or deploy it: docker compose up -d --build   # -> http://localhost:5176
 ```
 
 ## Determinism

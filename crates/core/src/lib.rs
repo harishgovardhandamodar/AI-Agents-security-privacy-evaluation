@@ -1,0 +1,25 @@
+//! Core taxonomy for the AI-Agents security/privacy evaluation suite.
+//!
+//! Grounded in the sibling `AI-Agents-Patterns` catalog:
+//! - 9 pattern categories / 107 patterns (`data/patterns.json`)
+//! - 54 scenarios / 26 domains (`data/scenarios.json`)
+//! - 191 cascades in 4 classes (`data/cascades.json`)
+//! - deployment dims from `js/bench.js::BT_DIMS` (mirrors `js/deploy.js::DP_*`)
+//! - rogue archetypes / detectors / controls / SLA from `js/rogue.js`
+
+mod catalog;
+mod deployment;
+mod isolation;
+mod scenario;
+mod swarm;
+mod topology;
+
+pub use catalog::{catalog_paths, CatalogCounts, CatalogError, CatalogSnapshot};
+pub use deployment::{
+    ActionClass, ApprovalGate, Autonomy, BlastRadius, Criticality, DataClass, DeploymentConfig,
+    Hosting, Rollout, Sensitivity,
+};
+pub use isolation::{EnforcementControl, IsolationLevel, ALL_CONTROLS};
+pub use scenario::{CascadeClass, Domain, ScenarioRecord, ScenarioSeverity};
+pub use swarm::{Detector, DetectorThresholds, RogueArchetype, SlaStep, ALL_SLA_STEPS};
+pub use topology::{AgentTopology, PatternCategory};

@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/core",
+  "crates/sim",
+  "crates/matrix",
+  "crates/report",
+  "crates/cli",
+]
+default-members = ["crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/harishgovardhandamodar/AI-Agents-security-privacy-evaluation"
+authors = ["AI-Agents-security-privacy-evaluation contributors"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+thiserror = "1"
+agent-eval-core = { path = "crates/core" }
+agent-eval-sim = { path = "crates/sim" }
+agent-eval-matrix = { path = "crates/matrix" }
+agent-eval-report = { path = "crates/report" }

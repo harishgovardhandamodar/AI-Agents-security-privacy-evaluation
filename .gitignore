@@ -1,3 +1,5 @@
 /target
 examples/*/report.json
 .DS_Store
+logs/
+/data/

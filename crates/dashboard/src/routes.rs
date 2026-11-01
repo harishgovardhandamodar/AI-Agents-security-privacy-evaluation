@@ -264,22 +264,21 @@ fn run_all(
     let exp: Experiment = spec.to_experiment(cascade, severity, domain, scenario_id, seed);
     let g = run_guardrail(GuardrailInput { exp: &exp }).outcome;
     let c = run_cascade(CascadeInput { exp: &exp });
-    let s = run_swarm(
-        &exp,
-        &SwarmInput {
-            swarm,
-            ticks,
-            inject,
-            seed,
-        },
-    )
-    .outcome;
+    let swarm_input = SwarmInput {
+        swarm,
+        ticks,
+        inject,
+        seed,
+    };
+    let s = run_swarm(&exp, &swarm_input).outcome;
+    let traj = swarm_trajectory(&exp, &swarm_input);
     let merged = merge_parts(&exp.id, &[g.clone(), c.outcome.clone(), s.clone()]);
     serde_json::json!({
         "experiment": exp,
         "guardrail": g,
         "cascade": { "outcome": c.outcome, "steps": c.steps },
         "swarm": s,
+        "trajectory": traj,
         "merged": merged,
         "served_by": "local-sim",
     })

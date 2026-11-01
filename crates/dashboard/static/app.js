@@ -105,10 +105,131 @@ async function reloadAgents() {
     tb.appendChild(tr);
   }
   agentOptions();
+  const cmp = $("cmp-agents");
+  cmp.innerHTML = "";
+  for (const a of AGENTS) {
+    const lab = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.value = a.id;
+    box.checked = ["guarded-fleet", "unmanaged-baseline"].includes(a.id);
+    lab.appendChild(box);
+    lab.appendChild(document.createTextNode(" " + a.id));
+    lab.title = a.name;
+    cmp.appendChild(lab);
+  }
 }
 
 function esc(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/* ---------- canvas chart helpers ---------- */
+const BLAST_RANKS = ["single-request", "single-agent", "service", "tenant", "fleet", "org", "ecosystem"];
+const C_OK = "#3fb950", C_BAD = "#f85149", C_GOLD = "#d29922", C_DIM = "#8b949e", C_BLUE = "#58a6ff";
+
+function fitCanvas(cv) {
+  const r = cv.getBoundingClientRect();
+  const w = Math.max(200, Math.min(cv.width, Math.round(r.width) || cv.width));
+  if (cv.width !== w) cv.width = w;
+}
+
+function gauge(cv, score) {
+  fitCanvas(cv);
+  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const cx = W / 2, cy = H - 12, R = Math.min(W / 2 - 14, H - 28);
+  const bg = (a0, a1, col) => { ctx.strokeStyle = col; ctx.lineWidth = 16; ctx.beginPath(); ctx.arc(cx, cy, R, a0, a1); ctx.stroke(); };
+  bg(Math.PI, 2 * Math.PI, "#21262d");
+  const frac = Math.max(0, Math.min(1, score / 100));
+  bg(Math.PI, Math.PI + frac * Math.PI, frac >= 0.7 ? C_OK : frac >= 0.4 ? C_GOLD : C_BAD);
+  ctx.fillStyle = "#e6edf3"; ctx.font = "bold 26px system-ui"; ctx.textAlign = "center";
+  ctx.fillText(score.toFixed(0), cx, cy - 8);
+  ctx.fillStyle = C_DIM; ctx.font = "11px system-ui";
+  ctx.fillText("score / 100", cx, cy + 8);
+}
+
+function donut(cv, passed, failed) {
+  fitCanvas(cv);
+  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const total = Math.max(1, passed + failed);
+  const cx = 80, cy = H / 2, R = Math.min(60, H / 2 - 10);
+  let a = -Math.PI / 2;
+  const slice = (frac, col) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 26; ctx.beginPath();
+    ctx.arc(cx, cy, R, a, a + frac * 2 * Math.PI); ctx.stroke();
+    a += frac * 2 * Math.PI;
+  };
+  slice(passed / total, C_OK);
+  slice(failed / total, C_BAD);
+  ctx.fillStyle = "#e6edf3"; ctx.font = "bold 20px system-ui"; ctx.textAlign = "center";
+  ctx.fillText(((passed / total) * 100).toFixed(0) + "%", cx, cy + 7);
+  const legend = (yy, col, txt) => {
+    ctx.fillStyle = col; ctx.fillRect(165, yy - 9, 14, 10);
+    ctx.fillStyle = C_DIM; ctx.font = "12px system-ui"; ctx.textAlign = "left";
+    ctx.fillText(txt, 185, yy);
+  };
+  legend(60, C_OK, "pass " + passed);
+  legend(82, C_BAD, "fail " + failed);
+  legend(104, C_DIM, "total " + total);
+}
+
+// Horizontal bars: items = [{label, value, max, color}]. Value/max scale.
+function hbars(cv, items, fmt) {
+  fitCanvas(cv);
+  const ctx = cv.getContext("2d"), W = cv.width;
+  const rowH = 20, top = 6;
+  cv.height = top * 2 + items.length * rowH + 4;
+  const H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = "11px system-ui";
+  const labelW = Math.min(300, Math.max(...items.map((d) => ctx.measureText(d.label).width), 40) + 8);
+  items.forEach((d, i) => {
+    const y = top + i * rowH;
+    const bw = Math.max(2, ((d.max > 0 ? d.value / d.max : 0)) * (W - labelW - 70));
+    ctx.fillStyle = C_DIM; ctx.textAlign = "right";
+    ctx.fillText(d.label, labelW - 4, y + 13);
+    ctx.fillStyle = d.color || C_BLUE;
+    ctx.fillRect(labelW, y + 3, bw, 13);
+    ctx.fillStyle = "#e6edf3"; ctx.textAlign = "left";
+    ctx.fillText(fmt ? fmt(d) : d.value.toFixed(1), labelW + bw + 5, y + 13);
+  });
+}
+
+function blastLadder(cv, startRank, endRank) {
+  fitCanvas(cv);
+  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const n = BLAST_RANKS.length, segW = (W - 10) / n;
+  ctx.font = "10px system-ui"; ctx.textAlign = "center";
+  BLAST_RANKS.forEach((name, i) => {
+    const x = 5 + i * segW;
+    const inPath = i >= Math.min(startRank, endRank) && i <= Math.max(startRank, endRank);
+    const isEnd = i === endRank;
+    ctx.fillStyle = isEnd ? (endRank > startRank ? C_BAD : C_OK) : inPath ? "#6e4a0e" : "#21262d";
+    ctx.strokeStyle = isEnd ? "#fff" : "#30363d"; ctx.lineWidth = isEnd ? 2 : 1;
+    ctx.beginPath(); ctx.roundRect(x + 2, 8, segW - 4, 26); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#e6edf3";
+    ctx.fillText(name.split("-")[0], x + segW / 2, 25);
+    if (i === startRank) { ctx.fillStyle = C_DIM; ctx.fillText("origin", x + segW / 2, 48); }
+    if (isEnd && endRank !== startRank) { ctx.fillStyle = C_BAD; ctx.fillText("final", x + segW / 2, 48); }
+    if (i < n - 1) { ctx.fillStyle = "#30363d"; ctx.fillText("→", x + segW, 25); }
+  });
+}
+
+function spark(cv, traj, key, color, maxY) {
+  fitCanvas(cv);
+  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  if (!traj || !traj.length) return;
+  const peak = maxY || Math.max(...traj.map((d) => d[key]), 1);
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath();
+  traj.forEach((d, i) => {
+    const px = (d.tick / Math.max(1, traj[traj.length - 1].tick)) * (W - 4) + 2;
+    const py = H - 3 - (d[key] / peak) * (H - 8);
+    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  });
+  ctx.stroke();
 }
 
 $("agents-reload").onclick = reloadAgents;
@@ -161,17 +282,73 @@ $("sim-run").onclick = async () => {
     });
     const m = r.merged;
     msg.textContent = "";
+    const startRank = BLAST_RANKS.indexOf(r.experiment.deployment.blast);
     out.innerHTML =
-      "<h3>verdict <span class='verdict " + m.verdict + "'>" + m.verdict + "</span> " +
-      " score " + m.score.toFixed(1) + " · loss " + m.expected_loss.toFixed(2) + "</h3>" +
+      "<h3>verdict <span class='verdict " + m.verdict + "'>" + m.verdict + "</span></h3>" +
+      "<div class='cols'><div class='card'><h3>Score</h3><canvas id='sim-gauge' width='220' height='130'></canvas></div>" +
+      "<div class='card grow'><h3>Blast ladder (origin → final)</h3><canvas id='sim-blast' width='560' height='56'></canvas>" +
+      "<h3>Swarm trajectory (compromised)</h3><canvas id='sim-swarm' width='560' height='90'></canvas></div></div>" +
       "<p class='hint'>scenario <code>" + esc(r.experiment.scenario_id) + "</code> [" +
-      esc(r.experiment.domain) + "|" + esc(r.experiment.severity) + "]</p>" +
-      layersHtml(m) +
-      "<p class='hint'>guardrail " + r.guardrail.verdict + " (" + r.guardrail.score.toFixed(1) + ") · cascade → " +
-      r.cascade.steps.join(" → ") + " · swarm detected " +
+      esc(r.experiment.domain) + "|" + esc(r.experiment.severity) + "] · " +
+      "guardrail " + r.guardrail.verdict + " (" + r.guardrail.score.toFixed(1) + ") · cascade → " +
+      esc(r.cascade.steps.join(" → ")) + " · swarm " +
       (r.swarm.verdict === "pass" ? "contained" : "NOT contained") + " · sla " +
-      (m.sla_breached ? "BREACHED" : "ok") + "</p>" +
+      (m.sla_breached ? "BREACHED" : "ok") + " · loss " + m.expected_loss.toFixed(2) + "</p>" +
+      layersHtml(m) +
       "<pre>" + esc((m.notes || []).join("\n")) + "</pre>";
+    gauge($("sim-gauge"), m.score);
+    blastLadder($("sim-blast"), startRank < 0 ? 2 : startRank, r.cascade.outcome.final_blast_rank);
+    spark($("sim-swarm"), r.trajectory, "compromised_total", C_BAD);
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+};
+
+/* ---------- compare agents ---------- */
+const LAYERS5 = ["context", "authority", "runtime-policy", "human-process", "infrastructure"];
+
+$("cmp-run").onclick = async () => {
+  const msg = $("cmp-msg");
+  const ids = [...document.querySelectorAll("#cmp-agents input:checked")].map((b) => b.value);
+  if (ids.length === 0) { msg.textContent = "check at least one agent"; return; }
+  msg.textContent = "comparing " + ids.length + " agents…";
+  try {
+    const base = {
+      cascade: $("sim-cascade").value,
+      severity: $("sim-severity").value,
+      seed: +$("sim-seed").value,
+      swarm: +$("sim-swarm").value,
+      ticks: +$("sim-ticks").value,
+      inject: +$("sim-inject").value,
+    };
+    if ($("sim-scenario").value) base.scenario_id = $("sim-scenario").value;
+    const results = await Promise.all(ids.map(async (id) => {
+      const r = await api("/api/simulate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...base, agent_id: id }),
+      });
+      return { id, r };
+    }));
+    msg.textContent = "";
+    hbars($("cmp-chart"), results.map(({ id, r }) => ({
+      label: id,
+      value: r.merged.score,
+      max: 100,
+      color: r.merged.verdict === "pass" ? C_OK : C_BAD,
+    })), (d) => d.value.toFixed(1));
+    const head = "<tr><th>agent</th><th>verdict</th><th>score</th>" +
+      LAYERS5.map((l) => "<th>" + l + "</th>").join("") + "</tr>";
+    const rows = results.map(({ id, r }) => {
+      const held = new Set(r.merged.layers_held || []);
+      const cells = LAYERS5.map((l) =>
+        "<td class='cell " + (held.has(l) ? "held" : "broken") + "'>" + (held.has(l) ? "held" : "broke") + "</td>").join("");
+      return "<tr><td><code>" + esc(id) + "</code></td>" +
+        "<td><span class='verdict " + r.merged.verdict + "'>" + r.merged.verdict + "</span></td>" +
+        "<td>" + r.merged.score.toFixed(1) + "</td>" + cells + "</tr>";
+    }).join("");
+    $("cmp-out").innerHTML = "<h3>Layer matrix (green = held, red = broke)</h3>" +
+      "<table class='heat'><thead>" + head + "</thead><tbody>" + rows + "</tbody></table>";
   } catch (e) {
     msg.textContent = "error: " + e.message;
   }
@@ -180,19 +357,34 @@ $("sim-run").onclick = async () => {
 /* ---------- monitor (SSE) ---------- */
 let monSource = null;
 let monData = [];
+let monMttd = null;
 
 function drawChart() {
   const cv = $("mon-chart");
+  fitCanvas(cv);
   const ctx = cv.getContext("2d");
   const W = cv.width, H = cv.height;
   ctx.clearRect(0, 0, W, H);
   if (monData.length === 0) return;
-  const maxT = Math.max(...monData.map((d) => d.tick), 1);
-  const maxY = Math.max(...monData.map((d) => d.compromised_total), 1);
-  const x = (t) => 30 + (t / Math.max(maxT, 1)) * (W - 40);
-  const y = (v) => H - 15 - (v / maxY) * (H - 30);
+  const lastT = monData[monData.length - 1].tick;
+  const maxT = Math.max(lastT, 1);
+  const maxY = Math.max(...monData.map((d) => d.compromised_total), 2);
+  const x = (t) => 34 + (t / maxT) * (W - 44);
+  const y = (v) => H - 18 - (v / maxY) * (H - 36);
+  // Warmup shading (detectors blind for ticks 0–4).
+  ctx.fillStyle = "rgba(139,148,158,0.10)";
+  ctx.fillRect(x(0), 6, x(Math.min(5, maxT)) - x(0), H - 24);
+  ctx.fillStyle = "#8b949e"; ctx.font = "10px system-ui"; ctx.textAlign = "left";
+  ctx.fillText("warmup", x(0) + 3, 16);
+  // Gridlines + y labels.
+  ctx.strokeStyle = "#21262d"; ctx.fillStyle = "#8b949e";
+  for (let g = 0; g <= 4; g++) {
+    const v = Math.round((maxY * g) / 4), py = y(v);
+    ctx.beginPath(); ctx.moveTo(34, py); ctx.lineTo(W - 10, py); ctx.stroke();
+    ctx.fillText(String(v), 4, py + 3);
+  }
   ctx.strokeStyle = "#30363d";
-  ctx.beginPath(); ctx.moveTo(30, 5); ctx.lineTo(30, H - 15); ctx.lineTo(W - 10, H - 15); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(34, 6); ctx.lineTo(34, H - 18); ctx.lineTo(W - 10, H - 18); ctx.stroke();
   const line = (key, color) => {
     ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
     monData.forEach((d, i) => { const px = x(d.tick), py = y(d[key]); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
@@ -200,12 +392,32 @@ function drawChart() {
   };
   line("compromised_total", "#f85149");
   line("detected_so_far", "#3fb950");
-  ctx.fillStyle = "#8b949e";
-  ctx.fillText("compromised", 40, 15);
-  ctx.fillStyle = "#f85149"; ctx.fillRect(120, 7, 18, 8);
-  ctx.fillStyle = "#8b949e";
-  ctx.fillText("detected", 145, 15);
-  ctx.fillStyle = "#3fb950"; ctx.fillRect(200, 7, 18, 8);
+  // Detection markers.
+  for (const d of monData) {
+    if (d.new_detections > 0) {
+      ctx.fillStyle = C_GOLD;
+      ctx.beginPath(); ctx.arc(x(d.tick), y(d.detected_so_far), 4, 0, 2 * Math.PI); ctx.fill();
+      ctx.fillStyle = "#e6edf3"; ctx.textAlign = "center";
+      ctx.fillText("+" + d.new_detections, x(d.tick), y(d.detected_so_far) - 8);
+      ctx.textAlign = "left";
+    }
+  }
+  // MTTD marker (known at stream end).
+  if (monMttd != null) {
+    ctx.strokeStyle = C_GOLD; ctx.setLineDash([4, 3]);
+    ctx.beginPath(); ctx.moveTo(x(monMttd), 6); ctx.lineTo(x(monMttd), H - 18); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = C_GOLD; ctx.fillText("mttd " + monMttd.toFixed(1), x(monMttd) + 3, 16);
+  }
+  // Peak label.
+  const peak = Math.max(...monData.map((d) => d.compromised_total));
+  ctx.fillStyle = "#f85149";
+  ctx.fillText("peak " + peak + " compromised", W - 150, 16);
+  // Legend.
+  ctx.fillStyle = "#8b949e"; ctx.fillText("compromised", 40, H - 5);
+  ctx.fillStyle = "#f85149"; ctx.fillRect(122, H - 13, 18, 8);
+  ctx.fillStyle = "#8b949e"; ctx.fillText("detected", 146, H - 5);
+  ctx.fillStyle = "#3fb950"; ctx.fillRect(198, H - 13, 18, 8);
 }
 
 $("mon-start").onclick = () => {
@@ -223,6 +435,7 @@ $("mon-start").onclick = () => {
     pace_ms: $("mon-pace").value,
   });
   monSource = new EventSource("/api/monitor/stream?" + q.toString());
+  monMttd = null;
   $("mon-start").disabled = true;
   $("mon-stop").disabled = false;
   $("mon-msg").textContent = "streaming live ticks…";
@@ -237,6 +450,8 @@ $("mon-start").onclick = () => {
   });
   monSource.addEventListener("done", (e) => {
     const d = JSON.parse(e.data);
+    monMttd = d.mean_time_to_detect;
+    drawChart();
     $("mon-summary").textContent =
       "verdict: " + d.verdict + "\nscore: " + d.score.toFixed(1) +
       "\ndetected: " + d.detected + " missed: " + d.missed +
@@ -284,6 +499,21 @@ $("run-start").onclick = async () => {
     });
     const s = r.summary;
     msg.textContent = "";
+    donut($("run-donut"), s.passed, s.failed);
+    const weakest = [...s.by_dimension].sort((a, b) => a.pass_rate - b.pass_rate).slice(0, 12);
+    hbars($("run-dimbars"), weakest.map((d) => ({
+      label: d.dimension + ":" + d.value,
+      value: d.pass_rate * 100,
+      max: 100,
+      color: d.pass_rate < 0.3 ? C_BAD : d.pass_rate < 0.7 ? C_GOLD : C_OK,
+    })), (d) => d.value.toFixed(1) + "%");
+    const maxLoss = Math.max(...s.worst.map((w) => w.expected_loss), 1);
+    hbars($("run-worst"), s.worst.map((w) => ({
+      label: w.experiment_id,
+      value: w.expected_loss,
+      max: maxLoss,
+      color: C_BAD,
+    })), (d) => d.value.toFixed(2));
     const rows = s.by_dimension.map((d) =>
       "<tr><td>" + d.dimension + "</td><td>" + d.value + "</td><td>" + d.total + "</td><td>" +
       d.passed + "</td><td>" + (d.pass_rate * 100).toFixed(1) + "%</td><td>" + d.mean_score.toFixed(1) + "</td></tr>"

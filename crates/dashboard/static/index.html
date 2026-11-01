@@ -70,6 +70,14 @@
       <div class="row"><button id="sim-run">Run simulation</button><span id="sim-msg" class="msg"></span></div>
       <div id="sim-out"></div>
     </div>
+    <div class="card">
+      <h2>Compare agents on the same scenario</h2>
+      <p class="hint">Same cascade / scenario / seed for every checked agent — the grouped bars and layer matrix show which agent shape holds up.</p>
+      <div id="cmp-agents" class="checkgrid"></div>
+      <div class="row"><button id="cmp-run">Compare checked agents</button><span id="cmp-msg" class="msg"></span></div>
+      <canvas id="cmp-chart" width="900" height="240"></canvas>
+      <div id="cmp-out"></div>
+    </div>
   </section>
 
   <!-- MONITOR -->
@@ -111,6 +119,11 @@
         <label>inject <input id="run-inject" type="number" value="2"></label>
       </div>
       <div class="row"><button id="run-start">Run campaign</button><span id="run-msg" class="msg"></span></div>
+      <div class="cols">
+        <div class="card grow"><h3>Pass / fail</h3><canvas id="run-donut" width="260" height="180"></canvas></div>
+        <div class="card grow"><h3>Weakest values (lowest pass rate)</h3><canvas id="run-dimbars" width="560" height="260"></canvas></div>
+      </div>
+      <div class="card"><h3>Worst cells by expected loss</h3><canvas id="run-worst" width="900" height="280"></canvas></div>
       <div id="run-out"></div>
     </div>
   </section>

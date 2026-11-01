@@ -19,6 +19,9 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | Tab | What it does |
 |---|---|
 | Design | Design & Architecture docs with live Mermaid diagrams (sibling-style tab): system context, runtime flows, data model, threat model, matrix & reporting. Source toggle per doc. |
+| Simulate | Score gauge, blast-ladder strip, swarm sparkline, 5-layer pills — plus **compare mode**: same scenario across checked agents with grouped score bars and a held/broke layer heatmap. |
+| Monitor | Live tick chart with warmup shading, detection markers, MTTD line, peak label, y gridlines, event log, stream summary. |
+| Campaign | Pass/fail donut, weakest-values bars (12 lowest pass-rate cells), worst-cells loss bars, plus the full tables. |
 | Agents | Load agent specs (JSON, validated), list/delete, reset the 4 presets (unmanaged-baseline, detect-only, guarded-fleet, card-purchaser). Registry persists to `AGENT_STORE` (`./data/agents.json` in compose). |
 | Simulate | Pick a loaded agent + cascade/severity → guardrail + cascade + swarm verdict, layers held/broken, propagation steps, SLA state. |
 | Monitor | Live tick stream (SSE) with compromised-vs-detected chart, detection event log, done summary (verdict, score, MTTD, peak, SLA). |

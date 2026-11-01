@@ -46,6 +46,13 @@ pre { white-space: pre-wrap; word-break: break-word; background: #0d1117; paddin
 .markdown blockquote { border-left: 3px solid #1f6feb; margin: 0.5rem 0; padding: 0.25rem 0.75rem; color: #8b949e; }
 .markdown .mermaid { background: #0d1117; border: 1px solid #21262d; border-radius: 6px; padding: 0.5rem; overflow: auto; }
 .markdown .mermaid-src { max-height: 220px; }
+.checkgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0.15rem 0.75rem; margin: 0.5rem 0; font-size: 0.85rem; }
+.checkgrid label { display: flex; gap: 0.35rem; align-items: center; }
+.checkgrid input { accent-color: #1f6feb; }
+table.heat td.cell { font-size: 0.75rem; text-align: center; font-weight: bold; }
+table.heat td.cell.held { background: #0a2a1a; color: #3fb950; }
+table.heat td.cell.broken { background: #2a0a0a; color: #f85149; }
+canvas { max-width: 100%; }
 #design-list button { display: block; width: 100%; text-align: left; background: transparent; color: #e6edf3; border: 1px solid transparent; border-radius: 6px; padding: 0.4rem 0.6rem; margin: 0.15rem 0; }
 #design-list button span { color: #8b949e; font-size: 0.78rem; }
 #design-list button.on { background: #161b22; border-color: #30363d; }

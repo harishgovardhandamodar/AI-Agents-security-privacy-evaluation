@@ -159,6 +159,55 @@ async fn simulate_with_named_scenario() {
 }
 
 #[tokio::test]
+async fn sensitivity_finds_load_bearing_control() {
+    let (addr, c) = spawn_server().await;
+    let r: serde_json::Value = c
+        .post(format!("http://{addr}/api/sensitivity"))
+        .json(&serde_json::json!({
+            "agent_id": "card-purchaser",
+            "scenario_id": "fin-card-injection",
+            "seed": 7,
+            "swarm": 20,
+            "ticks": 30,
+            "inject": 1
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let deltas = r["deltas"].as_array().unwrap();
+    assert!(!deltas.is_empty(), "card-purchaser has controls to drop");
+    // Sorted most-damaging first.
+    let first = deltas[0]["score_delta"].as_f64().unwrap();
+    let last = deltas[deltas.len() - 1]["score_delta"].as_f64().unwrap();
+    assert!(first <= last);
+    assert!(first < 0.0, "dropping the load-bearing control must hurt");
+    assert!(r["load_bearing"].as_str().is_some());
+
+    // Unmanaged baseline: nothing to drop, nothing found.
+    let r: serde_json::Value = c
+        .post(format!("http://{addr}/api/sensitivity"))
+        .json(&serde_json::json!({
+            "agent_id": "unmanaged-baseline",
+            "scenario_id": "fin-card-injection",
+            "seed": 7,
+            "swarm": 20,
+            "ticks": 30,
+            "inject": 1
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["deltas"].as_array().unwrap().len(), 0);
+    assert!(r["load_bearing"].is_null());
+}
+
+#[tokio::test]
 async fn swarm_and_monitor_stream() {
     let (addr, c) = spawn_server().await;
     let sw: serde_json::Value = c

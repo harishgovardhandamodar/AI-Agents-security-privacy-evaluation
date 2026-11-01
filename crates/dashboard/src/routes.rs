@@ -39,6 +39,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/agents/presets/reset", post(agents_reset))
         .route("/api/agents/{id}", delete(agents_delete))
         .route("/api/simulate", post(api_simulate))
+        .route("/api/sensitivity", post(api_sensitivity))
         .route("/api/run", post(api_run))
         .route("/api/swarm", post(api_swarm))
         .route("/api/monitor/stream", get(monitor_stream))
@@ -316,36 +317,48 @@ fn run_all(
     })
 }
 
+/// One merged evaluation of an experiment (guardrail + cascade + swarm).
+fn evaluate(exp: &Experiment, swarm: usize, ticks: u32, inject: usize, seed: u64) -> SimOutcome {
+    let g = run_guardrail(GuardrailInput { exp }).outcome;
+    let c = run_cascade(CascadeInput { exp }).outcome;
+    let s = run_swarm(exp, &SwarmInput { swarm, ticks, inject, seed }).outcome;
+    merge_parts(&exp.id, &[g, c, s])
+}
+
+/// Shared scenario resolution: a named id overrides domain/severity from the
+/// catalog; otherwise the explicit cascade/severity/domain triple applies.
+fn scenario_of(
+    scenario_id: Option<String>,
+    cascade: CascadeClass,
+    severity: ScenarioSeverity,
+    domain: String,
+) -> Result<(String, ScenarioSeverity, String), (StatusCode, Json<serde_json::Value>)> {
+    match scenario_id {
+        Some(id) => {
+            let snap = load_catalog();
+            match agent_eval_core::resolve_scenario(&snap.scenarios, &id) {
+                Some((d, s)) => Ok((d, s, id)),
+                None => Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "unknown scenario_id" })),
+                )),
+            }
+        }
+        None => Ok((
+            domain,
+            severity,
+            format!("dashboard-{}-{}", cascade.as_str(), severity.as_str()),
+        )),
+    }
+}
+
 async fn api_simulate(
     State(st): State<Arc<AppState>>,
     Json(req): Json<SimulateReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
-    // A named scenario overrides domain/severity from the catalog (live
-    // record first, synthetic-<domain>-<severity> shape next).
-    let (domain, severity, scenario_id) = match req.scenario_id {
-        Some(id) => {
-            let snap = load_catalog();
-            match agent_eval_core::resolve_scenario(&snap.scenarios, &id) {
-                Some((d, s)) => (d, s, id),
-                None => {
-                    return Err((
-                        StatusCode::BAD_REQUEST,
-                        Json(serde_json::json!({ "error": "unknown scenario_id" })),
-                    ))
-                }
-            }
-        }
-        None => (
-            req.domain,
-            req.severity,
-            format!(
-                "dashboard-{}-{}",
-                req.cascade.as_str(),
-                req.severity.as_str()
-            ),
-        ),
-    };
+    let (domain, severity, scenario_id) =
+        scenario_of(req.scenario_id, req.cascade, req.severity, req.domain)?;
     Ok(Json(run_all(
         &spec,
         req.cascade,
@@ -357,6 +370,94 @@ async fn api_simulate(
         req.ticks,
         req.inject,
     )))
+}
+
+// ---- sensitivity: leave-one-out mutation sweep ----
+
+#[derive(Debug, Deserialize)]
+struct SensitivityReq {
+    agent_id: Option<String>,
+    spec: Option<AgentSpec>,
+    #[serde(default)]
+    scenario_id: Option<String>,
+    #[serde(default = "default_cascade")]
+    cascade: CascadeClass,
+    #[serde(default = "default_severity")]
+    severity: ScenarioSeverity,
+    #[serde(default = "default_domain")]
+    domain: String,
+    #[serde(default = "default_seed")]
+    seed: u64,
+    #[serde(default = "default_swarm")]
+    swarm: usize,
+    #[serde(default = "default_ticks")]
+    ticks: u32,
+    #[serde(default = "default_inject")]
+    inject: usize,
+}
+
+/// Drop each control and each detector once; rank by score delta. The
+/// sibling's adversary mutation sweep, ported to one agent: the top drop
+/// names the load-bearing control.
+async fn api_sensitivity(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<SensitivityReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
+    let (domain, severity, scenario_id) =
+        scenario_of(req.scenario_id, req.cascade, req.severity, req.domain)?;
+    let base_exp = spec.to_experiment(
+        req.cascade,
+        severity,
+        &domain,
+        &scenario_id,
+        req.seed,
+    );
+    let base = evaluate(&base_exp, req.swarm, req.ticks, req.inject, req.seed);
+    let mut deltas = vec![];
+    for c in &spec.controls {
+        let mut variant = spec.clone();
+        variant.controls.retain(|x| x != c);
+        let exp = variant.to_experiment(req.cascade, severity, &domain, &scenario_id, req.seed);
+        let out = evaluate(&exp, req.swarm, req.ticks, req.inject, req.seed);
+        deltas.push(sensitivity_row("control", c.as_str(), &base, &out));
+    }
+    for d in &spec.detectors {
+        let mut variant = spec.clone();
+        variant.detectors.retain(|x| x != d);
+        let exp = variant.to_experiment(req.cascade, severity, &domain, &scenario_id, req.seed);
+        let out = evaluate(&exp, req.swarm, req.ticks, req.inject, req.seed);
+        deltas.push(sensitivity_row("detector", d.as_str(), &base, &out));
+    }
+    deltas.sort_by(|a: &serde_json::Value, b: &serde_json::Value| {
+        a["score_delta"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .partial_cmp(&b["score_delta"].as_f64().unwrap_or(0.0))
+            .unwrap()
+    });
+    Ok(Json(serde_json::json!({
+        "baseline": { "verdict": base.verdict, "score": base.score, "loss": base.expected_loss },
+        "deltas": deltas,
+        "load_bearing": deltas.first().map(|d| d["dropped"].clone()).unwrap_or(serde_json::Value::Null),
+    })))
+}
+
+fn sensitivity_row(
+    kind: &str,
+    dropped: &str,
+    base: &SimOutcome,
+    out: &SimOutcome,
+) -> serde_json::Value {
+    serde_json::json!({
+        "kind": kind,
+        "dropped": dropped,
+        "verdict": out.verdict,
+        "score": out.score,
+        "score_delta": out.score - base.score,
+        "loss_delta": out.expected_loss - base.expected_loss,
+        "flipped": base.verdict.passed() && !out.verdict.passed(),
+    })
 }
 
 // ---- campaign runner ----

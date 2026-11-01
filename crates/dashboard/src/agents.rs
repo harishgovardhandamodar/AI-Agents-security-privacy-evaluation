@@ -237,7 +237,14 @@ pub fn presets() -> Vec<AgentSpec> {
             rollout: Rollout::Shadow,
             approval_gate: ApprovalGate::Gated,
             isolation: IsolationLevel::SandboxNoNet,
-            controls: vec![C::Sandbox, C::Egress, C::LeastPriv, C::Approval, C::KillSwitch, C::Audit],
+            controls: vec![
+                C::Sandbox,
+                C::Egress,
+                C::LeastPriv,
+                C::Approval,
+                C::KillSwitch,
+                C::Audit,
+            ],
             detectors: vec![Detector::Behaviour, Detector::Goal],
             watch_archetype: Some(RogueArchetype::Hijack),
             notes: "The $50k prompt-injection flagship (fin-card-injection).".into(),
@@ -288,7 +295,10 @@ impl AgentRegistry {
 
     pub fn upsert(&self, spec: AgentSpec) -> Result<AgentSpec, String> {
         spec.validate()?;
-        self.agents.write().unwrap().insert(spec.id.clone(), spec.clone());
+        self.agents
+            .write()
+            .unwrap()
+            .insert(spec.id.clone(), spec.clone());
         self.persist();
         Ok(spec)
     }

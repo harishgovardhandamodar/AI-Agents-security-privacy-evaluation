@@ -7,10 +7,12 @@
 
 mod agents;
 mod backends;
+mod design_docs;
 mod routes;
 
 pub use agents::{presets, AgentRegistry, AgentSpec};
 pub use backends::{BackendStatus, LlmConfig};
+pub use design_docs::{get as get_design_doc, DESIGN_DOCS};
 pub use routes::build_router;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};

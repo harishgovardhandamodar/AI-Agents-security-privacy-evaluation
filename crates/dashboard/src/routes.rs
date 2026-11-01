@@ -1,7 +1,11 @@
 //! HTTP routes: dashboard UI, agent registry, simulation, monitor stream,
 //! campaign runner, and the axiom-first LLM proxy.
 
-use crate::{agents::AgentSpec, backends::{fallback_reply, probe, BackendStatus}, AppState};
+use crate::{
+    agents::AgentSpec,
+    backends::{fallback_reply, probe, BackendStatus},
+    AppState,
+};
 use agent_eval_core::{load_catalog, CascadeClass, ScenarioSeverity};
 use agent_eval_matrix::{CampaignDims, CampaignResult, RunnerConfig, Strategy};
 use agent_eval_report::aggregate;
@@ -39,6 +43,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/monitor/stream", get(monitor_stream))
         .route("/api/llm/health", get(llm_health))
         .route("/api/llm/chat", post(llm_chat))
+        .route("/api/design", get(design_list))
+        .route("/api/design/{id}", get(design_get))
+        .route("/vendor/mermaid.min.js", get(vendor_mermaid))
         .with_state(state)
 }
 
@@ -49,11 +56,17 @@ async fn index() -> Html<&'static str> {
 }
 
 async fn app_js() -> ([(&'static str, &'static str); 1], &'static str) {
-    ([("content-type", "application/javascript")], include_str!("../static/app.js"))
+    (
+        [("content-type", "application/javascript")],
+        include_str!("../static/app.js"),
+    )
 }
 
 async fn styles() -> ([(&'static str, &'static str); 1], &'static str) {
-    ([("content-type", "text/css")], include_str!("../static/styles.css"))
+    (
+        [("content-type", "text/css")],
+        include_str!("../static/styles.css"),
+    )
 }
 
 // ---- health / catalog / dims ----
@@ -98,10 +111,12 @@ async fn agents_upsert(
     State(st): State<Arc<AppState>>,
     Json(spec): Json<AgentSpec>,
 ) -> Result<Json<AgentSpec>, (StatusCode, Json<serde_json::Value>)> {
-    st.registry
-        .upsert(spec)
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))))
+    st.registry.upsert(spec).map(Json).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": e })),
+        )
+    })
 }
 
 async fn agents_delete(
@@ -111,7 +126,10 @@ async fn agents_delete(
     if st.registry.remove(&id) {
         Ok(Json(serde_json::json!({ "removed": id })))
     } else {
-        Err((StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "unknown agent" }))))
+        Err((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "unknown agent" })),
+        ))
     }
 }
 
@@ -171,8 +189,12 @@ fn resolve_spec(
     spec: &Option<AgentSpec>,
 ) -> Result<AgentSpec, (StatusCode, Json<serde_json::Value>)> {
     if let Some(s) = spec {
-        s.validate()
-            .map_err(|e| (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))))?;
+        s.validate().map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": e })),
+            )
+        })?;
         return Ok(s.clone());
     }
     if let Some(id) = agent_id {
@@ -226,6 +248,8 @@ fn merge_parts(id: &str, parts: &[SimOutcome]) -> SimOutcome {
     }
 }
 
+// Nine scalar params read clearer than a bag struct at the single call site.
+#[allow(clippy::too_many_arguments)]
 fn run_all(
     spec: &AgentSpec,
     cascade: CascadeClass,
@@ -240,7 +264,16 @@ fn run_all(
     let exp: Experiment = spec.to_experiment(cascade, severity, domain, scenario_id, seed);
     let g = run_guardrail(GuardrailInput { exp: &exp }).outcome;
     let c = run_cascade(CascadeInput { exp: &exp });
-    let s = run_swarm(&exp, &SwarmInput { swarm, ticks, inject, seed }).outcome;
+    let s = run_swarm(
+        &exp,
+        &SwarmInput {
+            swarm,
+            ticks,
+            inject,
+            seed,
+        },
+    )
+    .outcome;
     let merged = merge_parts(&exp.id, &[g.clone(), c.outcome.clone(), s.clone()]);
     serde_json::json!({
         "experiment": exp,
@@ -272,7 +305,15 @@ async fn api_simulate(
                 }
             }
         }
-        None => (req.domain, req.severity, format!("dashboard-{}-{}", req.cascade.as_str(), req.severity.as_str())),
+        None => (
+            req.domain,
+            req.severity,
+            format!(
+                "dashboard-{}-{}",
+                req.cascade.as_str(),
+                req.severity.as_str()
+            ),
+        ),
     };
     Ok(Json(run_all(
         &spec,
@@ -333,12 +374,12 @@ async fn api_run(
         StrategyArg::Pairwise => Strategy::Pairwise,
     };
     let dims = CampaignDims::default();
-    if matches!(strategy, Strategy::Exhaustive)
-        && dims.cartesian_size() > req.sample as u128
-    {
+    if matches!(strategy, Strategy::Exhaustive) && dims.cartesian_size() > req.sample as u128 {
         return Err((
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "exhaustive product exceeds sample cap; use sampled/pairwise" })),
+            Json(
+                serde_json::json!({ "error": "exhaustive product exceeds sample cap; use sampled/pairwise" }),
+            ),
         ));
     }
     let cfg = RunnerConfig {
@@ -439,11 +480,15 @@ fn default_pace() -> u64 {
 async fn monitor_stream(
     State(st): State<Arc<AppState>>,
     Query(q): Query<StreamQuery>,
-) -> Result<Sse<impl futures_core::Stream<Item = Result<Event, Infallible>>>, (StatusCode, Json<serde_json::Value>)>
-{
+) -> Result<
+    Sse<impl futures_core::Stream<Item = Result<Event, Infallible>>>,
+    (StatusCode, Json<serde_json::Value>),
+> {
     let spec = st.registry.get(&q.agent_id).ok_or((
         StatusCode::NOT_FOUND,
-        Json(serde_json::json!({ "error": "unknown agent_id; load it first via POST /api/agents" })),
+        Json(
+            serde_json::json!({ "error": "unknown agent_id; load it first via POST /api/agents" }),
+        ),
     ))?;
     if q.ticks == 0 || q.ticks > 500 {
         return Err((
@@ -503,13 +548,23 @@ async fn llm_health(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> 
     let ordered = st.llm.ordered();
     let mut out = Vec::with_capacity(ordered.len());
     for (i, b) in ordered.iter().enumerate() {
-        out.push(probe(&st.http, b, if i == 0 {
-            Duration::from_secs(6)
-        } else {
-            Duration::from_millis(2500)
-        }).await);
+        out.push(
+            probe(
+                &st.http,
+                b,
+                if i == 0 {
+                    Duration::from_secs(6)
+                } else {
+                    Duration::from_millis(2500)
+                },
+            )
+            .await,
+        );
     }
-    let primary = out.first().map(|b: &BackendStatus| b.online).unwrap_or(false);
+    let primary = out
+        .first()
+        .map(|b: &BackendStatus| b.online)
+        .unwrap_or(false);
     Json(serde_json::json!({ "primary_online": primary, "backends": out }))
 }
 
@@ -535,7 +590,9 @@ async fn llm_chat(
         return Json(serde_json::json!({ "error": "messages must be 1..=20", "fallback": true }));
     }
     if req.messages.iter().any(|m| m.content.len() > 8000) {
-        return Json(serde_json::json!({ "error": "message too long (8000 chars max)", "fallback": true }));
+        return Json(
+            serde_json::json!({ "error": "message too long (8000 chars max)", "fallback": true }),
+        );
     }
     // Pinning: body.backend or X-Fox-Backend header puts that backend first.
     let pinned = req
@@ -550,7 +607,13 @@ async fn llm_chat(
         .map(|s| s.to_lowercase());
     let mut ordered = st.llm.ordered();
     if let Some(p) = pinned.as_deref() {
-        ordered.sort_by_key(|b| if b.name.to_lowercase().starts_with(p) { 0 } else { 1 });
+        ordered.sort_by_key(|b| {
+            if b.name.to_lowercase().starts_with(p) {
+                0
+            } else {
+                1
+            }
+        });
     }
     let model = req.model.unwrap_or_else(|| st.llm.model.clone());
     let mut tried: HashMap<String, String> = HashMap::new();
@@ -599,15 +662,23 @@ async fn llm_chat(
             Err(e) => {
                 tried.insert(
                     b.name.clone(),
-                    if e.is_timeout() { "timeout".into() } else { "unreachable".into() },
+                    if e.is_timeout() {
+                        "timeout".into()
+                    } else {
+                        "unreachable".into()
+                    },
                 );
             }
         }
     }
-    let tail = req.messages.last().map(|m| {
-        let c = &m.content;
-        c[c.len().saturating_sub(120)..].to_string()
-    }).unwrap_or_default();
+    let tail = req
+        .messages
+        .last()
+        .map(|m| {
+            let c = &m.content;
+            c[c.len().saturating_sub(120)..].to_string()
+        })
+        .unwrap_or_default();
     Json(serde_json::json!({
         "backend": "fallback",
         "model": model,
@@ -615,4 +686,52 @@ async fn llm_chat(
         "fallback": true,
         "tried": tried,
     }))
+}
+
+// ---- design & architecture docs ----
+
+async fn design_list() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "docs": crate::design_docs::DESIGN_DOCS.iter().map(|d| serde_json::json!({
+            "id": d.id, "title": d.title, "group": d.group, "answers": d.answers,
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+async fn design_get(
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    match crate::design_docs::get(&id) {
+        Some(d) => Ok(Json(serde_json::json!({
+            "id": d.id, "title": d.title, "group": d.group,
+            "answers": d.answers, "markdown": d.markdown,
+        }))),
+        None => Err((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "unknown design doc" })),
+        )),
+    }
+}
+
+/// Vendored Mermaid, served from the sibling checkout when present (same
+/// offline-first posture as the sibling, which vendors it under
+/// `js/vendor/`). Absent ⇒ the UI degrades diagrams to code blocks.
+async fn vendor_mermaid(
+) -> Result<([(&'static str, &'static str); 1], Vec<u8>), (StatusCode, Json<serde_json::Value>)> {
+    let path = std::env::var("MERMAID_PATH").unwrap_or_else(|_| {
+        // crates/dashboard → repo root (up 2) → WorkBook (up 3) → sibling.
+        format!(
+            "{}/AI-Agents-Patterns/js/vendor/mermaid.min.js",
+            env!("CARGO_MANIFEST_DIR").to_owned() + "/../../.."
+        )
+    });
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(([("content-type", "application/javascript")], bytes)),
+        Err(_) => Err((
+            StatusCode::NOT_FOUND,
+            Json(
+                serde_json::json!({ "error": "mermaid not vendored here; diagrams render as code" }),
+            ),
+        )),
+    }
 }

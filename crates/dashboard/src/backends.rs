@@ -27,7 +27,10 @@ impl LlmConfig {
     pub fn from_env() -> Self {
         let secs = |k: &str, d: f64| {
             Duration::from_secs_f64(
-                std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d),
+                std::env::var(k)
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(d),
             )
         };
         Self {
@@ -77,7 +80,11 @@ pub struct BackendStatus {
 }
 
 /// Fast liveness + model-count probe. Never fails closed (offline is data).
-pub async fn probe(client: &reqwest::Client, backend: &Backend, timeout: Duration) -> BackendStatus {
+pub async fn probe(
+    client: &reqwest::Client,
+    backend: &Backend,
+    timeout: Duration,
+) -> BackendStatus {
     let t0 = Instant::now();
     let mut st = BackendStatus {
         name: backend.name.clone(),
@@ -99,10 +106,7 @@ pub async fn probe(client: &reqwest::Client, backend: &Backend, timeout: Duratio
                 match resp.json::<serde_json::Value>().await {
                     Ok(v) => {
                         st.online = true;
-                        st.models = v
-                            .get("data")
-                            .and_then(|d| d.as_array())
-                            .map(|a| a.len());
+                        st.models = v.get("data").and_then(|d| d.as_array()).map(|a| a.len());
                     }
                     Err(e) => st.error = Some(format!("bad-body: {e}")),
                 }
@@ -112,7 +116,11 @@ pub async fn probe(client: &reqwest::Client, backend: &Backend, timeout: Duratio
         }
         Err(e) => {
             st.latency_ms = t0.elapsed().as_millis() as u64;
-            st.error = Some(if e.is_timeout() { "timeout".into() } else { "unreachable".into() });
+            st.error = Some(if e.is_timeout() {
+                "timeout".into()
+            } else {
+                "unreachable".into()
+            });
         }
     }
     st
@@ -137,8 +145,14 @@ mod tests {
     fn cfg(primary: &str, fox_url: &str, axiom_url: &str) -> LlmConfig {
         LlmConfig {
             primary: primary.into(),
-            fox: Backend { name: "fox-services".into(), url: fox_url.into() },
-            axiom: Backend { name: "axiom".into(), url: axiom_url.into() },
+            fox: Backend {
+                name: "fox-services".into(),
+                url: fox_url.into(),
+            },
+            axiom: Backend {
+                name: "axiom".into(),
+                url: axiom_url.into(),
+            },
             model: "m".into(),
             connect_timeout: Duration::from_secs(1),
             read_timeout: Duration::from_secs(5),
@@ -169,7 +183,10 @@ mod tests {
     #[tokio::test]
     async fn probe_offline_is_data_not_error() {
         let client = reqwest::Client::new();
-        let b = Backend { name: "void".into(), url: "http://127.0.0.1:1".into() };
+        let b = Backend {
+            name: "void".into(),
+            url: "http://127.0.0.1:1".into(),
+        };
         let st = probe(&client, &b, Duration::from_millis(300)).await;
         assert!(!st.online);
         assert!(st.error.is_some());

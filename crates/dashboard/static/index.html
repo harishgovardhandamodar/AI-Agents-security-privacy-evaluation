@@ -23,6 +23,7 @@
   <button data-tab="simulate">Simulate</button>
   <button data-tab="monitor">Monitor</button>
   <button data-tab="campaign">Campaign</button>
+  <button data-tab="design">Design</button>
   <button data-tab="model">Model</button>
 </nav>
 
@@ -111,6 +112,25 @@
       </div>
       <div class="row"><button id="run-start">Run campaign</button><span id="run-msg" class="msg"></span></div>
       <div id="run-out"></div>
+    </div>
+  </section>
+
+  <!-- DESIGN -->
+  <section id="tab-design" class="tab">
+    <div class="cols">
+      <div class="card" style="min-width:260px;max-width:320px">
+        <h2>Design &amp; Architecture</h2>
+        <p class="hint">System docs with live diagrams, after the sibling's Design tab.</p>
+        <div id="design-list"></div>
+      </div>
+      <div class="card grow">
+        <div class="row" style="justify-content:space-between">
+          <h2 id="design-title">—</h2>
+          <button id="design-source" class="mini">view source</button>
+        </div>
+        <p class="hint" id="design-answers"></p>
+        <div id="design-doc" class="markdown"></div>
+      </div>
     </div>
   </section>
 

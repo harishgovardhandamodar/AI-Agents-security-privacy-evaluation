@@ -18,6 +18,7 @@ Configuration is all environment (see `.env.example`); CLI flags override
 
 | Tab | What it does |
 |---|---|
+| Design | Design & Architecture docs with live Mermaid diagrams (sibling-style tab): system context, runtime flows, data model, threat model, matrix & reporting. Source toggle per doc. |
 | Agents | Load agent specs (JSON, validated), list/delete, reset the 4 presets (unmanaged-baseline, detect-only, guarded-fleet, card-purchaser). Registry persists to `AGENT_STORE` (`./data/agents.json` in compose). |
 | Simulate | Pick a loaded agent + cascade/severity → guardrail + cascade + swarm verdict, layers held/broken, propagation steps, SLA state. |
 | Monitor | Live tick stream (SSE) with compromised-vs-detected chart, detection event log, done summary (verdict, score, MTTD, peak, SLA). |
@@ -40,6 +41,8 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | `/api/monitor/stream?agent_id=…` | GET (SSE) | `agent` → `tick`* → `done` |
 | `/api/llm/health` | GET | per-backend probe (axiom first) |
 | `/api/llm/chat` | POST | `{messages≤20, model?, backend?}` + `X-Fox-Backend` pin; failover, deterministic local fallback |
+| `/api/design` / `/api/design/{id}` | GET | 5 architecture docs (grouped) + markdown |
+| `/vendor/mermaid.min.js` | GET | Sibling-vendored Mermaid when the checkout is present (404 → code blocks) |
 
 ## Backend failover
 

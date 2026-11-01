@@ -79,23 +79,17 @@ fn dim_values(dims: &CampaignDims) -> Vec<(String, Vec<String>)> {
             "scenario".into(),
             dims.scenarios.iter().map(|v| v.id.clone()).collect(),
         ),
-        (
-            "domain".into(),
-            dims.domains_covered(),
-        ),
-        (
-            "severity".into(),
-            {
-                let mut s: Vec<String> = dims
-                    .scenarios
-                    .iter()
-                    .map(|v| v.severity.as_str().into())
-                    .collect();
-                s.sort();
-                s.dedup();
-                s
-            },
-        ),
+        ("domain".into(), dims.domains_covered()),
+        ("severity".into(), {
+            let mut s: Vec<String> = dims
+                .scenarios
+                .iter()
+                .map(|v| v.severity.as_str().into())
+                .collect();
+            s.sort();
+            s.dedup();
+            s
+        }),
     ]
 }
 

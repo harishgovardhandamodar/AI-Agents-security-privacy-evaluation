@@ -1,7 +1,9 @@
 //! Integration: live server on an ephemeral port (health, catalog, simulate,
 //! swarm, SSE stream, LLM failover to local fallback, agent CRUD).
 
-use agent_eval_dashboard::{build_router, presets, AgentRegistry, AppState, DashboardConfig, LlmConfig};
+use agent_eval_dashboard::{
+    build_router, presets, AgentRegistry, AppState, DashboardConfig, LlmConfig,
+};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 async fn spawn_server() -> (SocketAddr, reqwest::Client) {
@@ -96,7 +98,7 @@ async fn agents_crud_and_simulate() {
         .await
         .unwrap();
     assert!(sim["merged"]["verdict"].as_str().is_some());
-    assert!(sim["cascade"]["steps"].as_array().unwrap().len() >= 1);
+    assert!(!sim["cascade"]["steps"].as_array().unwrap().is_empty());
 
     // Unknown agent → 404.
     let nf = c
@@ -192,6 +194,49 @@ async fn swarm_and_monitor_stream() {
 }
 
 #[tokio::test]
+async fn design_docs_and_vendor() {
+    let (addr, c) = spawn_server().await;
+    let list: serde_json::Value = c
+        .get(format!("http://{addr}/api/design"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let docs = list["docs"].as_array().unwrap();
+    assert!(docs.len() >= 5);
+    for d in docs {
+        let doc: serde_json::Value = c
+            .get(format!(
+                "http://{addr}/api/design/{}",
+                d["id"].as_str().unwrap()
+            ))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(doc["markdown"].as_str().unwrap().contains("```mermaid"));
+    }
+    let nf = c
+        .get(format!("http://{addr}/api/design/nope"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nf.status(), 404);
+    // Vendor mermaid: 200 with JS when the sibling checkout is present,
+    // 404 with JSON error otherwise (UI degrades to code blocks).
+    let v = c
+        .get(format!("http://{addr}/vendor/mermaid.min.js"))
+        .send()
+        .await
+        .unwrap();
+    assert!(v.status() == 200 || v.status() == 404);
+}
+
+#[tokio::test]
 async fn llm_falls_back_offline() {
     let (addr, c) = spawn_server().await;
     let h: serde_json::Value = c
@@ -220,7 +265,12 @@ async fn llm_falls_back_offline() {
 #[test]
 fn presets_cover_baseline_shapes() {
     let ids: Vec<_> = presets().iter().map(|p| p.id.clone()).collect();
-    for want in ["unmanaged-baseline", "detect-only", "guarded-fleet", "card-purchaser"] {
+    for want in [
+        "unmanaged-baseline",
+        "detect-only",
+        "guarded-fleet",
+        "card-purchaser",
+    ] {
         assert!(ids.contains(&want.to_string()), "missing preset {want}");
     }
 }

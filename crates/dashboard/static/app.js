@@ -304,6 +304,153 @@ $("run-start").onclick = async () => {
   }
 };
 
+/* ---------- design & architecture ---------- */
+let DESIGN_SRC = "";
+let MERMAID_OK = false;
+
+async function ensureMermaid() {
+  if (window.mermaid) return true;
+  if (ensureMermaid.tried) return false;
+  ensureMermaid.tried = true;
+  try {
+    await new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "/vendor/mermaid.min.js";
+      s.onload = resolve;
+      s.onerror = reject;
+      document.head.appendChild(s);
+    });
+    window.mermaid.initialize({ startOnLoad: false, theme: "dark" });
+    return true;
+  } catch (e) {
+    return false; // offline/no sibling checkout: diagrams stay code blocks
+  }
+}
+
+function mdInline(s) {
+  return String(s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+}
+
+function mdRender(md) {
+  const lines = md.split("\n");
+  let html = "", i = 0, inCode = false, codeLang = "", codeBuf = [], inTable = false;
+  const flushCode = () => {
+    const src = codeBuf.join("\n").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    html += codeLang === "mermaid"
+      ? '<pre class="mermaid-src" data-mermaid="' + src.replace(/"/g, "&quot;") + '"><code>' + src + "</code></pre>"
+      : "<pre><code>" + src + "</code></pre>";
+    codeBuf = []; inCode = false; codeLang = "";
+  };
+  while (i < lines.length) {
+    const ln = lines[i];
+    const fence = ln.match(/^```(\w*)/);
+    if (fence) {
+      if (inCode) flushCode(); else { inCode = true; codeLang = fence[1] || ""; }
+      i++; continue;
+    }
+    if (inCode) { codeBuf.push(ln); i++; continue; }
+    const h = ln.match(/^(#{1,4})\s+(.*)/);
+    if (h) {
+      if (inTable) { html += "</tbody></table>"; inTable = false; }
+      html += "<h" + h[1].length + ">" + mdInline(h[2]) + "</h" + h[1].length + ">";
+      i++; continue;
+    }
+    if (/^\|.*\|$/.test(ln) && i + 1 < lines.length && /^\|[\s:\-|]+\|$/.test(lines[i + 1])) {
+      const cells = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => "<td>" + mdInline(c.trim()) + "</td>").join("");
+      const head = ln.replace(/^\||\|$/g, "").split("|").map((c) => "<th>" + mdInline(c.trim()) + "</th>").join("");
+      html += "<table><thead><tr>" + head + "</tr></thead><tbody>";
+      inTable = true; i += 2;
+      while (i < lines.length && /^\|.*\|$/.test(lines[i])) {
+        html += "<tr>" + cells(lines[i]) + "</tr>"; i++;
+      }
+      html += "</tbody></table>"; inTable = false;
+      continue;
+    }
+    if (/^(\s*)[-*]\s+/.test(ln)) {
+      let items = "";
+      while (i < lines.length && /^(\s*)[-*]\s+/.test(lines[i])) {
+        items += "<li>" + mdInline(lines[i].replace(/^(\s*)[-*]\s+/, "")) + "</li>"; i++;
+      }
+      html += "<ul>" + items + "</ul>";
+      continue;
+    }
+    if (/^\s*>/.test(ln)) {
+      html += "<blockquote>" + mdInline(ln.replace(/^\s*>\s?/, "")) + "</blockquote>";
+      i++; continue;
+    }
+    if (/^\s*$/.test(ln)) { i++; continue; }
+    html += "<p>" + mdInline(ln) + "</p>";
+    i++;
+  }
+  if (inCode) flushCode();
+  return html;
+}
+
+async function loadDesignDoc(id) {
+  const d = await api("/api/design/" + encodeURIComponent(id));
+  $("design-title").textContent = d.title;
+  $("design-answers").textContent = d.answers || "";
+  DESIGN_SRC = d.markdown;
+  $("design-source").textContent = "view source";
+  $("design-doc").innerHTML = mdRender(d.markdown);
+  document.querySelectorAll("#design-list button").forEach((b) =>
+    b.classList.toggle("on", b.dataset.id === id));
+  if (await ensureMermaid()) {
+    try {
+      const els = document.querySelectorAll("#design-doc .mermaid-src");
+      for (const el of els) {
+        const src = el.dataset.mermaid
+          .replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
+        const div = document.createElement("div");
+        div.className = "mermaid";
+        div.textContent = src;
+        el.replaceWith(div);
+      }
+      await window.mermaid.run({ nodes: document.querySelectorAll("#design-doc .mermaid") });
+      MERMAID_OK = true;
+    } catch (e) { /* keep code blocks */ }
+  }
+}
+
+$("design-source").onclick = () => {
+  const doc = $("design-doc");
+  if ($("design-source").textContent === "view source") {
+    doc.innerHTML = "<pre><code>" + esc(DESIGN_SRC) + "</code></pre>";
+    $("design-source").textContent = "view rendered";
+  } else {
+    $("design-doc").innerHTML = mdRender(DESIGN_SRC);
+    $("design-source").textContent = "view source";
+  }
+};
+
+async function loadDesignList() {
+  const { docs } = await api("/api/design");
+  const list = $("design-list");
+  list.innerHTML = "";
+  let lastGroup = "";
+  for (const d of docs) {
+    if (d.group !== lastGroup) {
+      const g = document.createElement("div");
+      g.className = "design-group";
+      g.textContent = d.group;
+      list.appendChild(g);
+      lastGroup = d.group;
+    }
+    const b = document.createElement("button");
+    b.dataset.id = d.id;
+    b.title = d.answers;
+    b.innerHTML = "<strong>" + esc(d.title) + "</strong><br><span>" + esc(d.answers) + "</span>";
+    b.onclick = () => loadDesignDoc(d.id);
+    list.appendChild(b);
+  }
+  if (docs.length) await loadDesignDoc(docs[0].id);
+}
+
 /* ---------- model ---------- */
 function renderLlmTable(h) {
   const tb = $("llm-table").querySelector("tbody");
@@ -341,5 +488,6 @@ $("chat-send").onclick = async () => {
 (async () => {
   await reloadAgents();
   await loadScenarioOptions();
+  await loadDesignList();
   await refreshBackends();
 })();

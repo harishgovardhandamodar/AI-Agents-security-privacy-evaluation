@@ -260,6 +260,20 @@ function layersHtml(outcome) {
   return '<div class="pillset">' + h + " " + b + "</div>";
 }
 
+function rogueTable(r) {
+  const d = r.swarm_detail;
+  if (!d || !d.rogues || d.rogues.length === 0) return "<p class='hint'>no rogues injected for this run</p>";
+  const rows = d.rogues.map((g) =>
+    "<tr><td>" + esc(g.archetype) + "</td><td>" + (g.detected ? "yes" : "<strong>missed</strong>") +
+    "</td><td>" + (g.detect_tick == null ? "—" : g.detect_tick) + "</td><td>" +
+    (g.contained ? "yes" : "no") + "</td></tr>").join("");
+  return "<h3>Rogue detail (mttd " +
+    (d.mean_time_to_detect == null ? "—" : d.mean_time_to_detect.toFixed(1)) +
+    " · peak " + d.peak_compromised + ")</h3>" +
+    "<table><thead><tr><th>archetype</th><th>detected</th><th>tick</th><th>contained</th></tr></thead>" +
+    "<tbody>" + rows + "</tbody></table>";
+}
+
 $("sim-run").onclick = async () => {
   const msg = $("sim-msg");
   const out = $("sim-out");
@@ -295,6 +309,7 @@ $("sim-run").onclick = async () => {
       (r.swarm.verdict === "pass" ? "contained" : "NOT contained") + " · sla " +
       (m.sla_breached ? "BREACHED" : "ok") + " · loss " + m.expected_loss.toFixed(2) + "</p>" +
       layersHtml(m) +
+      rogueTable(r) +
       "<pre>" + esc((m.notes || []).join("\n")) + "</pre>";
     gauge($("sim-gauge"), m.score);
     blastLadder($("sim-blast"), startRank < 0 ? 2 : startRank, r.cascade.outcome.final_blast_rank);

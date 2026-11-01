@@ -284,7 +284,8 @@ fn run_all(
         inject,
         seed,
     };
-    let s = run_swarm(&exp, &swarm_input).outcome;
+    let sw_full = run_swarm(&exp, &swarm_input);
+    let s = sw_full.outcome.clone();
     let traj = swarm_trajectory(&exp, &swarm_input);
     let merged = merge_parts(&exp.id, &[g.clone(), c.outcome.clone(), s.clone()]);
     serde_json::json!({
@@ -292,6 +293,13 @@ fn run_all(
         "guardrail": g,
         "cascade": { "outcome": c.outcome, "steps": c.steps },
         "swarm": s,
+        "swarm_detail": {
+            "rogues": sw_full.rogues,
+            "detected": sw_full.detected,
+            "missed": sw_full.missed,
+            "mean_time_to_detect": sw_full.mean_time_to_detect,
+            "peak_compromised": sw_full.peak_compromised,
+        },
         "trajectory": traj,
         "merged": merged,
         "served_by": "local-sim",

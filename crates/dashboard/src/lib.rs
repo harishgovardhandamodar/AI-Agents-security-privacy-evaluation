@@ -60,7 +60,30 @@ impl DashboardConfig {
     }
 }
 
-/// Run the dashboard server until Ctrl-C.
+/// Run until Ctrl-C (SIGINT) or SIGTERM. Docker sends SIGTERM on stop;
+/// handling it keeps `docker stop` fast instead of hanging to the kill timeout.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to listen for ctrl-c");
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to listen for SIGTERM")
+            .recv()
+            .await;
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+}
+
+/// Run the dashboard server until Ctrl-C / SIGTERM.
 pub async fn serve(cfg: DashboardConfig) -> Result<(), Box<dyn std::error::Error>> {
     let state = Arc::new(AppState::new(cfg.store.clone(), cfg.llm.clone()));
     let app = build_router(state);
@@ -71,9 +94,7 @@ pub async fn serve(cfg: DashboardConfig) -> Result<(), Box<dyn std::error::Error
         listener.local_addr()?
     );
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
 }

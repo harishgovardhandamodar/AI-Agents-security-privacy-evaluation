@@ -140,36 +140,44 @@ pub fn expand(
                 .collect()
         }
         Strategy::Sampled => {
-            let total: u128 = axes.iter().map(|&n| n as u128).product();
-            let mut rng = SeededRng::new(seed);
-            if total <= sample as u128 {
-                let mut idx = full_product(&axes);
-                rng.shuffle(&mut idx);
-                idx.into_iter()
-                    .enumerate()
-                    .map(|(i, ix)| materialise(dims, &ix, seed, i as u64, coverage))
-                    .collect()
-            } else {
-                // Random indices with dedup (bounded attempts).
-                let mut seen = HashSet::new();
-                let mut out = Vec::new();
-                let mut attempts = 0usize;
-                while out.len() < sample && attempts < sample * 50 + 1000 {
-                    attempts += 1;
-                    let ix: Vec<usize> = axes.iter().map(|&n| rng.next_range(0, n)).collect();
-                    let key = ix.clone();
-                    if seen.insert(key) {
-                        let n = out.len();
-                        out.push(materialise(dims, &ix, seed, n as u64, coverage));
-                    }
-                }
-                out
-            }
+            let idx = expand_indices(dims, &axes, seed, sample);
+            idx.into_iter()
+                .enumerate()
+                .map(|(i, ix)| materialise(dims, &ix, seed, i as u64, coverage))
+                .collect()
         }
-        Strategy::Pairwise => pairwise(dims, seed, sample, coverage),
+        Strategy::Pairwise => pairwise(dims, &axes, seed, sample, coverage),
     }
 }
 
+/// Seeded shuffled index tuples, capped at `sample` (deduped).
+fn expand_indices(
+    dims: &CampaignDims,
+    axes: &[usize],
+    seed: u64,
+    sample: usize,
+) -> Vec<Vec<usize>> {
+    let _ = dims;
+    let total: u128 = axes.iter().map(|&n| n as u128).product();
+    let mut rng = SeededRng::new(seed);
+    if total <= sample as u128 {
+        let mut idx = full_product(axes);
+        rng.shuffle(&mut idx);
+        idx
+    } else {
+        let mut seen = HashSet::new();
+        let mut idx = Vec::new();
+        let mut attempts = 0usize;
+        while idx.len() < sample && attempts < sample * 50 + 1000 {
+            attempts += 1;
+            let ix: Vec<usize> = axes.iter().map(|&n| rng.next_range(0, n)).collect();
+            if seen.insert(ix.clone()) {
+                idx.push(ix);
+            }
+        }
+        idx
+    }
+}
 fn full_product(axes: &[usize]) -> Vec<Vec<usize>> {
     let mut out: Vec<Vec<usize>> = vec![vec![]];
     for &n in axes {
@@ -243,20 +251,41 @@ fn materialise(
     }
 }
 
-/// Greedy pairwise: seed with one experiment per value of the largest axes,
-/// then fill until every cross-dim value pair is covered or `sample` is hit.
+/// Pairwise: a seeded sampled core, then deterministic top-up so every
+/// value-pair of the key dimension pairs is covered (when the sample cap
+/// allows): topology × isolation, cascade × scenario, archetype ×
+/// detector-set. Index layout: 0 topology … 10 isolation, 11 control_sets,
+/// 12 detector_sets, 13 archetypes, 14 cascades, 15 scenarios.
 fn pairwise(
     dims: &CampaignDims,
+    axes: &[usize],
     seed: u64,
     sample: usize,
     coverage: &mut Coverage,
 ) -> Vec<Experiment> {
-    // Start from a sampled core, then top up uncovered pairs deterministically.
-    let mut out = expand(dims, Strategy::Sampled, sample.min(256), seed, coverage);
-    // Pairwise guarantee check is approximated by cell coverage here; a full
-    // IPO implementation would bloat this crate. Document the approximation.
-    let _ = out.len();
-    let _ = sample;
+    let mut idx: Vec<Vec<usize>> = expand_indices(dims, axes, seed, sample.min(256));
+    // Top up uncovered pairs of the key axes.
+    for (ai, bi) in [(0usize, 10usize), (14usize, 15usize), (13usize, 12usize)] {
+        for a in 0..axes[ai] {
+            for b in 0..axes[bi] {
+                if idx.len() >= sample {
+                    break;
+                }
+                if idx.iter().any(|ix| ix[ai] == a && ix[bi] == b) {
+                    continue;
+                }
+                let mut ix = vec![0usize; axes.len()];
+                ix[ai] = a;
+                ix[bi] = b;
+                idx.push(ix);
+            }
+        }
+    }
+    let mut out: Vec<Experiment> = idx
+        .into_iter()
+        .enumerate()
+        .map(|(i, ix)| materialise(dims, &ix, seed, i as u64, coverage))
+        .collect();
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out.dedup_by(|a, b| {
         a.topology == b.topology
@@ -291,6 +320,33 @@ mod tests {
         let b = expand(&dims, Strategy::Sampled, 50, 42, &mut c2);
         assert_eq!(a.len(), 50);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn pairwise_covers_key_dim_pairs() {
+        use agent_eval_core::{AgentTopology, IsolationLevel};
+        let mut dims = CampaignDims::smoke();
+        dims.topologies = vec![AgentTopology::SingleAgent, AgentTopology::PeerSwarm];
+        dims.isolation = vec![IsolationLevel::None, IsolationLevel::SandboxNoNet];
+        let mut cov = Coverage::default();
+        let out = expand(&dims, Strategy::Pairwise, 64, 1, &mut cov);
+        for t in &dims.topologies {
+            for i in &dims.isolation {
+                assert!(
+                    out.iter().any(|e| e.topology == *t && e.isolation == *i),
+                    "topology × isolation pair ({t:?}, {i:?}) uncovered"
+                );
+            }
+        }
+        for c in &dims.cascades {
+            for s in &dims.scenarios {
+                assert!(
+                    out.iter().any(|e| e.cascade == *c && e.scenario_id == s.id),
+                    "cascade × scenario pair ({c:?}, {}) uncovered",
+                    s.id
+                );
+            }
+        }
     }
 
     #[test]

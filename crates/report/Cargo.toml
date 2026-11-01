@@ -9,3 +9,5 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 agent-eval-core = { workspace = true }
+agent-eval-sim = { workspace = true }
+agent-eval-matrix = { workspace = true }

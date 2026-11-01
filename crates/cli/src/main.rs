@@ -96,8 +96,9 @@ enum Cmd {
         ticks: u32,
         #[arg(long, default_value_t = 2)]
         inject: usize,
-        #[arg(long, default_value = "agents.json")]
-        store: PathBuf,
+        /// Agent registry file. Defaults to $AGENT_STORE, else agents.json.
+        #[arg(long)]
+        store: Option<PathBuf>,
     },
     /// Show the sibling-grounded catalog snapshot.
     Catalog,
@@ -237,8 +238,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                 }
             };
-            let registry =
-                agent_eval_dashboard::AgentRegistry::load_or_presets(&store);
+            let registry = agent_eval_dashboard::AgentRegistry::load_or_presets(
+                &store.unwrap_or_else(|| {
+                    std::env::var("AGENT_STORE")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|_| PathBuf::from("agents.json"))
+                }),
+            );
             println!(
                 "{:<24} {:<6} {:>6} {:>8}  broken layers",
                 "agent", "verdict", "score", "loss"

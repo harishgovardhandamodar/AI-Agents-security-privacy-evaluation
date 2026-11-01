@@ -3,10 +3,18 @@ name = "agent-eval-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "agent-eval"
+
+[[bin]]
+name = "agent-eval"
+path = "src/main.rs"
 
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-agent-eval-core = { workspace = true }
 clap.workspace = true
+agent-eval-core = { workspace = true }
+agent-eval-sim = { workspace = true }
+agent-eval-matrix = { workspace = true }
+agent-eval-report = { workspace = true }

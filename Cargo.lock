@@ -7,6 +7,9 @@ name = "agent-eval-cli"
 version = "0.1.0"
 dependencies = [
  "agent-eval-core",
+ "agent-eval-matrix",
+ "agent-eval-report",
+ "agent-eval-sim",
  "clap",
  "serde",
  "serde_json",

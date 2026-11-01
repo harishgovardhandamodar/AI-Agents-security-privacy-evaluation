@@ -33,6 +33,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/styles.css", get(styles))
         .route("/api/health", get(api_health))
         .route("/api/catalog", get(api_catalog))
+        .route("/api/scenarios", get(api_scenarios))
         .route("/api/dims", get(api_dims))
         .route("/api/agents", get(agents_list).post(agents_upsert))
         .route("/api/agents/presets/reset", post(agents_reset))
@@ -86,6 +87,15 @@ async fn api_catalog() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "live": snap.live,
         "counts": snap.counts,
+        "scenarios": snap.scenarios,
+    }))
+}
+
+/// Full scenario records: attack chain, protections, detection signals.
+async fn api_scenarios() -> Json<serde_json::Value> {
+    let snap = load_catalog();
+    Json(serde_json::json!({
+        "live": snap.live,
         "scenarios": snap.scenarios,
     }))
 }

@@ -108,6 +108,12 @@ pub struct ScenarioRecord {
     pub domain: String,
     pub severity: ScenarioSeverity,
     pub protections: Vec<String>,
+    #[serde(default)]
+    pub attack_chain: Vec<String>,
+    #[serde(default)]
+    pub detection: Vec<String>,
+    #[serde(default)]
+    pub trace_id: Option<String>,
 }
 
 /// One matrix sweep cell over the scenario catalog: the scenario id plus the
@@ -213,6 +219,9 @@ mod tests {
             domain: "finance".into(),
             severity: ScenarioSeverity::Critical,
             protections: vec![],
+            attack_chain: vec!["a".into(), "b".into()],
+            detection: vec![],
+            trace_id: Some("trace-fin".into()),
         }];
         let (d, s) = resolve_scenario(&recs, "fin-card-injection").unwrap();
         assert_eq!((d.as_str(), s), ("finance", ScenarioSeverity::Critical));

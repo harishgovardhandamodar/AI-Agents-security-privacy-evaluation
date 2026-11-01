@@ -53,6 +53,8 @@ table.heat td.cell { font-size: 0.75rem; text-align: center; font-weight: bold; 
 table.heat td.cell.held { background: #0a2a1a; color: #3fb950; }
 table.heat td.cell.broken { background: #2a0a0a; color: #f85149; }
 canvas { max-width: 100%; }
+ol.chain { margin: 0.25rem 0; padding-left: 1.4rem; font-size: 0.85rem; }
+ol.chain li, #sim-scen-detail ul li { margin: 0.2rem 0; }
 #design-list button { display: block; width: 100%; text-align: left; background: transparent; color: #e6edf3; border: 1px solid transparent; border-radius: 6px; padding: 0.4rem 0.6rem; margin: 0.15rem 0; }
 #design-list button span { color: #8b949e; font-size: 0.78rem; }
 #design-list button.on { background: #161b22; border-color: #30363d; }

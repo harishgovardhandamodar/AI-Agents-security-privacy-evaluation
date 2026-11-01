@@ -62,6 +62,7 @@ function agentOptions() {
 async function loadScenarioOptions() {
   const sel = $("sim-scenario");
   sel.innerHTML = "";
+  window.SCENARIOS = [];
   try {
     const dims = await api("/api/dims");
     const none = document.createElement("option");
@@ -74,12 +75,33 @@ async function loadScenarioOptions() {
       o.textContent = s.id + " [" + s.domain + "|" + s.severity + "]";
       sel.appendChild(o);
     }
+    try {
+      const full = await api("/api/scenarios");
+      window.SCENARIOS = full.scenarios || [];
+    } catch (e) { /* catalog detail optional */ }
+    sel.onchange = renderScenarioDetail;
+    renderScenarioDetail();
   } catch (e) {
     const o = document.createElement("option");
     o.value = "";
     o.textContent = "— unavailable —";
     sel.appendChild(o);
   }
+}
+
+function renderScenarioDetail() {
+  const box = $("sim-scen-detail");
+  const id = $("sim-scenario").value;
+  const rec = (window.SCENARIOS || []).find((s) => s.id === id);
+  if (!rec) { box.innerHTML = ""; return; }
+  const chain = (rec.attack_chain || []).map((s, i) => "<li><strong>" + (i + 1) + ".</strong> " + esc(s) + "</li>").join("");
+  const prot = (rec.protections || []).map((s) => "<li>" + esc(s) + "</li>").join("");
+  box.innerHTML = "<div class='card'><h3>" + esc(rec.title || rec.id) + "</h3>" +
+    "<p class='hint'>attack chain (" + (rec.attack_chain || []).length + " steps) · " +
+    (rec.protections || []).length + " catalogued protections" +
+    (rec.trace_id ? " · replay <code>" + esc(rec.trace_id) + "</code>" : "") + "</p>" +
+    "<div class='cols'><div class='grow'><h3>Attack chain</h3><ol class='chain'>" + chain + "</ol></div>" +
+    "<div class='grow'><h3>Protections to test</h3><ul>" + prot + "</ul></div></div></div>";
 }
 
 async function reloadAgents() {

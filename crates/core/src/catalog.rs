@@ -96,12 +96,28 @@ fn parse_scenarios(v: &serde_json::Value) -> Vec<ScenarioRecord> {
                         .collect()
                 })
                 .unwrap_or_default();
+            let str_list = |key: &str| -> Vec<String> {
+                s.get(key)
+                    .and_then(|a| a.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(|t| t.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
             Some(ScenarioRecord {
                 id: s.get("id")?.as_str()?.to_string(),
                 title: s.get("title")?.as_str().unwrap_or("").to_string(),
                 domain: s.get("domain")?.as_str().unwrap_or("general").to_string(),
                 severity,
                 protections,
+                attack_chain: str_list("attackChain"),
+                detection: str_list("detection"),
+                trace_id: s
+                    .get("traceId")
+                    .and_then(|t| t.as_str())
+                    .map(|t| t.to_string()),
             })
         })
         .collect()
@@ -180,5 +196,10 @@ mod tests {
         // Either live sibling data or pinned fallback — never zero.
         assert!(snap.counts.patterns >= 107);
         assert!(snap.counts.scenarios >= 54);
+        if snap.live {
+            let first = &snap.scenarios[0];
+            assert!(!first.attack_chain.is_empty(), "live records carry attack chains");
+            assert!(!first.protections.is_empty(), "live records carry protections");
+        }
     }
 }

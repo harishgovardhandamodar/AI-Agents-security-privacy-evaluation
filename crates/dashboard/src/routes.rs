@@ -868,16 +868,25 @@ async fn api_plan(
                         .pointer("/choices/0/message/content")
                         .and_then(|c| c.as_str())
                         .unwrap_or("");
-                    if let Some(plan) = extract_json(text).filter(|p| validate_plan(p, &known).is_ok()) {
-                        let served = v
-                            .get("model")
-                            .and_then(|m| m.as_str())
-                            .unwrap_or(&model)
-                            .to_string();
-                        drafted = Some((b.name.clone(), served, plan));
-                        break;
+                    match extract_json(text) {
+                        Some(plan) => match validate_plan(&plan, &known) {
+                            Ok(()) => {
+                                let served = v
+                                    .get("model")
+                                    .and_then(|m| m.as_str())
+                                    .unwrap_or(&model)
+                                    .to_string();
+                                drafted = Some((b.name.clone(), served, plan));
+                                break;
+                            }
+                            Err(reason) => {
+                                tried.insert(b.name.clone(), format!("plan rejected: {reason}"));
+                            }
+                        },
+                        None => {
+                            tried.insert(b.name.clone(), "plan unparseable: no JSON object".into());
+                        }
                     }
-                    tried.insert(b.name.clone(), "plan failed validation".into());
                 }
                 Err(e) => {
                     tried.insert(b.name.clone(), format!("bad-body: {e}"));

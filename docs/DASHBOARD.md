@@ -22,7 +22,7 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | Simulate | Pick a loaded agent + scenario → guardrail + cascade + swarm verdict, score gauge, blast ladder, trajectory sparkline, rogue table, SLA state. Compare mode + sensitivity sweep included. |
 | Monitor | Live tick stream (SSE) with compromised-vs-detected chart, warmup shading, detection markers, MTTD line, event log, done summary (verdict, score, MTTD, peak, SLA). |
 | Campaign | Bounded combinatorial run (sample/seed/strategy) → summary, worst cells, per-dimension table, donut + bar charts. Cap: 2000 cells / 100M cell-ticks per request. |
-| Playbook | One-click end-to-end assessment: one agent × every scenario (× cascade classes) on the target setup, with verdict table, worst-cells chart, pass/fail donut, and JSON download. Domain/cascade filters + thresholds supported. |
+| Playbook | One-click end-to-end assessment: one agent × every scenario (× cascade classes) on the target setup, with verdict table, worst-cells chart, pass/fail donut, and JSON download. Domain/cascade filters + thresholds supported. **Show results** re-renders the last stored assessment (survives reload via localStorage); **Force re-run** bumps the seed for a fresh draw. |
 | Design | Design & Architecture docs with live Mermaid diagrams (sibling-style tab): system context, runtime flows, data model, threat model, matrix & reporting. Source toggle per doc. |
 | Model | Backend health (axiom / fox-services), failover chat with backend pin. |
 

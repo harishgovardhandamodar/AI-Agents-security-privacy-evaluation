@@ -664,6 +664,7 @@ async fn api_playbook(
     };
     Ok(Json(serde_json::json!({
         "agent_id": spec.id,
+        "seed": req.seed,
         "cells": total,
         "summary": {
             "total": total,

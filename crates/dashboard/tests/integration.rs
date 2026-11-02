@@ -333,6 +333,7 @@ async fn playbook_assesses_scenarios_end_to_end() {
         .await
         .unwrap();
     assert_eq!(r["cells"], 2);
+    assert_eq!(r["seed"], 7);
     assert_eq!(r["summary"]["total"], 2);
     assert_eq!(r["rows"].as_array().unwrap().len(), 2);
     assert!(r["summary"]["pass_rate"].as_f64().is_some());

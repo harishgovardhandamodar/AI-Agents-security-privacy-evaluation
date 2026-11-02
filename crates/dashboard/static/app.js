@@ -119,8 +119,13 @@ async function reloadAgents() {
     del.className = "mini danger";
     del.textContent = "delete";
     del.onclick = async () => {
-      await api("/api/agents/" + encodeURIComponent(a.id), { method: "DELETE" });
-      await reloadAgents();
+      if (!confirm("Delete agent " + a.id + "? This cannot be undone.")) return;
+      try {
+        await api("/api/agents/" + encodeURIComponent(a.id), { method: "DELETE" });
+        await reloadAgents();
+      } catch (e) {
+        $("agent-msg").textContent = "delete failed: " + e.message;
+      }
     };
     td.appendChild(del);
     tr.appendChild(td);
@@ -143,6 +148,14 @@ async function reloadAgents() {
 
 function esc(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/* Clamp numeric inputs: empty/garbage becomes the default instead of NaN
+   (which serialises to null and earns an opaque 422). */
+function num(id, fb, lo, hi) {
+  let v = parseFloat($(id).value);
+  if (!isFinite(v)) v = fb;
+  return Math.min(hi, Math.max(lo, v));
 }
 
 /* ---------- canvas chart helpers ---------- */
@@ -230,7 +243,10 @@ function blastLadder(cv, startRank, endRank) {
     const isEnd = i === endRank;
     ctx.fillStyle = isEnd ? (endRank > startRank ? C_BAD : C_OK) : inPath ? "#6e4a0e" : "#21262d";
     ctx.strokeStyle = isEnd ? "#fff" : "#30363d"; ctx.lineWidth = isEnd ? 2 : 1;
-    ctx.beginPath(); ctx.roundRect(x + 2, 8, segW - 4, 26); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x + 2, 8, segW - 4, 26);
+    else ctx.rect(x + 2, 8, segW - 4, 26);
+    ctx.fill(); ctx.stroke();
     ctx.fillStyle = "#e6edf3";
     ctx.fillText(name.split("-")[0], x + segW / 2, 25);
     if (i === startRank) { ctx.fillStyle = C_DIM; ctx.fillText("origin", x + segW / 2, 48); }
@@ -256,8 +272,14 @@ function spark(cv, traj, key, color, maxY) {
 
 $("agents-reload").onclick = reloadAgents;
 $("agents-reset").onclick = async () => {
-  AGENTS = await api("/api/agents/presets/reset", { method: "POST" });
-  await reloadAgents();
+  if (!confirm("Reset to the 4 presets? This DELETES all custom agents.")) return;
+  try {
+    AGENTS = await api("/api/agents/presets/reset", { method: "POST" });
+    await reloadAgents();
+    $("agent-msg").textContent = "reset to presets";
+  } catch (e) {
+    $("agent-msg").textContent = "reset failed: " + e.message;
+  }
 };
 $("agent-load").onclick = async () => {
   const msg = $("agent-msg");
@@ -339,10 +361,10 @@ $("sim-run").onclick = async () => {
       agent_id: $("sim-agent").value,
       cascade: $("sim-cascade").value,
       severity: $("sim-severity").value,
-      seed: +$("sim-seed").value,
-      swarm: +$("sim-swarm").value,
-      ticks: +$("sim-ticks").value,
-      inject: +$("sim-inject").value,
+      seed: num("sim-seed", 7, 1, 4294967295),
+      swarm: num("sim-swarm", 60, 1, 1000),
+      ticks: num("sim-ticks", 80, 1, 500),
+      inject: num("sim-inject", 2, 0, 1000),
     };
     if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
     const st = simThresholds();
@@ -395,10 +417,10 @@ $("cmp-run").onclick = async () => {
     const base = {
       cascade: $("sim-cascade").value,
       severity: $("sim-severity").value,
-      seed: +$("sim-seed").value,
-      swarm: +$("sim-swarm").value,
-      ticks: +$("sim-ticks").value,
-      inject: +$("sim-inject").value,
+      seed: num("sim-seed", 7, 1, 4294967295),
+      swarm: num("sim-swarm", 60, 1, 1000),
+      ticks: num("sim-ticks", 80, 1, 500),
+      inject: num("sim-inject", 2, 0, 1000),
     };
     if ($("sim-scenario").value) base.scenario_id = $("sim-scenario").value;
     const cst = simThresholds();
@@ -444,10 +466,10 @@ $("sen-run").onclick = async () => {
       agent_id: $("sim-agent").value,
       cascade: $("sim-cascade").value,
       severity: $("sim-severity").value,
-      seed: +$("sim-seed").value,
-      swarm: +$("sim-swarm").value,
-      ticks: +$("sim-ticks").value,
-      inject: +$("sim-inject").value,
+      seed: num("sim-seed", 7, 1, 4294967295),
+      swarm: num("sim-swarm", 60, 1, 1000),
+      ticks: num("sim-ticks", 80, 1, 500),
+      inject: num("sim-inject", 2, 0, 1000),
     };
     if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
     const sst = simThresholds();
@@ -560,14 +582,14 @@ $("mon-start").onclick = () => {
   $("mon-summary").textContent = "streaming…";
   const q = new URLSearchParams({
     agent_id: $("mon-agent").value,
-    swarm: $("mon-swarm").value,
-    ticks: $("mon-ticks").value,
-    inject: $("mon-inject").value,
-    seed: $("mon-seed").value,
-    pace_ms: $("mon-pace").value,
-    bt: $("mon-bt").value,
-    gt: $("mon-gt").value,
-    ct: $("mon-ct").value,
+    swarm: num("mon-swarm", 120, 1, 1000),
+    ticks: num("mon-ticks", 80, 1, 500),
+    inject: num("mon-inject", 2, 0, 1000),
+    seed: num("mon-seed", 7, 0, 4294967295),
+    pace_ms: num("mon-pace", 80, 5, 1000),
+    bt: num("mon-bt", 3.0, 0.1, 10),
+    gt: num("mon-gt", 2.5, 0.1, 10),
+    ct: num("mon-ct", 0.4, 0.1, 10),
   });
   monSource = new EventSource("/api/monitor/stream?" + q.toString());
   monMttd = null;
@@ -598,10 +620,18 @@ $("mon-start").onclick = () => {
     $("mon-start").disabled = false;
     $("mon-stop").disabled = true;
   });
-  monSource.onerror = () => {
-    $("mon-msg").textContent = "stream error (unknown agent?)";
+  monSource.onerror = async () => {
+    // EventSource only fires an opaque error — fetch the same URL to render
+    // the server's JSON error body (unknown agent, out-of-range ticks, ...).
     if (monSource) monSource.close();
     monSource = null;
+    try {
+      const r = await fetch("/api/monitor/stream?" + q.toString());
+      const j = await r.json().catch(() => ({}));
+      $("mon-msg").textContent = "stream error: " + (j.error || ("HTTP " + r.status));
+    } catch (e) {
+      $("mon-msg").textContent = "stream error (connection failed)";
+    }
     $("mon-start").disabled = false;
     $("mon-stop").disabled = true;
   };
@@ -624,12 +654,12 @@ $("run-start").onclick = async () => {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        sample: +$("run-sample").value,
-        seed: +$("run-seed").value,
+        sample: num("run-sample", 200, 1, 2000),
+        seed: num("run-seed", 42, 0, 4294967295),
         strategy: $("run-strategy").value,
-        swarm: +$("run-swarm").value,
-        ticks: +$("run-ticks").value,
-        inject: +$("run-inject").value,
+        swarm: num("run-swarm", 60, 1, 1000),
+        ticks: num("run-ticks", 80, 1, 500),
+        inject: num("run-inject", 2, 0, 1000),
       }),
     });
     const s = r.summary;
@@ -767,6 +797,24 @@ function mdRender(md) {
   return html;
 }
 
+async function activateMermaid() {
+  if (!(await ensureMermaid())) return false;
+  try {
+    const els = document.querySelectorAll("#design-doc .mermaid-src");
+    for (const el of els) {
+      const src = el.dataset.mermaid
+        .replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
+      const div = document.createElement("div");
+      div.className = "mermaid";
+      div.textContent = src;
+      el.replaceWith(div);
+    }
+    await window.mermaid.run({ nodes: document.querySelectorAll("#design-doc .mermaid") });
+    MERMAID_OK = true;
+    return true;
+  } catch (e) { /* keep code blocks */ return false; }
+}
+
 async function loadDesignDoc(id) {
   const d = await api("/api/design/" + encodeURIComponent(id));
   $("design-title").textContent = d.title;
@@ -776,24 +824,10 @@ async function loadDesignDoc(id) {
   $("design-doc").innerHTML = mdRender(d.markdown);
   document.querySelectorAll("#design-list button").forEach((b) =>
     b.classList.toggle("on", b.dataset.id === id));
-  if (await ensureMermaid()) {
-    try {
-      const els = document.querySelectorAll("#design-doc .mermaid-src");
-      for (const el of els) {
-        const src = el.dataset.mermaid
-          .replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
-        const div = document.createElement("div");
-        div.className = "mermaid";
-        div.textContent = src;
-        el.replaceWith(div);
-      }
-      await window.mermaid.run({ nodes: document.querySelectorAll("#design-doc .mermaid") });
-      MERMAID_OK = true;
-    } catch (e) { /* keep code blocks */ }
-  }
+  await activateMermaid();
 }
 
-$("design-source").onclick = () => {
+$("design-source").onclick = async () => {
   const doc = $("design-doc");
   if ($("design-source").textContent === "view source") {
     doc.innerHTML = "<pre><code>" + esc(DESIGN_SRC) + "</code></pre>";
@@ -801,6 +835,7 @@ $("design-source").onclick = () => {
   } else {
     $("design-doc").innerHTML = mdRender(DESIGN_SRC);
     $("design-source").textContent = "view source";
+    await activateMermaid();
   }
 };
 

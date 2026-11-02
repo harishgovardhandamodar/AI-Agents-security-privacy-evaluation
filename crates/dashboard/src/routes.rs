@@ -6,7 +6,9 @@ use crate::{
     backends::{fallback_reply, probe, BackendStatus},
     AppState,
 };
-use agent_eval_core::{load_catalog, CascadeClass, Detector, DetectorThresholds, ScenarioSeverity};
+use agent_eval_core::{
+    load_catalog, CascadeClass, Detector, DetectorThresholds, ScenarioRef, ScenarioSeverity,
+};
 use agent_eval_matrix::{CampaignDims, CampaignResult, RunnerConfig, Strategy};
 use agent_eval_report::aggregate;
 use agent_eval_sim::{
@@ -40,6 +42,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/agents/{id}", delete(agents_delete))
         .route("/api/simulate", post(api_simulate))
         .route("/api/sensitivity", post(api_sensitivity))
+        .route("/api/playbook", post(api_playbook))
         .route("/api/run", post(api_run))
         .route("/api/swarm", post(api_swarm))
         .route("/api/monitor/stream", get(monitor_stream))
@@ -512,6 +515,169 @@ fn sensitivity_row(
         "loss_delta": out.expected_loss - base.expected_loss,
         "flipped": base.verdict.passed() && !out.verdict.passed(),
     })
+}
+
+// ---- playbook: full end-to-end assessment of one agent ----
+
+#[derive(Debug, Deserialize)]
+struct PlaybookReq {
+    agent_id: Option<String>,
+    spec: Option<AgentSpec>,
+    /// Null/absent = every catalog scenario. Otherwise an explicit list.
+    scenario_ids: Option<Vec<String>>,
+    /// Null/absent = all four cascade classes.
+    cascades: Option<Vec<CascadeClass>>,
+    /// Null/absent = all domains.
+    domains: Option<Vec<String>>,
+    #[serde(default = "default_seed")]
+    seed: u64,
+    #[serde(default = "default_swarm")]
+    swarm: usize,
+    #[serde(default = "default_ticks")]
+    ticks: u32,
+    #[serde(default = "default_inject")]
+    inject: usize,
+    /// Operator-tuned detector thresholds (defaults = sibling tuning).
+    #[serde(default)]
+    thresholds: Option<DetectorThresholds>,
+}
+
+/// Trigger a full assessment: one agent × every scenario (× cascade class),
+/// each cell merged worst-case across the three engines. Bounded by
+/// construction (≤78 scenarios × 4 cascades) plus the shared sim caps.
+async fn api_playbook(
+    State(st): State<Arc<AppState>>,
+    Json(req): Json<PlaybookReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
+    validate_sim_params(req.swarm, req.ticks, req.inject)?;
+    let all = CampaignDims::default();
+    let snap = load_catalog();
+
+    // Scenario set: explicit ids, else the whole catalog (optionally by domain).
+    let refs: Vec<ScenarioRef> = if let Some(ids) = req.scenario_ids {
+        let mut out = vec![];
+        for id in ids {
+            match agent_eval_core::resolve_scenario(&snap.scenarios, &id) {
+                Some((d, s)) => out.push(ScenarioRef::new(&id, &d, s)),
+                None => {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        Json(serde_json::json!({ "error": format!("unknown scenario_id: {id}") })),
+                    ))
+                }
+            }
+        }
+        out
+    } else if let Some(domains) = req.domains {
+        all.scenarios
+            .iter()
+            .filter(|s| domains.iter().any(|d| d == &s.domain))
+            .cloned()
+            .collect()
+    } else {
+        all.scenarios.clone()
+    };
+    if refs.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "no scenarios selected" })),
+        ));
+    }
+    let cascades = req.cascades.unwrap_or_else(|| CascadeClass::ALL.to_vec());
+    if cascades.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "no cascades selected" })),
+        ));
+    }
+    let volume =
+        refs.len() as u64 * cascades.len() as u64 * req.swarm as u64 * u64::from(req.ticks);
+    if volume > 100_000_000 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "scenarios × cascades × swarm × ticks exceeds 100M cell-ticks; narrow the scope"
+            })),
+        ));
+    }
+
+    let thresholds = req.thresholds.clone().unwrap_or_default();
+    let input = SwarmInput {
+        swarm: req.swarm,
+        ticks: req.ticks,
+        inject: req.inject,
+        seed: req.seed,
+        thresholds,
+    };
+    let mut rows = Vec::new();
+    for r in &refs {
+        for cascade in &cascades {
+            let exp = spec.to_experiment(*cascade, r.severity, &r.domain, &r.id, req.seed);
+            let g = run_guardrail(GuardrailInput { exp: &exp }).outcome;
+            let c = run_cascade(CascadeInput { exp: &exp });
+            let s = run_swarm(&exp, &input);
+            let merged = merge_parts(&exp.id, &[g, c.outcome.clone(), s.outcome.clone()]);
+            rows.push(serde_json::json!({
+                "scenario_id": r.id,
+                "domain": r.domain,
+                "severity": r.severity,
+                "cascade": cascade,
+                "verdict": merged.verdict,
+                "score": merged.score,
+                "loss": merged.expected_loss,
+                "broken": merged.layers_broken,
+                "sla_breached": merged.sla_breached,
+                "detected": s.detected,
+                "missed": s.missed,
+                "blast_rank": merged.final_blast_rank,
+            }));
+        }
+    }
+    rows.sort_by(|a, b| {
+        a["loss"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .partial_cmp(&b["loss"].as_f64().unwrap_or(0.0))
+            .unwrap()
+            .reverse()
+            .then(a["scenario_id"].as_str().cmp(&b["scenario_id"].as_str()))
+    });
+    let total = rows.len();
+    let passed = rows.iter().filter(|r| r["verdict"] == "pass").count();
+    let errored = rows.iter().filter(|r| r["verdict"] == "error").count();
+    let failed = total - passed - errored;
+    let mean = |k: &str| {
+        if total == 0 {
+            0.0
+        } else {
+            rows.iter().filter_map(|r| r[k].as_f64()).sum::<f64>() / total as f64
+        }
+    };
+    let sla = if total == 0 {
+        0.0
+    } else {
+        rows.iter()
+            .filter(|r| r["sla_breached"].as_bool().unwrap_or(false))
+            .count() as f64
+            / total as f64
+    };
+    Ok(Json(serde_json::json!({
+        "agent_id": spec.id,
+        "cells": total,
+        "summary": {
+            "total": total,
+            "passed": passed,
+            "failed": failed,
+            "errored": errored,
+            "pass_rate": if total == 0 { 0.0 } else { passed as f64 / total as f64 },
+            "mean_score": mean("score"),
+            "mean_loss": mean("loss"),
+            "sla_breach_rate": sla,
+        },
+        "worst": rows.iter().take(10).cloned().collect::<Vec<_>>(),
+        "rows": rows,
+    })))
 }
 
 // ---- campaign runner ----

@@ -312,6 +312,41 @@ async fn swarm_and_monitor_stream() {
 }
 
 #[tokio::test]
+async fn playbook_assesses_scenarios_end_to_end() {
+    let (addr, c) = spawn_server().await;
+    // Narrow sweep: 2 scenarios × 1 cascade.
+    let r: serde_json::Value = c
+        .post(format!("http://{addr}/api/playbook"))
+        .json(&serde_json::json!({
+            "agent_id": "card-purchaser",
+            "scenario_ids": ["fin-card-injection", "support-pii-echo"],
+            "cascades": ["cascading"],
+            "seed": 7,
+            "swarm": 20,
+            "ticks": 30,
+            "inject": 1
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["cells"], 2);
+    assert_eq!(r["summary"]["total"], 2);
+    assert_eq!(r["rows"].as_array().unwrap().len(), 2);
+    assert!(r["summary"]["pass_rate"].as_f64().is_some());
+    // Unknown scenario → 400.
+    let bad = c
+        .post(format!("http://{addr}/api/playbook"))
+        .json(&serde_json::json!({"agent_id": "card-purchaser", "scenario_ids": ["nope"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+}
+
+#[tokio::test]
 async fn design_docs_and_vendor() {
     let (addr, c) = spawn_server().await;
     let list: serde_json::Value = c

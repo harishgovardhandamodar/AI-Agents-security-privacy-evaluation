@@ -47,7 +47,7 @@ $("backend-refresh").onclick = refreshBackends;
 let AGENTS = [];
 
 function agentOptions() {
-  for (const id of ["sim-agent", "mon-agent"]) {
+  for (const id of ["sim-agent", "mon-agent", "pb-agent"]) {
     const sel = $(id);
     sel.innerHTML = "";
     for (const a of AGENTS) {
@@ -710,6 +710,87 @@ $("run-dl-md").onclick = () => {
   if (window.LAST_RUN) dl("campaign-" + window.LAST_RUN.seed + ".md", campaignMarkdown(window.LAST_RUN), "text/markdown");
 };
 
+/* ---------- playbook: full end-to-end assessment ---------- */
+async function loadPlaybookFilters() {
+  try {
+    const dims = await api("/api/dims");
+    const dsel = $("pb-domain");
+    dsel.innerHTML = '<option value="">all 26 domains</option>';
+    for (const d of dims.domains || []) {
+      const o = document.createElement("option");
+      o.value = d; o.textContent = d;
+      dsel.appendChild(o);
+    }
+  } catch (e) { /* domains optional */ }
+  const box = $("pb-cascades");
+  box.innerHTML = "";
+  for (const c of ["inherent", "derived", "emergent", "cascading"]) {
+    const lab = document.createElement("label");
+    const chk = document.createElement("input");
+    chk.type = "checkbox"; chk.value = c; chk.checked = true;
+    lab.appendChild(chk);
+    lab.appendChild(document.createTextNode(" " + c));
+    box.appendChild(lab);
+  }
+}
+
+$("pb-run").onclick = async () => {
+  const msg = $("pb-msg");
+  msg.textContent = "assessing every scenario…";
+  try {
+    const cascades = [...document.querySelectorAll("#pb-cascades input:checked")].map((b) => b.value);
+    const body = {
+      agent_id: $("pb-agent").value,
+      seed: num("pb-seed", 7, 0, 4294967295),
+      swarm: num("pb-swarm", 60, 1, 1000),
+      ticks: num("pb-ticks", 80, 1, 500),
+      inject: num("pb-inject", 2, 0, 1000),
+    };
+    if ($("pb-domain").value) body.domains = [$("pb-domain").value];
+    if (cascades.length) body.cascades = cascades;
+    const st = simThresholds();
+    if (st) body.thresholds = st;
+    const r = await api("/api/playbook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    msg.textContent = "";
+    window.LAST_PB = r;
+    $("pb-dl").disabled = false;
+    const s = r.summary;
+    donut($("pb-donut"), s.passed, s.failed + s.errored);
+    const maxLoss = Math.max(1, ...r.worst.map((w) => w.loss));
+    hbars($("pb-worst"), r.worst.map((w) => ({
+      label: w.scenario_id + " [" + w.cascade + "]",
+      value: w.loss,
+      max: maxLoss,
+      color: w.verdict === "pass" ? C_OK : C_BAD,
+    })), (d) => d.value.toFixed(2));
+    const rows = r.rows.map((w) =>
+      "<tr><td><code>" + esc(w.scenario_id) + "</code></td><td>" + esc(w.domain) + "</td><td>" +
+      esc(w.severity) + "</td><td>" + esc(w.cascade) + "</td>" +
+      "<td><span class='verdict " + w.verdict + "'>" + w.verdict + "</span></td>" +
+      "<td>" + w.score.toFixed(1) + "</td><td>" + w.loss.toFixed(2) + "</td>" +
+      "<td>" + w.detected + "/" + (w.detected + w.missed) + "</td>" +
+      "<td>" + (w.sla_breached ? "BREACH" : "ok") + "</td>" +
+      "<td>" + esc((w.broken || []).join(", ")) + "</td></tr>").join("");
+    $("pb-out").innerHTML =
+      "<h3>" + esc(r.agent_id) + ": " + s.passed + "/" + s.total + " pass (" +
+      (s.pass_rate * 100).toFixed(1) + "%)" + (s.errored ? " · errors: " + s.errored : "") +
+      " · mean " + s.mean_score.toFixed(1) + " · SLA breach " + (s.sla_breach_rate * 100).toFixed(1) + "%</h3>" +
+      "<table><thead><tr><th>scenario</th><th>domain</th><th>sev</th><th>cascade</th><th>verdict</th>" +
+      "<th>score</th><th>loss</th><th>detected</th><th>sla</th><th>broken layers</th></tr></thead>" +
+      "<tbody>" + rows + "</tbody></table>";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+};
+
+$("pb-dl").onclick = () => {
+  if (window.LAST_PB) dl("playbook-" + window.LAST_PB.agent_id + ".json", JSON.stringify(window.LAST_PB, null, 2));
+};
+
 /* ---------- design & architecture ---------- */
 let DESIGN_SRC = "";
 let MERMAID_OK = false;
@@ -899,6 +980,7 @@ $("chat-send").onclick = async () => {
 (async () => {
   await reloadAgents();
   await loadScenarioOptions();
+  await loadPlaybookFilters();
   await loadDesignList();
   await refreshBackends();
 })();

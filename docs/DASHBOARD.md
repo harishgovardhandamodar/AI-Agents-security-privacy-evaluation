@@ -18,14 +18,12 @@ Configuration is all environment (see `.env.example`); CLI flags override
 
 | Tab | What it does |
 |---|---|
+| Agents | Load agent specs (JSON, validated), list/delete, reset the presets (unmanaged-baseline, detect-only, guarded-fleet, card-purchaser, finance-settlement-fleet). Registry persists to `AGENT_STORE` (`./data/agents.json` in compose). |
+| Simulate | Pick a loaded agent + scenario → guardrail + cascade + swarm verdict, score gauge, blast ladder, trajectory sparkline, rogue table, SLA state. Compare mode + sensitivity sweep included. |
+| Monitor | Live tick stream (SSE) with compromised-vs-detected chart, warmup shading, detection markers, MTTD line, event log, done summary (verdict, score, MTTD, peak, SLA). |
+| Campaign | Bounded combinatorial run (sample/seed/strategy) → summary, worst cells, per-dimension table, donut + bar charts. Cap: 2000 cells / 100M cell-ticks per request. |
+| Playbook | One-click end-to-end assessment: one agent × every scenario (× cascade classes) on the target setup, with verdict table, worst-cells chart, pass/fail donut, and JSON download. Domain/cascade filters + thresholds supported. |
 | Design | Design & Architecture docs with live Mermaid diagrams (sibling-style tab): system context, runtime flows, data model, threat model, matrix & reporting. Source toggle per doc. |
-| Simulate | Score gauge, blast-ladder strip, swarm sparkline, 5-layer pills — plus **compare mode**: same scenario across checked agents with grouped score bars and a held/broke layer heatmap. |
-| Monitor | Live tick chart with warmup shading, detection markers, MTTD line, peak label, y gridlines, event log, stream summary. |
-| Campaign | Pass/fail donut, weakest-values bars (12 lowest pass-rate cells), worst-cells loss bars, plus the full tables. |
-| Agents | Load agent specs (JSON, validated), list/delete, reset the 4 presets (unmanaged-baseline, detect-only, guarded-fleet, card-purchaser). Registry persists to `AGENT_STORE` (`./data/agents.json` in compose). |
-| Simulate | Pick a loaded agent + cascade/severity → guardrail + cascade + swarm verdict, layers held/broken, propagation steps, SLA state. |
-| Monitor | Live tick stream (SSE) with compromised-vs-detected chart, detection event log, done summary (verdict, score, MTTD, peak, SLA). |
-| Campaign | Bounded combinatorial run (sample/seed/strategy) → summary, worst cells, per-dimension table. Cap: 2000 cells per request. |
 | Model | Backend health (axiom / fox-services), failover chat with backend pin. |
 
 ## API
@@ -45,6 +43,7 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | `/api/swarm` | POST | single swarm + full trajectory |
 | `GET /api/monitor/stream?agent_id=…` | GET (SSE) | `agent` → `tick`* → `done`; optional `bt/gt/ct` threshold overrides (0.1..=10) |
 | `/api/swarm`, `/api/simulate`, `/api/sensitivity` | POST | optional `thresholds: {behaviour, goal, collusion}` (defaults = sibling `RG_DETECTORS` tuning; lower = more sensitive) |
+| `/api/playbook` | POST | `{agent_id\|spec, scenario_ids?, cascades?, domains?, seed, swarm, ticks, inject, thresholds?}` → one agent × every scenario: per-cell verdicts, summary, worst-10, full rows |
 | `/api/llm/health` | GET | per-backend probe (axiom first) |
 | `/api/llm/chat` | POST | `{messages≤20, model?, backend?}` + `X-Fox-Backend` pin; failover, deterministic local fallback |
 | `/api/design` / `/api/design/{id}` | GET | 5 architecture docs (grouped) + markdown |

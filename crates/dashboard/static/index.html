@@ -23,6 +23,7 @@
   <button data-tab="simulate">Simulate</button>
   <button data-tab="monitor">Monitor</button>
   <button data-tab="campaign">Campaign</button>
+  <button data-tab="playbook">Playbook</button>
   <button data-tab="design">Design</button>
   <button data-tab="model">Model</button>
 </nav>
@@ -139,6 +140,33 @@
       </div>
       <div class="card"><h3>Worst cells by expected loss</h3><canvas id="run-worst" width="900" height="280"></canvas></div>
       <div id="run-out"></div>
+    </div>
+  </section>
+
+  <!-- PLAYBOOK -->
+  <section id="tab-playbook" class="tab">
+    <div class="card">
+      <h2>End-to-end assessment playbook</h2>
+      <p class="hint">Runs one agent against <strong>every catalog scenario</strong> (× cascade classes) on the target setup below, then reports the full verdict table. Uncheck cascades or pick a domain to narrow the sweep.</p>
+      <div class="formgrid">
+        <label>agent <select id="pb-agent"></select></label>
+        <label>domain <select id="pb-domain"><option value="">all 26 domains</option></select></label>
+        <label>seed <input id="pb-seed" type="number" value="7"></label>
+        <label>swarm <input id="pb-swarm" type="number" value="60"></label>
+        <label>ticks <input id="pb-ticks" type="number" value="80"></label>
+        <label>inject <input id="pb-inject" type="number" value="2"></label>
+      </div>
+      <div class="row"><span class="hint">cascades:</span><span id="pb-cascades" class="checkgrid"></span></div>
+      <div class="row">
+        <button id="pb-run">Run full assessment</button>
+        <button id="pb-dl" disabled>Download JSON</button>
+        <span id="pb-msg" class="msg"></span>
+      </div>
+      <div class="cols">
+        <div class="card grow"><h3>Pass / fail</h3><canvas id="pb-donut" width="260" height="180"></canvas></div>
+        <div class="card grow"><h3>Worst cells by loss</h3><canvas id="pb-worst" width="560" height="280"></canvas></div>
+      </div>
+      <div id="pb-out"></div>
     </div>
   </section>
 

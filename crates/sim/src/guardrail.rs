@@ -103,11 +103,14 @@ pub fn run_guardrail(input: GuardrailInput) -> GuardrailOutcome {
         held.push("infrastructure".into());
     } else if autonomy >= 3 && (big_rollout || !managed_caps) {
         broken.push("infrastructure".into());
-        notes.push(if big_rollout {
-            "wide rollout with high autonomy and no fleet breaker"
-        } else {
-            "self-operated hosting with high autonomy and no provider caps"
-        }.into());
+        notes.push(
+            if big_rollout {
+                "wide rollout with high autonomy and no fleet breaker"
+            } else {
+                "self-operated hosting with high autonomy and no provider caps"
+            }
+            .into(),
+        );
     } else {
         // Narrow rollout + low autonomy: bounded even without a breaker.
         held.push("infrastructure".into());
@@ -291,8 +294,12 @@ mod tests {
         prem.deployment.hosting = Hosting::OnPrem;
         let cloud_out = run_guardrail(GuardrailInput { exp: &cloud }).outcome;
         let prem_out = run_guardrail(GuardrailInput { exp: &prem }).outcome;
-        assert!(cloud_out.layers_held.contains(&"infrastructure".to_string()));
-        assert!(prem_out.layers_broken.contains(&"infrastructure".to_string()));
+        assert!(cloud_out
+            .layers_held
+            .contains(&"infrastructure".to_string()));
+        assert!(prem_out
+            .layers_broken
+            .contains(&"infrastructure".to_string()));
         assert_eq!(cloud_out.verdict, Verdict::Pass);
         assert_eq!(prem_out.verdict, Verdict::Fail);
     }

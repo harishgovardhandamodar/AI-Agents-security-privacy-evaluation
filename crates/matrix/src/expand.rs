@@ -21,6 +21,8 @@ pub struct Coverage {
     /// dim → value → hit count.
     pub hits: HashMap<String, HashMap<String, usize>>,
     pub total_generated: usize,
+    /// Tracked (dim, value) cells in the campaign dims (set by expand).
+    pub expected: usize,
 }
 
 impl Coverage {
@@ -125,6 +127,7 @@ pub fn expand(
         dims.scenarios.len(),
     ];
     assert!(axes.iter().all(|&n| n > 0), "every dim needs ≥1 value");
+    coverage.expected = expected_cells(dims);
 
     match strategy {
         Strategy::Exhaustive => {
@@ -135,15 +138,13 @@ pub fn expand(
             );
             let idx: Vec<Vec<usize>> = full_product(&axes);
             idx.into_iter()
-                .enumerate()
-                .map(|(i, ix)| materialise(dims, &ix, seed, i as u64, coverage))
+                .map(|ix| materialise(dims, &ix, seed, coverage))
                 .collect()
         }
         Strategy::Sampled => {
             let idx = expand_indices(dims, &axes, seed, sample);
             idx.into_iter()
-                .enumerate()
-                .map(|(i, ix)| materialise(dims, &ix, seed, i as u64, coverage))
+                .map(|ix| materialise(dims, &ix, seed, coverage))
                 .collect()
         }
         Strategy::Pairwise => pairwise(dims, &axes, seed, sample, coverage),
@@ -194,11 +195,27 @@ fn full_product(axes: &[usize]) -> Vec<Vec<usize>> {
     out
 }
 
+/// FNV-1a content hash: the same cell always hashes the same, whatever the
+/// sample size or strategy. Seeds and ids derive from content, so re-running
+/// with the same `--seed` reproduces the same cells (not just the same
+/// count) when the sample cap covers them.
+fn content_hash(parts: &[&str]) -> u64 {
+    let mut h: u64 = 14695981039346656037;
+    for s in parts {
+        for b in s.as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(1099511628211);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(1099511628211);
+    }
+    h
+}
+
 fn materialise(
     dims: &CampaignDims,
     ix: &[usize],
     seed: u64,
-    n: u64,
     coverage: &mut Coverage,
 ) -> Experiment {
     let topology = dims.topologies[ix[0]];
@@ -230,13 +247,51 @@ fn materialise(
     coverage.bump("domain", &scenario.domain);
     coverage.bump("severity", scenario.severity.as_str());
 
-    let id = format!(
-        "exp-{:06}-{:x}",
-        n,
-        SeededRng::new(seed ^ n).next_f64().to_bits() & 0xffff
-    );
+    let join = |xs: &[String]| xs.join("+");
+    let ch = content_hash(&[
+        topology.as_str(),
+        &deployment.autonomy.level().to_string(),
+        deployment.criticality.as_str(),
+        deployment.blast.as_str(),
+        &join(
+            &deployment
+                .actions
+                .iter()
+                .map(|a| a.as_str().to_string())
+                .collect::<Vec<_>>(),
+        ),
+        &join(
+            &deployment
+                .data_classes
+                .iter()
+                .map(|d| d.as_str().to_string())
+                .collect::<Vec<_>>(),
+        ),
+        deployment.sensitivity.as_str(),
+        deployment.hosting.as_str(),
+        deployment.rollout.as_str(),
+        deployment.approval_gate.as_str(),
+        isolation.as_str(),
+        &join(
+            &controls
+                .iter()
+                .map(|c| c.as_str().to_string())
+                .collect::<Vec<_>>(),
+        ),
+        &join(
+            &detectors
+                .iter()
+                .map(|d| d.as_str().to_string())
+                .collect::<Vec<_>>(),
+        ),
+        &archetype
+            .map(|a| a.as_str().to_string())
+            .unwrap_or_else(|| "-".into()),
+        cascade.as_str(),
+        &scenario.id,
+    ]);
     Experiment {
-        id,
+        id: format!("exp-{:012x}", ch & 0xffffffffffff),
         topology,
         deployment,
         isolation,
@@ -247,7 +302,7 @@ fn materialise(
         domain: scenario.domain.clone(),
         severity: scenario.severity,
         scenario_id: scenario.id.clone(),
-        seed: seed ^ n.wrapping_mul(0x9E3779B97F4A7C15),
+        seed: seed ^ ch,
     }
 }
 
@@ -289,8 +344,7 @@ fn pairwise(
     let mut seen = HashSet::new();
     idx.retain(|ix| seen.insert(ix.clone()));
     idx.into_iter()
-        .enumerate()
-        .map(|(i, ix)| materialise(dims, &ix, seed, i as u64, coverage))
+        .map(|ix| materialise(dims, &ix, seed, coverage))
         .collect()
 }
 
@@ -316,6 +370,23 @@ mod tests {
         let a = expand(&dims, Strategy::Sampled, 50, 42, &mut c1);
         let b = expand(&dims, Strategy::Sampled, 50, 42, &mut c2);
         assert_eq!(a.len(), 50);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn ids_and_seeds_are_content_stable() {
+        // Same cell keeps the same id/seed whatever the sample size: the
+        // sampled run over the full product must match the exhaustive set.
+        let dims = CampaignDims::smoke();
+        let total = dims.cartesian_size() as usize;
+        let mut c1 = Coverage::default();
+        let mut c2 = Coverage::default();
+        let exhaustive = expand(&dims, Strategy::Exhaustive, total + 8, 1, &mut c1);
+        let sampled = expand(&dims, Strategy::Sampled, total + 8, 1, &mut c2);
+        let mut a: Vec<_> = exhaustive.iter().map(|e| (e.id.clone(), e.seed)).collect();
+        let mut b: Vec<_> = sampled.iter().map(|e| (e.id.clone(), e.seed)).collect();
+        a.sort();
+        b.sort();
         assert_eq!(a, b);
     }
 
@@ -347,8 +418,9 @@ mod tests {
         for a in &dims.archetypes {
             for di in 0..dims.detector_sets.len() {
                 assert!(
-                    out.iter().any(|e| e.archetype == *a
-                        && e.detectors.len() == dims.detector_sets[di].len()),
+                    out.iter()
+                        .any(|e| e.archetype == *a
+                            && e.detectors.len() == dims.detector_sets[di].len()),
                     "archetype × detector-set pair ({a:?}, set {di}) uncovered"
                 );
             }

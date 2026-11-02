@@ -2,7 +2,7 @@
 use agent_eval_matrix::CampaignResult;
 use agent_eval_sim::Verdict;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DimStat {
@@ -34,6 +34,20 @@ pub struct Summary {
     pub by_dimension: Vec<DimStat>,
     pub worst: Vec<WorstCell>,
     pub coverage_cells: f64,
+    /// Tracked (dim, value) cells exercised at least once.
+    pub coverage_hit: usize,
+    /// Total tracked (dim, value) cells in the campaign dims.
+    pub coverage_total: usize,
+}
+
+impl Summary {
+    pub fn coverage_fraction(&self) -> f64 {
+        if self.coverage_total == 0 {
+            1.0
+        } else {
+            self.coverage_hit as f64 / self.coverage_total as f64
+        }
+    }
 }
 
 fn describe(exp: &agent_eval_sim::Experiment) -> String {
@@ -73,8 +87,9 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         result.outcomes.iter().filter(|o| o.sla_breached).count() as f64 / total as f64
     };
 
-    // Per-(dim,value) stats over the tracked coverage dims.
-    let mut groups: HashMap<(String, String), (usize, usize, f64)> = HashMap::new();
+    // Per-(dim,value) stats over the tracked coverage dims. BTreeMap keeps
+    // the output byte-identical across runs (HashMap iteration is random).
+    let mut groups: BTreeMap<(String, String), (usize, usize, f64)> = BTreeMap::new();
     for (exp, out) in result.experiments.iter().zip(result.outcomes.iter()) {
         let cells = vec![
             ("topology".to_string(), exp.topology.as_str().to_string()),
@@ -126,15 +141,22 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         a.dimension
             .cmp(&b.dimension)
             .then(a.pass_rate.partial_cmp(&b.pass_rate).unwrap())
+            .then(a.value.cmp(&b.value))
     });
 
-    // Worst offenders by expected loss.
+    // Worst offenders by expected loss (experiment_id tiebreak keeps the
+    // order byte-identical across runs).
     let mut idx: Vec<usize> = (0..result.outcomes.len()).collect();
     idx.sort_by(|&a, &b| {
         result.outcomes[b]
             .expected_loss
             .partial_cmp(&result.outcomes[a].expected_loss)
             .unwrap()
+            .then(
+                result.outcomes[a]
+                    .experiment_id
+                    .cmp(&result.outcomes[b].experiment_id),
+            )
     });
     let worst: Vec<WorstCell> = idx
         .into_iter()
@@ -147,9 +169,9 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         })
         .collect();
 
-    // Coverage from the stored map (approx: tracked dims only).
-    let tracked: usize = result.coverage.hits.values().map(|m| m.len()).sum();
-    let _ = tracked;
+    // Coverage: hit cells over tracked cells (both measured, not claimed).
+    let coverage_hit: usize = result.coverage.hits.values().map(|m| m.len()).sum();
+    let coverage_total = result.coverage.expected;
 
     Summary {
         total,
@@ -165,7 +187,9 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         sla_breach_rate: sla,
         by_dimension,
         worst,
-        coverage_cells: tracked as f64,
+        coverage_cells: coverage_hit as f64,
+        coverage_hit,
+        coverage_total,
     }
 }
 

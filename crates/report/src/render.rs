@@ -55,8 +55,10 @@ Deterministic seed={}. A passing synthetic run proves the *controls are wired*, 
         summary.sla_breach_rate * 100.0
     ));
     md.push_str(&format!(
-        "- Coverage cells hit (tracked dims): **{}**\n\n",
-        summary.coverage_cells as usize
+        "- Coverage: **{}/{} tracked cells ({:.1}%)**\n\n",
+        summary.coverage_hit,
+        summary.coverage_total,
+        summary.coverage_fraction() * 100.0
     ));
 
     md.push_str("## Pass rate by dimension\n\n");

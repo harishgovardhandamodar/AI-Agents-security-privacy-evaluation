@@ -64,3 +64,18 @@ reachable; `fox` flips it). Empty URLs drop out. Probes are fast-fail on the
 secondary (2.5 s) so the status pill settles quickly. Both down ⇒ chat
 returns `fallback: true` with a deterministic guardrail checklist, and every
 simulation endpoint keeps working (all sim math is local and seeded).
+
+## Defaults & limits
+
+| Endpoint / flag | Defaults | Caps |
+|---|---|---|
+| `POST /api/simulate` | swarm 60 · ticks 80 · inject 2 · seed 7 | swarm 1..1000 · ticks 1..500 · inject ≤ swarm |
+| `POST /api/swarm` | swarm 120 · ticks 80 · inject 2 · seed 7 | same as simulate |
+| `POST /api/sensitivity` | swarm 60 · ticks 80 · inject 2 · seed 7 | same as simulate |
+| `GET /api/monitor/stream` | swarm 120 · ticks 80 · inject 2 · seed 7 · pace 80ms | same sim caps · pace 5..1000ms |
+| `POST /api/run` | sample 200 · seed 42 · swarm 60 · ticks 80 · inject 2 | sample 1..2000 + sim caps; exhaustive refuses over-cap products |
+| CLI `run` | same as `/api/run` | sample must be ≥ 1 |
+| Experiment ids | `exp-<12 hex of FNV-1a cell content>` | content-stable: same cell, same id across runs and sample sizes |
+
+`LLM_READ_TIMEOUT` is the total per-backend budget (connect + read); the
+primary health probe is capped at 6 s, secondaries at 2.5 s.

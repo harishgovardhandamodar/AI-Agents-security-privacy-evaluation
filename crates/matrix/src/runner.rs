@@ -83,7 +83,10 @@ pub fn merge_outcomes(id: &str, parts: &[SimOutcome]) -> SimOutcome {
         sla |= p.sla_breached;
         peak = peak.max(p.peak_compromise);
         blast = blast.max(p.final_blast_rank);
-        loss += p.expected_loss;
+        // Worst-engine estimator: the three losses are different estimators
+        // (guardrail severity×blast, cascade reach, swarm peak share), not
+        // additive units — summing them triple-counts one underlying risk.
+        loss = loss.max(p.expected_loss);
     }
     SimOutcome {
         experiment_id: id.to_string(),

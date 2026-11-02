@@ -180,10 +180,7 @@ fn require_operator(
         Some(t) => t,
         None => return Ok(()),
     };
-    if let Some(site) = headers
-        .get("sec-fetch-site")
-        .and_then(|v| v.to_str().ok())
-    {
+    if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
         if !site.eq_ignore_ascii_case("same-origin") {
             return unauthorized();
         }

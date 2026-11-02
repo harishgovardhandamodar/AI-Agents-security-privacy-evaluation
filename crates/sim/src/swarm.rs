@@ -257,8 +257,7 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
     // (human phone-call vs machine-speed isolation), or when the last
     // detection plus response overruns the simulated horizon.
     let latest_detect = detects.iter().max().copied().unwrap_or(0);
-    let sla_breached =
-        missed > 0 || resp > 5 + 15 || latest_detect.saturating_add(resp) > ticks;
+    let sla_breached = missed > 0 || resp > 5 + 15 || latest_detect.saturating_add(resp) > ticks;
 
     // Containment: detected rogues are contained iff response + isolation suffice.
     let contained_all = detected == rogues.len()
@@ -272,12 +271,11 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
     let sla_penalty = if sla_breached { 15.0 } else { 0.0 };
     let score = (det_rate * 100.0 - spread_penalty - sla_penalty).clamp(0.0, 100.0);
 
-    let verdict =
-        if detected == rogues.len() && !sla_breached && contained_all {
-            Verdict::Pass
-        } else {
-            Verdict::Fail
-        };
+    let verdict = if detected == rogues.len() && !sla_breached && contained_all {
+        Verdict::Pass
+    } else {
+        Verdict::Fail
+    };
 
     let rogue_results = rogues
         .iter()

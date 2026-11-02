@@ -178,6 +178,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             out,
         } => {
             let dims = CampaignDims::default();
+            if sample == 0 {
+                return Err("sample must be ≥ 1".into());
+            }
             if matches!(strategy, StrategyArg::Exhaustive) {
                 println!("cartesian size: {}", dims.cartesian_size());
             }
@@ -392,13 +395,15 @@ fn emit(out: &PathBuf, result: &CampaignResult) -> Result<(), Box<dyn std::error
         render_html(result, &summary, &catalog),
     )?;
     println!(
-        "pass {}/{} ({:.1}%) mean_score={:.1} sla_breach={:.1}% coverage_cells={}",
+        "pass {}/{} ({:.1}%) mean_score={:.1} sla_breach={:.1}% coverage={}/{} ({:.0}%)",
         summary.passed,
         summary.total,
         summary.pass_rate * 100.0,
         summary.mean_score,
         summary.sla_breach_rate * 100.0,
-        summary.coverage_cells as usize
+        summary.coverage_hit,
+        summary.coverage_total,
+        summary.coverage_fraction() * 100.0
     );
     Ok(())
 }

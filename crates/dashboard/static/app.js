@@ -870,6 +870,7 @@ $("plan-run").onclick = async () => {
       (r.fallback ? "deterministic fallback" : "served by " + esc(r.served_by)) + "</span></h3>" +
       "<p class='hint'>model: " + esc(r.model || "—") +
       (r.fallback && r.tried ? " · model plan rejected: " + esc(Object.entries(r.tried).map(([k, v]) => k + "=" + v).join("; ")) : "") +
+      (!r.fallback && r.repaired && r.repaired.length ? " · auto-repaired: " + esc(r.repaired.join("; ")) : "") +
       "</p>" + cards;
     document.querySelectorAll(".phase-run").forEach((b) => {
       b.onclick = () => runPlanPhase(parseInt(b.dataset.phase, 10));

@@ -481,6 +481,35 @@ async fn planner_uses_model_plan_when_valid() {
     assert_eq!(r["served_by"], "fox-services");
     assert_eq!(r["plan"]["phases"].as_array().unwrap().len(), 2);
     assert_eq!(r["plan"]["phases"][0]["name"], "P1");
+
+    // A near-miss plan (one duplicated id) is repaired, not rejected.
+    let mut dup_ids = fin.clone();
+    dup_ids.push(fin[0].clone());
+    let (a2, b2) = dup_ids.split_at(dup_ids.len() / 2);
+    *plan_slot.lock().unwrap() = Some(
+        serde_json::json!({
+            "phases": [
+                {"name": "Q1", "goal": "g1", "scenario_ids": a2,
+                 "rationale": "r1",
+                 "suggested": {"swarm": 60, "ticks": 80, "inject": 2, "cascades": ["cascading"]}},
+                {"name": "Q2", "goal": "g2", "scenario_ids": b2,
+                 "rationale": "r2",
+                 "suggested": {"swarm": 30, "ticks": 60, "inject": 1, "cascades": ["derived"]}},
+            ]
+        })
+        .to_string(),
+    );
+    let r2: serde_json::Value = c
+        .post(format!("http://{addr}/api/plan"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet", "domains": ["finance"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r2["fallback"], false);
+    assert!(r2["repaired"].as_array().unwrap().len() > 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

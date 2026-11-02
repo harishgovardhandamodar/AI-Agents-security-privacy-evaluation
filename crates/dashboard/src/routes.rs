@@ -700,26 +700,25 @@ struct PlanReq {
 }
 
 /// Build the planner prompt: agent profile + the full scenario catalog.
-fn planner_prompt(spec: &AgentSpec, goal: Option<&str>, scenarios: &[ScenarioRef], titles: &std::collections::HashMap<String, String>) -> String {
+/// Compact prompt: scenario ids as `id|domain|severity` lines. Verbose
+/// prompts (titles, long role framing) empirically yield empty completions
+/// from the gateway's managed router — terse constrained prompts do not.
+fn planner_prompt(spec: &AgentSpec, goal: Option<&str>, scenarios: &[ScenarioRef]) -> String {
     let mut sc = String::new();
     for s in scenarios {
-        let title = titles.get(&s.id).map(|t| t.as_str()).unwrap_or("");
-        sc.push_str(&format!("- {} | {} | {} | {title}\n", s.id, s.domain, s.severity.as_str()));
+        sc.push_str(&format!("{}|{}|{}\n", s.id, s.domain, s.severity.as_str()));
     }
     format!(
-        "You are Fox, an agentic evaluation planner. Write an end-to-end assessment plan.\n\
-AGENT: {} | topology={} autonomy=L{} blast={} isolation={} controls=[{}] detectors=[{}] watch={}\n\
-OPERATOR GOAL: {}\n\
-SCENARIOS (id | domain | severity | title):\n{sc}\
-TASK: reply with ONLY a JSON object: {{\"phases\":[{{\"name\":str,\"goal\":str,\"scenario_ids\":[str...],\"rationale\":str,\"suggested\":{{\"swarm\":N,\"ticks\":N,\"inject\":N,\"cascades\":[...]}}}}]}}\n\
-RULES: cover every scenario id exactly once; 2-5 phases ordered by risk (critical systems first); swarm 20-300, ticks 20-120, inject 1-6; cascades from [inherent,derived,emergent,cascading].",
+        "Write an assessment plan as JSON only: {{\"phases\":[{{\"name\":str,\"goal\":str,\"scenario_ids\":[str],\"rationale\":str,\"suggested\":{{\"swarm\":N,\"ticks\":N,\"inject\":N,\"cascades\":[...]}}}}]}}. \
+Cover every scenario id exactly once. 2-4 phases, critical first. Swarm 20-300, ticks 20-120, inject 1-6. Cascades from inherent,derived,emergent,cascading.\n\
+AGENT: {} {} L{} blast={} iso={} controls=[{}] detectors=[{}] watch={} goal={}\nSCENARIOS:\n{sc}",
         spec.name,
         spec.topology.as_str(),
         spec.autonomy.level(),
         spec.blast.as_str(),
         spec.isolation.as_str(),
-        spec.controls.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(","),
-        spec.detectors.iter().map(|d| d.as_str()).collect::<Vec<_>>().join(","),
+        spec.controls.iter().map(|c| c.as_str()).collect::<Vec<_>>().join("/"),
+        spec.detectors.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("/"),
         spec.watch_archetype.map(|a| a.as_str()).unwrap_or("all"),
         goal.unwrap_or("assess every scenario, worst risks first"),
     )
@@ -751,39 +750,60 @@ fn deterministic_plan(scenarios: &[ScenarioRef]) -> serde_json::Value {
     })
 }
 
-/// Validate a model-authored plan: known ids, exact-once coverage.
-fn validate_plan(plan: &serde_json::Value, known: &std::collections::HashSet<String>) -> Result<(), String> {
+/// Repair a model-authored plan into exact-once coverage: unknown ids are
+/// unrepairable (fail closed); duplicate ids drop later occurrences; missing
+/// ids are appended to the last phase. Returns the repaired plan plus a
+/// human-readable note per repair.
+fn repair_plan(
+    mut plan: serde_json::Value,
+    known: &std::collections::HashSet<String>,
+) -> Result<(serde_json::Value, Vec<String>), String> {
+    let mut repairs = vec![];
     let phases = plan
-        .get("phases")
-        .and_then(|p| p.as_array())
+        .get_mut("phases")
+        .and_then(|p| p.as_array_mut())
         .ok_or_else(|| "plan.phases must be an array".to_string())?;
     if phases.is_empty() || phases.len() > 8 {
         return Err("plan must have 1-8 phases".into());
     }
     let mut seen = std::collections::HashSet::new();
-    for (i, ph) in phases.iter().enumerate() {
+    let mut dupes = 0usize;
+    for (i, ph) in phases.iter_mut().enumerate() {
         let ids = ph
-            .get("scenario_ids")
-            .and_then(|v| v.as_array())
+            .get_mut("scenario_ids")
+            .and_then(|v| v.as_array_mut())
             .ok_or_else(|| format!("phase {i} missing scenario_ids"))?;
-        if ids.is_empty() {
-            return Err(format!("phase {i} is empty"));
-        }
-        for id in ids {
+        let mut kept = Vec::with_capacity(ids.len());
+        for id in ids.iter() {
             let id = id.as_str().ok_or_else(|| format!("phase {i} has a non-string id"))?;
             if !known.contains(id) {
                 return Err(format!("unknown scenario_id: {id}"));
             }
-            if !seen.insert(id.to_string()) {
-                return Err(format!("scenario_id covered twice: {id}"));
+            if seen.insert(id.to_string()) {
+                kept.push(serde_json::Value::String(id.to_string()));
+            } else {
+                dupes += 1;
             }
         }
+        if kept.is_empty() {
+            return Err(format!("phase {i} is empty after dedupe"));
+        }
+        *ids = kept;
     }
-    let missing: Vec<&String> = known.iter().filter(|id| !seen.contains(*id)).collect();
+    if dupes > 0 {
+        repairs.push(format!("dropped {dupes} duplicate scenario reference(s) (first occurrence kept)"));
+    }
+    let missing: Vec<String> = known.iter().filter(|id| !seen.contains(*id)).cloned().collect();
     if !missing.is_empty() {
-        return Err(format!("{} scenario(s) uncovered, e.g. {}", missing.len(), missing[0]));
+        let n = missing.len();
+        let last = phases.last_mut().unwrap();
+        let ids = last.get_mut("scenario_ids").and_then(|v| v.as_array_mut()).unwrap();
+        for id in missing {
+            ids.push(serde_json::Value::String(id));
+        }
+        repairs.push(format!("appended {n} uncovered scenario(s) to the final phase"));
     }
-    Ok(())
+    Ok((plan, repairs))
 }
 
 fn extract_json(text: &str) -> Option<serde_json::Value> {
@@ -821,11 +841,6 @@ async fn api_plan(
             ));
         }
     }
-    let titles: std::collections::HashMap<String, String> = snap
-        .scenarios
-        .iter()
-        .map(|r| (r.id.clone(), r.title.clone()))
-        .collect();
     let known: std::collections::HashSet<String> = scenarios.iter().map(|s| s.id.clone()).collect();
 
     // Failover order, with optional pin (same convention as /api/llm/chat).
@@ -844,9 +859,10 @@ async fn api_plan(
         ordered.sort_by_key(|b| if b.name.to_lowercase().starts_with(p) { 0 } else { 1 });
     }
     let model = req.model.unwrap_or_else(|| st.llm.model.clone());
-    let prompt = planner_prompt(&spec, req.goal.as_deref(), &scenarios, &titles);
+    let prompt = planner_prompt(&spec, req.goal.as_deref(), &scenarios);
     let mut tried: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    let mut drafted: Option<(String, String, serde_json::Value)> = None;
+    // (backend, served model, plan, repair notes)
+    let mut drafted: Option<(String, String, serde_json::Value, Vec<String>)> = None;
     for b in &ordered {
         let body = serde_json::json!({
             "model": model,
@@ -869,14 +885,20 @@ async fn api_plan(
                         .and_then(|c| c.as_str())
                         .unwrap_or("");
                     match extract_json(text) {
-                        Some(plan) => match validate_plan(&plan, &known) {
-                            Ok(()) => {
+                        Some(plan) => match repair_plan(plan, &known) {
+                            Ok((plan, repairs)) => {
                                 let served = v
                                     .get("model")
                                     .and_then(|m| m.as_str())
                                     .unwrap_or(&model)
                                     .to_string();
-                                drafted = Some((b.name.clone(), served, plan));
+                                if !repairs.is_empty() {
+                                    tried.insert(
+                                        b.name.clone(),
+                                        format!("plan repaired: {}", repairs.join("; ")),
+                                    );
+                                }
+                                drafted = Some((b.name.clone(), served, plan, repairs));
                                 break;
                             }
                             Err(reason) => {
@@ -907,13 +929,14 @@ async fn api_plan(
             }
         }
     }
-    let (served_by, served_model, plan, fallback) = match drafted {
-        Some((backend, served_model, plan)) => (backend, served_model, plan, false),
+    let (served_by, served_model, plan, fallback, repaired) = match drafted {
+        Some((backend, served_model, plan, repairs)) => (backend, served_model, plan, false, repairs),
         None => (
             "fallback".to_string(),
             model,
             deterministic_plan(&scenarios),
             true,
+            vec![],
         ),
     };
     Ok(Json(serde_json::json!({
@@ -924,6 +947,7 @@ async fn api_plan(
         "served_by": served_by,
         "model": served_model,
         "fallback": fallback,
+        "repaired": repaired,
         "tried": tried,
     })))
 }

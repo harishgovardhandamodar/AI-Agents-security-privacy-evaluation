@@ -208,6 +208,37 @@ async fn sensitivity_finds_load_bearing_control() {
 }
 
 #[tokio::test]
+async fn sim_params_are_bounded() {
+    let (addr, c) = spawn_server().await;
+    // ticks far beyond the cap.
+    let r = c
+        .post(format!("http://{addr}/api/simulate"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet", "ticks": 100000}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+    // inject > swarm.
+    let r = c
+        .post(format!("http://{addr}/api/swarm"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet", "swarm": 5, "inject": 9}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+    // Stream pace out of range.
+    let r = c
+        .get(format!(
+            "http://{addr}/api/monitor/stream?agent_id=guarded-fleet&swarm=20&ticks=10&pace_ms=0"
+        ))
+        .send()
+        .await
+        .unwrap();
+    // EventSource only surfaces status; assert it is not 200.
+    assert_ne!(r.status(), 200);
+}
+
+#[tokio::test]
 async fn swarm_and_monitor_stream() {
     let (addr, c) = spawn_server().await;
     let sw: serde_json::Value = c

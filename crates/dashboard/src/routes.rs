@@ -217,6 +217,32 @@ fn require_operator(
 
 // ---- simulation ----
 
+/// Shared bounds for the compute endpoints. Without these one client can
+/// OOM (`Vec::with_capacity(ticks)`) or wedge a Tokio worker with a pure-CPU
+/// tick loop — there is no request timeout and no rate limit.
+fn validate_sim_params(
+    swarm: usize,
+    ticks: u32,
+    inject: usize,
+) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    let bad = |msg: &str| {
+        Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": msg })),
+        ))
+    };
+    if !(1..=1000).contains(&swarm) {
+        return bad("swarm must be 1..=1000");
+    }
+    if !(1..=500).contains(&ticks) {
+        return bad("ticks must be 1..=500");
+    }
+    if inject > swarm {
+        return bad("inject must be <= swarm");
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize)]
 struct SimulateReq {
     agent_id: Option<String>,
@@ -384,6 +410,7 @@ async fn api_simulate(
     Json(req): Json<SimulateReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
+    validate_sim_params(req.swarm, req.ticks, req.inject)?;
     let (domain, severity, scenario_id) =
         scenario_of(req.scenario_id, req.cascade, req.severity, req.domain)?;
     Ok(Json(run_all(
@@ -431,6 +458,7 @@ async fn api_sensitivity(
     Json(req): Json<SensitivityReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
+    validate_sim_params(req.swarm, req.ticks, req.inject)?;
     let (domain, severity, scenario_id) =
         scenario_of(req.scenario_id, req.cascade, req.severity, req.domain)?;
     let base_exp = spec.to_experiment(req.cascade, severity, &domain, &scenario_id, req.seed);
@@ -521,6 +549,7 @@ async fn api_run(
             Json(serde_json::json!({ "error": "sample must be 1..=2000" })),
         ));
     }
+    validate_sim_params(req.swarm, req.ticks, req.inject)?;
     let strategy = match req.strategy {
         StrategyArg::Sampled => Strategy::Sampled,
         StrategyArg::Exhaustive => Strategy::Exhaustive,
@@ -582,6 +611,7 @@ async fn api_swarm(
     Json(req): Json<SwarmReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
+    validate_sim_params(req.swarm, req.ticks, req.inject)?;
     let exp = spec.to_experiment(
         CascadeClass::Cascading,
         ScenarioSeverity::High,
@@ -643,10 +673,11 @@ async fn monitor_stream(
             serde_json::json!({ "error": "unknown agent_id; load it first via POST /api/agents" }),
         ),
     ))?;
-    if q.ticks == 0 || q.ticks > 500 {
+    validate_sim_params(q.swarm, q.ticks, q.inject)?;
+    if !(5..=1000).contains(&q.pace_ms) {
         return Err((
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "ticks must be 1..=500" })),
+            Json(serde_json::json!({ "error": "pace_ms must be 5..=1000" })),
         ));
     }
     let exp = spec.to_experiment(
@@ -657,14 +688,14 @@ async fn monitor_stream(
         q.seed,
     );
     let input = SwarmInput {
-        swarm: q.swarm.max(1),
+        swarm: q.swarm,
         ticks: q.ticks,
         inject: q.inject,
         seed: q.seed,
     };
     let traj = swarm_trajectory(&exp, &input);
     let final_out = run_swarm(&exp, &input);
-    let pace = Duration::from_millis(q.pace_ms.clamp(5, 1000));
+    let pace = Duration::from_millis(q.pace_ms);
     let agent_id = q.agent_id.clone();
 
     let stream = async_stream::stream! {

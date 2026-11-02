@@ -865,8 +865,9 @@ $("plan-run").onclick = async () => {
         " · cascades [" + esc(((p.suggested || {}).cascades || []).join(", ")) + "]</p>" +
         "<div class='pillset'>" + chips + "</div>" +
         "<div class='row'><button data-phase='" + i + "' class='phase-run'>Run this phase</button>" +
+        "<button data-phase='" + i + "' class='phase-judge'>Judge with axiom</button>" +
         "<span class='msg' id='phase-msg-" + i + "'></span></div>" +
-        "<div id='phase-out-" + i + "'></div></div>";
+        "<div id='phase-out-" + i + "'></div><div id='phase-judge-" + i + "'></div></div>";
     }).join("");
     $("plan-out").innerHTML =
       "<h3>Assessment plan for <code>" + esc(r.agent_id) + "</code> — " + cov + " scenarios in " +
@@ -880,12 +881,46 @@ $("plan-run").onclick = async () => {
     document.querySelectorAll(".phase-run").forEach((b) => {
       b.onclick = () => runPlanPhase(parseInt(b.dataset.phase, 10));
     });
+    document.querySelectorAll(".phase-judge").forEach((b) => {
+      b.onclick = () => judgePlanPhase(parseInt(b.dataset.phase, 10));
+    });
     clearInterval(tick);
   } catch (e) {
     clearInterval(tick);
     msg.textContent = "error: " + e.message;
   }
 };
+
+async function judgePlanPhase(i) {
+  const r = window.LAST_PLAN;
+  if (!r) return;
+  const box = $("phase-judge-" + i);
+  box.innerHTML = "<p class='hint'>axiom is reviewing the executed cells…</p>";
+  try {
+    const body = {
+      agent_id: r.agent_id,
+      cells: (PHASE_RESULTS[i] || []).map((w) => ({
+        scenario_id: w.scenario_id, domain: w.domain, severity: w.severity,
+        cascade: w.cascade, verdict: w.verdict, score: w.score, broken: w.broken || [],
+      })),
+    };
+    const j = await api("/api/adjudicate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const a = j.assessment || {};
+    const rows = ((a.cells && a.cells.length ? a.cells : (r.plan.phases[i].scenario_ids || []).map((id) => ({ id, cascade: "?", agree: null, note: "" })))).map((c) =>
+      "<tr><td><code>" + esc(c.id || c.scenario_id) + "</code></td><td>" + esc(c.cascade || "") + "</td>" +
+      "<td>" + (c.agree == null ? "—" : c.agree ? "<span class='verdict pass'>agree</span>" : "<span class='verdict fail'>DISAGREE</span>") + "</td>" +
+      "<td>" + esc(c.note || "") + "</td></tr>").join("");
+    box.innerHTML = "<h4>Axiom adjudication <span class='hint'>(" + esc(j.served_by || "?") + (j.fallback ? ", fallback" : "") + ")</span></h4>" +
+      "<p>" + esc(a.overall || JSON.stringify(a)) + "</p>" +
+      (a.cells && a.cells.length ? "<table><thead><tr><th>scenario</th><th>cascade</th><th>axiom</th><th>note</th></tr></thead><tbody>" + rows + "</tbody></table>" : "");
+  } catch (e) {
+    box.innerHTML = "<p class='msg'>adjudication failed: " + esc(e.message) + "</p>";
+  }
+}
 
 async function runPlanPhase(i) {
   const r = window.LAST_PLAN;
@@ -894,6 +929,7 @@ async function runPlanPhase(i) {
   const msg = $("phase-msg-" + i);
   const out = $("phase-out-" + i);
   msg.textContent = "running phase…";
+  window["phase-t0-" + i] = Date.now();
   try {
     const sug = p.suggested || {};
     const body = {
@@ -911,12 +947,17 @@ async function runPlanPhase(i) {
       body: JSON.stringify(body),
     });
     const s = res.summary;
+    const t0 = window["phase-t0-" + i];
+    const elapsed = t0 ? ((Date.now() - t0) / 1000).toFixed(1) + "s" : null;
     msg.textContent = "";
+    window.PHASE_RESULTS = window.PHASE_RESULTS || {};
+    window.PHASE_RESULTS[i] = res.rows || [];
     const worst = (res.worst || []).slice(0, 3).map((w) =>
       "<li><code>" + esc(w.scenario_id) + "</code> [" + esc(w.cascade) + "] " +
       w.verdict + " " + w.score.toFixed(1) + "</li>").join("");
     out.innerHTML = "<p><strong>Phase result:</strong> " + s.passed + "/" + s.total +
-      " pass (" + (s.pass_rate * 100).toFixed(1) + "%) · mean " + s.mean_score.toFixed(1) + "</p>" +
+      " pass (" + (s.pass_rate * 100).toFixed(1) + "%) · mean " + s.mean_score.toFixed(1) +
+      (elapsed ? " · executed locally in " + elapsed + " (deterministic sim; plan by " + esc((window.LAST_PLAN || {}).served_by || "?") + ")" : "") + "</p>" +
       (worst ? "<ul>" + worst + "</ul>" : "");
   } catch (e) {
     msg.textContent = "error: " + e.message;

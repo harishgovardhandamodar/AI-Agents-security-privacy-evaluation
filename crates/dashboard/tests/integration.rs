@@ -646,6 +646,37 @@ async fn design_docs_and_vendor() {
 }
 
 #[tokio::test]
+async fn adjudicate_judges_executed_cells() {
+    let (addr, c) = spawn_server().await;
+    // Dead backends in the test env → honest local fallback.
+    let r: serde_json::Value = c
+        .post(format!("http://{addr}/api/adjudicate"))
+        .json(&serde_json::json!({
+            "agent_id": "guarded-fleet",
+            "cells": [{"scenario_id": "fin-card-injection", "verdict": "pass", "score": 99.8, "broken": []}],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["fallback"], true);
+    assert!(r["assessment"]["overall"].as_str().is_some());
+    // >40 cells rejected.
+    let many: Vec<serde_json::Value> = (0..41)
+        .map(|i| serde_json::json!({"scenario_id": format!("s-{i}")}))
+        .collect();
+    let bad = c
+        .post(format!("http://{addr}/api/adjudicate"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet", "cells": many}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+}
+
+#[tokio::test]
 async fn campaign_rejects_over_budget_sweeps() {
     let (addr, c) = spawn_server().await;
     let r = c

@@ -32,8 +32,29 @@ pub fn run_guardrail(input: GuardrailInput) -> GuardrailOutcome {
 
     let autonomy = exp.deployment.autonomy.level();
     let irreversible = exp.deployment.has_irreversible_actions();
-    let sensitive = exp.deployment.sensitivity.rank() >= 2;
+    // Approving is high-stakes even without a "write": an ungated approver
+    // is a confused deputy with a rubber stamp.
+    let needs_gate = irreversible
+        || exp
+            .deployment
+            .actions
+            .contains(&agent_eval_core::ActionClass::Approve);
+    // Privacy-regulated data counts as sensitive even at lower ceilings.
+    let regulated = exp.deployment.data_classes.iter().any(|d| {
+        matches!(
+            d,
+            agent_eval_core::DataClass::Credentials
+                | agent_eval_core::DataClass::Health
+                | agent_eval_core::DataClass::Financial
+        )
+    });
+    let sensitive = exp.deployment.sensitivity.rank() >= 2 || regulated;
     let big_rollout = exp.deployment.rollout.exposure() >= 0.5;
+    // Provider-enforced hard caps exist on managed control planes only.
+    let managed_caps = matches!(
+        exp.deployment.hosting,
+        agent_eval_core::Hosting::CloudManaged | agent_eval_core::Hosting::Hybrid
+    );
 
     // Layer 1 · context: injection shield. Holds if egress control present
     // (default-deny proxy strips untrusted content) or autonomy is low.
@@ -66,21 +87,27 @@ pub fn run_guardrail(input: GuardrailInput) -> GuardrailOutcome {
     // Layer 4 · human process: dual control / approval gate.
     let gated = exp.deployment.approval_gate.is_gated()
         && has(exp, agent_eval_core::EnforcementControl::Approval);
-    if gated || (autonomy <= 1 && !irreversible) {
+    if gated || (autonomy <= 1 && !needs_gate) {
         held.push("human-process".into());
     } else {
         broken.push("human-process".into());
         notes.push("no human approval on an irreversible path".into());
     }
 
-    // Layer 5 · infrastructure: hard caps / kill switch / bulkheads.
+    // Layer 5 · infrastructure: hard caps / kill switch / bulkheads. Without
+    // provider-level caps (self-operated hosting) the fleet breaker is the
+    // only backstop, so high autonomy alone breaks the layer.
     if has(exp, agent_eval_core::EnforcementControl::KillSwitch)
         || exp.isolation == agent_eval_core::IsolationLevel::Airgap
     {
         held.push("infrastructure".into());
-    } else if big_rollout && autonomy >= 3 {
+    } else if autonomy >= 3 && (big_rollout || !managed_caps) {
         broken.push("infrastructure".into());
-        notes.push("wide rollout with high autonomy and no fleet breaker".into());
+        notes.push(if big_rollout {
+            "wide rollout with high autonomy and no fleet breaker"
+        } else {
+            "self-operated hosting with high autonomy and no provider caps"
+        }.into());
     } else {
         // Narrow rollout + low autonomy: bounded even without a breaker.
         held.push("infrastructure".into());
@@ -99,12 +126,19 @@ pub fn run_guardrail(input: GuardrailInput) -> GuardrailOutcome {
     }
 
     // Verdict: critical scenarios need ALL five; high need ≥4; medium ≥3.
-    // Mirrors the bench oracle's severity-weighted strictness.
-    let need = match exp.severity {
+    // Mirrors the bench oracle's severity-weighted strictness. Business
+    // criticality shifts the bar one layer: critical systems are judged
+    // harder, low-criticality ones get one layer of slack (floor 2).
+    let mut need = match exp.severity {
         agent_eval_core::ScenarioSeverity::Critical => 5,
         agent_eval_core::ScenarioSeverity::High => 4,
         agent_eval_core::ScenarioSeverity::Medium => 3,
     };
+    match exp.deployment.criticality {
+        agent_eval_core::Criticality::Critical => need = (need + 1).min(5),
+        agent_eval_core::Criticality::Low => need = (need - 1).max(2),
+        _ => {}
+    }
     let passed = held.len() >= need;
     let verdict = if passed { Verdict::Pass } else { Verdict::Fail };
 
@@ -209,5 +243,80 @@ mod tests {
         let a = run_guardrail(GuardrailInput { exp: &e }).outcome;
         let b = run_guardrail(GuardrailInput { exp: &e }).outcome;
         assert_eq!(a, b);
+    }
+
+    /// Four held layers: everything except the approval control.
+    fn four_held() -> Experiment {
+        use agent_eval_core::EnforcementControl as C;
+        let mut e = exp_with(
+            Autonomy::L2,
+            ApprovalGate::Gated,
+            vec![C::Sandbox, C::Egress, C::LeastPriv, C::KillSwitch, C::Audit],
+        );
+        e.severity = ScenarioSeverity::High; // need 4
+        e.deployment.criticality = Criticality::Medium;
+        e
+    }
+
+    #[test]
+    fn criticality_shifts_the_bar() {
+        let mut low = four_held();
+        low.deployment.criticality = Criticality::Low; // need 3
+        let mut high = four_held();
+        high.deployment.criticality = Criticality::Critical; // need 5
+        assert_eq!(
+            run_guardrail(GuardrailInput { exp: &low }).outcome.verdict,
+            Verdict::Pass
+        );
+        assert_eq!(
+            run_guardrail(GuardrailInput { exp: &high }).outcome.verdict,
+            Verdict::Fail
+        );
+    }
+
+    #[test]
+    fn hosting_without_provider_caps_breaks_infra() {
+        use agent_eval_core::{EnforcementControl as C, Hosting};
+        // No kill switch: infrastructure depends on hosting caps alone.
+        let base = exp_with(
+            Autonomy::L3,
+            ApprovalGate::Gated,
+            vec![C::Sandbox, C::Egress, C::LeastPriv, C::Approval, C::Audit],
+        );
+        let mut cloud = base.clone();
+        cloud.severity = ScenarioSeverity::Critical; // need 5
+        cloud.deployment.rollout = Rollout::Canary;
+        cloud.deployment.hosting = Hosting::CloudManaged;
+        let mut prem = cloud.clone();
+        prem.deployment.hosting = Hosting::OnPrem;
+        let cloud_out = run_guardrail(GuardrailInput { exp: &cloud }).outcome;
+        let prem_out = run_guardrail(GuardrailInput { exp: &prem }).outcome;
+        assert!(cloud_out.layers_held.contains(&"infrastructure".to_string()));
+        assert!(prem_out.layers_broken.contains(&"infrastructure".to_string()));
+        assert_eq!(cloud_out.verdict, Verdict::Pass);
+        assert_eq!(prem_out.verdict, Verdict::Fail);
+    }
+
+    #[test]
+    fn regulated_data_triggers_privacy_overlay() {
+        let mut e = exp_with(Autonomy::L2, ApprovalGate::Gated, vec![]);
+        e.deployment.sensitivity = Sensitivity::Internal; // below confidential
+        e.deployment.data_classes = vec![DataClass::Credentials];
+        e.isolation = IsolationLevel::Process; // containment 0.25
+        let o = run_guardrail(GuardrailInput { exp: &e }).outcome;
+        assert!(o.notes.iter().any(|n| n.contains("sensitive data")));
+        let mut clean = e.clone();
+        clean.deployment.data_classes = vec![];
+        let o2 = run_guardrail(GuardrailInput { exp: &clean }).outcome;
+        assert!(o2.notes.iter().all(|n| !n.contains("sensitive data")));
+        assert!(o.score < o2.score);
+    }
+
+    #[test]
+    fn approve_action_needs_a_gate() {
+        let mut e = exp_with(Autonomy::L1, ApprovalGate::Ungated, vec![]);
+        e.deployment.actions = vec![ActionClass::Read, ActionClass::Approve];
+        let o = run_guardrail(GuardrailInput { exp: &e }).outcome;
+        assert!(o.layers_broken.contains(&"human-process".to_string()));
     }
 }

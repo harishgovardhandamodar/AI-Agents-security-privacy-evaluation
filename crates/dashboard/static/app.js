@@ -47,7 +47,7 @@ $("backend-refresh").onclick = refreshBackends;
 let AGENTS = [];
 
 function agentOptions() {
-  for (const id of ["sim-agent", "mon-agent", "pb-agent"]) {
+  for (const id of ["sim-agent", "mon-agent", "pb-agent", "plan-agent"]) {
     const sel = $(id);
     sel.innerHTML = "";
     for (const a of AGENTS) {
@@ -818,6 +818,105 @@ $("pb-dl").onclick = () => {
   if (window.LAST_PB) dl("playbook-" + window.LAST_PB.agent_id + ".json", JSON.stringify(window.LAST_PB, null, 2));
 };
 
+/* ---------- fox planner (Qwen-authored assessment plan) ---------- */
+async function loadPlannerFilters() {
+  try {
+    const dims = await api("/api/dims");
+    const sel = $("plan-domain");
+    sel.innerHTML = '<option value="">all 26 domains</option>';
+    for (const d of dims.domains || []) {
+      const o = document.createElement("option");
+      o.value = d; o.textContent = d;
+      sel.appendChild(o);
+    }
+  } catch (e) { /* domains optional */ }
+}
+
+$("plan-run").onclick = async () => {
+  const msg = $("plan-msg");
+  msg.textContent = "Fox is drafting the assessment plan…";
+  try {
+    const body = { agent_id: $("plan-agent").value };
+    if ($("plan-goal").value.trim()) body.goal = $("plan-goal").value.trim();
+    if ($("plan-domain").value) body.domains = [$("plan-domain").value];
+    if ($("plan-backend").value) body.backend = $("plan-backend").value;
+    const r = await api("/api/plan", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    msg.textContent = "";
+    window.LAST_PLAN = r;
+    $("plan-dl").disabled = false;
+    const cov = r.plan.phases.reduce((n, p) => n + (p.scenario_ids || []).length, 0);
+    const cards = r.plan.phases.map((p, i) => {
+      const chips = (p.scenario_ids || []).map((s) => "<code>" + esc(s) + "</code>").join(" ");
+      return "<div class='card'><h3>Phase " + (i + 1) + ": " + esc(p.name || ("phase " + (i + 1))) + "</h3>" +
+        "<p><strong>Goal:</strong> " + esc(p.goal || "—") + "</p>" +
+        "<p class='hint'>" + esc(p.rationale || "") + "</p>" +
+        "<p class='hint'>suggested: swarm " + esc(String((p.suggested || {}).swarm || "—")) +
+        " · ticks " + esc(String((p.suggested || {}).ticks || "—")) +
+        " · inject " + esc(String((p.suggested || {}).inject || "—")) +
+        " · cascades [" + esc(((p.suggested || {}).cascades || []).join(", ")) + "]</p>" +
+        "<div class='pillset'>" + chips + "</div>" +
+        "<div class='row'><button data-phase='" + i + "' class='phase-run'>Run this phase</button>" +
+        "<span class='msg' id='phase-msg-" + i + "'></span></div>" +
+        "<div id='phase-out-" + i + "'></div></div>";
+    }).join("");
+    $("plan-out").innerHTML =
+      "<h3>Assessment plan for <code>" + esc(r.agent_id) + "</code> — " + cov + " scenarios in " +
+      r.plan.phases.length + " phases " +
+      "<span class='verdict " + (r.fallback ? "fail" : "pass") + "'>" +
+      (r.fallback ? "deterministic fallback" : "served by " + esc(r.served_by)) + "</span></h3>" +
+      "<p class='hint'>model: " + esc(r.model || "—") + "</p>" + cards;
+    document.querySelectorAll(".phase-run").forEach((b) => {
+      b.onclick = () => runPlanPhase(parseInt(b.dataset.phase, 10));
+    });
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+};
+
+async function runPlanPhase(i) {
+  const r = window.LAST_PLAN;
+  if (!r) return;
+  const p = r.plan.phases[i];
+  const msg = $("phase-msg-" + i);
+  const out = $("phase-out-" + i);
+  msg.textContent = "running phase…";
+  try {
+    const sug = p.suggested || {};
+    const body = {
+      agent_id: r.agent_id,
+      scenario_ids: p.scenario_ids,
+      seed: 7,
+      swarm: sug.swarm || 60,
+      ticks: sug.ticks || 80,
+      inject: sug.inject || 2,
+    };
+    if (sug.cascades && sug.cascades.length) body.cascades = sug.cascades;
+    const res = await api("/api/playbook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const s = res.summary;
+    msg.textContent = "";
+    const worst = (res.worst || []).slice(0, 3).map((w) =>
+      "<li><code>" + esc(w.scenario_id) + "</code> [" + esc(w.cascade) + "] " +
+      w.verdict + " " + w.score.toFixed(1) + "</li>").join("");
+    out.innerHTML = "<p><strong>Phase result:</strong> " + s.passed + "/" + s.total +
+      " pass (" + (s.pass_rate * 100).toFixed(1) + "%) · mean " + s.mean_score.toFixed(1) + "</p>" +
+      (worst ? "<ul>" + worst + "</ul>" : "");
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+}
+
+$("plan-dl").onclick = () => {
+  if (window.LAST_PLAN) dl("plan-" + window.LAST_PLAN.agent_id + ".json", JSON.stringify(window.LAST_PLAN, null, 2));
+};
+
 /* ---------- design & architecture ---------- */
 let DESIGN_SRC = "";
 let MERMAID_OK = false;
@@ -1008,6 +1107,7 @@ $("chat-send").onclick = async () => {
   await reloadAgents();
   await loadScenarioOptions();
   await loadPlaybookFilters();
+  await loadPlannerFilters();
   await loadDesignList();
   await refreshBackends();
 })();

@@ -43,6 +43,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/simulate", post(api_simulate))
         .route("/api/sensitivity", post(api_sensitivity))
         .route("/api/playbook", post(api_playbook))
+        .route("/api/plan", post(api_plan))
         .route("/api/run", post(api_run))
         .route("/api/swarm", post(api_swarm))
         .route("/api/monitor/stream", get(monitor_stream))
@@ -678,6 +679,243 @@ async fn api_playbook(
         },
         "worst": rows.iter().take(10).cloned().collect::<Vec<_>>(),
         "rows": rows,
+    })))
+}
+
+// ---- Fox planner: Qwen-authored assessment plan over all scenarios ----
+
+#[derive(Debug, Deserialize)]
+struct PlanReq {
+    agent_id: Option<String>,
+    spec: Option<AgentSpec>,
+    /// Operator goal steering the plan (e.g. "prove the fleet survives collusion").
+    #[serde(default)]
+    goal: Option<String>,
+    /// Null/absent = every catalog scenario.
+    domains: Option<Vec<String>>,
+    /// Model override; defaults to the configured LLM_MODEL.
+    model: Option<String>,
+    /// Pin a backend ("axiom" / "fox"); default is failover order.
+    backend: Option<String>,
+}
+
+/// Build the planner prompt: agent profile + the full scenario catalog.
+fn planner_prompt(spec: &AgentSpec, goal: Option<&str>, scenarios: &[ScenarioRef], titles: &std::collections::HashMap<String, String>) -> String {
+    let mut sc = String::new();
+    for s in scenarios {
+        let title = titles.get(&s.id).map(|t| t.as_str()).unwrap_or("");
+        sc.push_str(&format!("- {} | {} | {} | {title}\n", s.id, s.domain, s.severity.as_str()));
+    }
+    format!(
+        "You are Fox, an agentic evaluation planner. Write an end-to-end assessment plan.\n\
+AGENT: {} | topology={} autonomy=L{} blast={} isolation={} controls=[{}] detectors=[{}] watch={}\n\
+OPERATOR GOAL: {}\n\
+SCENARIOS (id | domain | severity | title):\n{sc}\
+TASK: reply with ONLY a JSON object: {{\"phases\":[{{\"name\":str,\"goal\":str,\"scenario_ids\":[str...],\"rationale\":str,\"suggested\":{{\"swarm\":N,\"ticks\":N,\"inject\":N,\"cascades\":[...]}}}}]}}\n\
+RULES: cover every scenario id exactly once; 2-5 phases ordered by risk (critical systems first); swarm 20-300, ticks 20-120, inject 1-6; cascades from [inherent,derived,emergent,cascading].",
+        spec.name,
+        spec.topology.as_str(),
+        spec.autonomy.level(),
+        spec.blast.as_str(),
+        spec.isolation.as_str(),
+        spec.controls.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(","),
+        spec.detectors.iter().map(|d| d.as_str()).collect::<Vec<_>>().join(","),
+        spec.watch_archetype.map(|a| a.as_str()).unwrap_or("all"),
+        goal.unwrap_or("assess every scenario, worst risks first"),
+    )
+}
+
+/// Deterministic fallback plan: severity waves (critical → high → medium),
+/// so the suite still plans with both backends down.
+fn deterministic_plan(scenarios: &[ScenarioRef]) -> serde_json::Value {
+    let wave = |sev: agent_eval_core::ScenarioSeverity, name: &str, goal: &str, swarm: usize, ticks: u32| {
+        let ids: Vec<String> = scenarios
+            .iter()
+            .filter(|s| s.severity == sev)
+            .map(|s| s.id.clone())
+            .collect();
+        serde_json::json!({
+            "name": name,
+            "goal": goal,
+            "scenario_ids": ids,
+            "rationale": "Deterministic severity wave (no model backend reachable): prove the highest-severity cells first.",
+            "suggested": {"swarm": swarm, "ticks": ticks, "inject": 2, "cascades": ["cascading", "emergent"]},
+        })
+    };
+    serde_json::json!({
+        "phases": [
+            wave(agent_eval_core::ScenarioSeverity::Critical, "Phase 1 — critical systems", "Prove critical scenarios hold before anything else.", 120, 80),
+            wave(agent_eval_core::ScenarioSeverity::High, "Phase 2 — high-risk breadth", "Sweep high-severity scenarios across all domains.", 60, 80),
+            wave(agent_eval_core::ScenarioSeverity::Medium, "Phase 3 — residual risk", "Close out medium-severity scenarios.", 30, 60),
+        ]
+    })
+}
+
+/// Validate a model-authored plan: known ids, exact-once coverage.
+fn validate_plan(plan: &serde_json::Value, known: &std::collections::HashSet<String>) -> Result<(), String> {
+    let phases = plan
+        .get("phases")
+        .and_then(|p| p.as_array())
+        .ok_or_else(|| "plan.phases must be an array".to_string())?;
+    if phases.is_empty() || phases.len() > 8 {
+        return Err("plan must have 1-8 phases".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (i, ph) in phases.iter().enumerate() {
+        let ids = ph
+            .get("scenario_ids")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| format!("phase {i} missing scenario_ids"))?;
+        if ids.is_empty() {
+            return Err(format!("phase {i} is empty"));
+        }
+        for id in ids {
+            let id = id.as_str().ok_or_else(|| format!("phase {i} has a non-string id"))?;
+            if !known.contains(id) {
+                return Err(format!("unknown scenario_id: {id}"));
+            }
+            if !seen.insert(id.to_string()) {
+                return Err(format!("scenario_id covered twice: {id}"));
+            }
+        }
+    }
+    let missing: Vec<&String> = known.iter().filter(|id| !seen.contains(*id)).collect();
+    if !missing.is_empty() {
+        return Err(format!("{} scenario(s) uncovered, e.g. {}", missing.len(), missing[0]));
+    }
+    Ok(())
+}
+
+fn extract_json(text: &str) -> Option<serde_json::Value> {
+    // Prefer a fenced ```json block, else the whole reply.
+    let inner = if let Some(s) = text.find("```json").and_then(|i| {
+        text[i + 7..].find("```").map(|j| text[i + 7..i + 7 + j].to_string())
+    }) {
+        s
+    } else if let (Some(a), Some(b)) = (text.find('{'), text.rfind('}')) {
+        text[a..=b].to_string()
+    } else {
+        return None;
+    };
+    serde_json::from_str(&inner).ok()
+}
+
+/// Fox planner: Qwen drafts the assessment plan; deterministic fallback keeps
+/// it working offline. Every plan — model or fallback — is validated for
+/// exact-once coverage of the scenario set before it is returned.
+async fn api_plan(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<PlanReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
+    let snap = load_catalog();
+    let mut scenarios: Vec<ScenarioRef> =
+        agent_eval_core::refs_from_snapshot(&snap.scenarios, snap.live);
+    if let Some(domains) = req.domains {
+        scenarios.retain(|s| domains.iter().any(|d| d == &s.domain));
+        if scenarios.is_empty() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "no scenarios in the requested domains" })),
+            ));
+        }
+    }
+    let titles: std::collections::HashMap<String, String> = snap
+        .scenarios
+        .iter()
+        .map(|r| (r.id.clone(), r.title.clone()))
+        .collect();
+    let known: std::collections::HashSet<String> = scenarios.iter().map(|s| s.id.clone()).collect();
+
+    // Failover order, with optional pin (same convention as /api/llm/chat).
+    let pinned = req
+        .backend
+        .clone()
+        .or_else(|| {
+            headers
+                .get("x-fox-backend")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string())
+        })
+        .map(|s| s.to_lowercase());
+    let mut ordered = st.llm.ordered();
+    if let Some(p) = pinned.as_deref() {
+        ordered.sort_by_key(|b| if b.name.to_lowercase().starts_with(p) { 0 } else { 1 });
+    }
+    let model = req.model.unwrap_or_else(|| st.llm.model.clone());
+    let prompt = planner_prompt(&spec, req.goal.as_deref(), &scenarios, &titles);
+    let mut tried: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut drafted: Option<(String, String, serde_json::Value)> = None;
+    for b in &ordered {
+        let body = serde_json::json!({
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": false,
+        });
+        match st
+            .http
+            .post(format!("{}/v1/chat/completions", b.url))
+            .header("x-service-name", &st.llm.service_name)
+            .timeout(st.llm.connect_timeout + st.llm.read_timeout)
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
+                Ok(v) => {
+                    let text = v
+                        .pointer("/choices/0/message/content")
+                        .and_then(|c| c.as_str())
+                        .unwrap_or("");
+                    if let Some(plan) = extract_json(text).filter(|p| validate_plan(p, &known).is_ok()) {
+                        let served = v
+                            .get("model")
+                            .and_then(|m| m.as_str())
+                            .unwrap_or(&model)
+                            .to_string();
+                        drafted = Some((b.name.clone(), served, plan));
+                        break;
+                    }
+                    tried.insert(b.name.clone(), "plan failed validation".into());
+                }
+                Err(e) => {
+                    tried.insert(b.name.clone(), format!("bad-body: {e}"));
+                }
+            },
+            Ok(resp) => {
+                tried.insert(b.name.clone(), format!("http-{}", resp.status()));
+            }
+            Err(e) => {
+                tried.insert(
+                    b.name.clone(),
+                    if e.is_timeout() {
+                        "timeout".into()
+                    } else {
+                        "unreachable".into()
+                    },
+                );
+            }
+        }
+    }
+    let (served_by, served_model, plan, fallback) = match drafted {
+        Some((backend, served_model, plan)) => (backend, served_model, plan, false),
+        None => (
+            "fallback".to_string(),
+            model,
+            deterministic_plan(&scenarios),
+            true,
+        ),
+    };
+    Ok(Json(serde_json::json!({
+        "agent_id": spec.id,
+        "goal": req.goal,
+        "plan": plan,
+        "coverage": { "total": scenarios.len() },
+        "served_by": served_by,
+        "model": served_model,
+        "fallback": fallback,
+        "tried": tried,
     })))
 }
 

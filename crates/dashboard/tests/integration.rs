@@ -348,6 +348,143 @@ async fn playbook_assesses_scenarios_end_to_end() {
 }
 
 #[tokio::test]
+async fn planner_falls_back_with_full_coverage() {
+    let (addr, c) = spawn_server().await;
+    // Test env backends are dead → deterministic fallback plan.
+    let r: serde_json::Value = c
+        .post(format!("http://{addr}/api/plan"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["fallback"], true);
+    assert_eq!(r["served_by"], "fallback");
+    let phases = r["plan"]["phases"].as_array().unwrap();
+    assert!((2..=5).contains(&phases.len()));
+    // Exact-once coverage of the whole scenario set.
+    let dims: serde_json::Value = c
+        .get(format!("http://{addr}/api/dims"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let total = dims["scenarios"].as_array().unwrap().len();
+    let mut ids: Vec<String> = vec![];
+    for p in phases {
+        for id in p["scenario_ids"].as_array().unwrap() {
+            ids.push(id.as_str().unwrap().to_string());
+        }
+    }
+    ids.sort();
+    let mut expected: Vec<String> = dims["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap().to_string())
+        .collect();
+    expected.sort();
+    assert_eq!(ids, expected);
+    assert_eq!(r["coverage"]["total"], total);
+}
+
+#[tokio::test]
+async fn planner_uses_model_plan_when_valid() {
+    use std::sync::{Arc as SArc, Mutex};
+    let plan_slot: SArc<Mutex<Option<String>>> = Default::default();
+    // Mock backend serving whatever plan JSON the test installs.
+    let slot = plan_slot.clone();
+    let mock = axum::Router::new()
+        .route("/v1/models", axum::routing::get(|| async {
+            axum::Json(serde_json::json!({"data": [{"id": "m"}]}))
+        }))
+        .route("/v1/chat/completions", axum::routing::post(move || {
+            let slot = slot.clone();
+            async move {
+                let plan = slot.lock().unwrap().clone().unwrap_or_else(|| "{}".into());
+                axum::Json(serde_json::json!({
+                    "choices": [{"message": {"content": plan}}],
+                    "model": "m",
+                }))
+            }
+        }));
+    let mock_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = mock_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(mock_listener, mock).await.unwrap();
+    });
+
+    let dir = std::env::temp_dir().join(format!("dash-plan-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let mut llm = LlmConfig::from_env();
+    llm.primary = "fox".into();
+    llm.fox.url = format!("http://{mock_addr}");
+    llm.axiom.url = "http://127.0.0.1:2".into();
+    let state = Arc::new(AppState {
+        registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+        http: reqwest::Client::new(),
+        llm,
+        operator_token: None,
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, agent_eval_dashboard::build_router(state)).await.unwrap();
+    });
+    let c = reqwest::Client::new();
+
+    // Shrink the scenario set via domain filter, then serve a valid 2-phase plan for it.
+    let dims: serde_json::Value = c
+        .get(format!("http://{addr}/api/dims"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let fin: Vec<String> = dims["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["domain"] == "finance")
+        .map(|s| s["id"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!fin.is_empty());
+    let (a, b) = fin.split_at(fin.len() / 2);
+    *plan_slot.lock().unwrap() = Some(
+        serde_json::json!({
+            "phases": [
+                {"name": "P1", "goal": "g1", "scenario_ids": a,
+                 "rationale": "r1",
+                 "suggested": {"swarm": 60, "ticks": 80, "inject": 2, "cascades": ["cascading"]}},
+                {"name": "P2", "goal": "g2", "scenario_ids": b,
+                 "rationale": "r2",
+                 "suggested": {"swarm": 30, "ticks": 60, "inject": 1, "cascades": ["derived"]}},
+            ]
+        })
+        .to_string(),
+    );
+    let r: serde_json::Value = c
+        .post(format!("http://{addr}/api/plan"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet", "domains": ["finance"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["fallback"], false);
+    assert_eq!(r["served_by"], "fox-services");
+    assert_eq!(r["plan"]["phases"].as_array().unwrap().len(), 2);
+    assert_eq!(r["plan"]["phases"][0]["name"], "P1");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn design_docs_and_vendor() {
     let (addr, c) = spawn_server().await;
     let list: serde_json::Value = c

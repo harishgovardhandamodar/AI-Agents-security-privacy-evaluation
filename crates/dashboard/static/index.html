@@ -24,6 +24,7 @@
   <button data-tab="monitor">Monitor</button>
   <button data-tab="campaign">Campaign</button>
   <button data-tab="playbook">Playbook</button>
+  <button data-tab="planner">Planner</button>
   <button data-tab="design">Design</button>
   <button data-tab="model">Model</button>
 </nav>
@@ -169,6 +170,29 @@
         <div class="card grow"><h3>Worst cells by loss</h3><canvas id="pb-worst" width="560" height="280"></canvas></div>
       </div>
       <div id="pb-out"></div>
+    </div>
+  </section>
+
+  <!-- PLANNER -->
+  <section id="tab-planner" class="tab">
+    <div class="card">
+      <h2>Fox scenario planner <span class="hint">powered by Qwen (axiom first, Fox-Services fallback, deterministic fallback offline)</span></h2>
+      <p class="hint">Generates a phased plan of action covering <strong>every scenario</strong> for the selected agent, ordered by risk. Each phase can be executed straight into a scoped playbook run.</p>
+      <div class="formgrid">
+        <label>agent <select id="plan-agent"></select></label>
+        <label>domain <select id="plan-domain"><option value="">all 26 domains</option></select></label>
+        <label>pin backend
+          <select id="plan-backend"><option value="">auto (failover)</option><option value="axiom">axiom</option><option value="fox">fox-services</option></select></label>
+      </div>
+      <div class="formgrid">
+        <label style="flex:1">operator goal <input id="plan-goal" style="width:100%" value="assess every scenario, worst risks first"></label>
+      </div>
+      <div class="row">
+        <button id="plan-run">Generate plan</button>
+        <button id="plan-dl" disabled>Download JSON</button>
+        <span id="plan-msg" class="msg"></span>
+      </div>
+      <div id="plan-out"></div>
     </div>
   </section>
 

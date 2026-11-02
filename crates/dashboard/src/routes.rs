@@ -157,16 +157,37 @@ async fn agents_reset(
 }
 
 /// Operator auth for mutating endpoints. Disabled when no OPERATOR_TOKEN is
-/// set. Otherwise same-origin browser traffic (Origin/Referer authority ==
-/// Host) is exempt; everyone else must send `x-operator-token`.
+/// set. Otherwise callers must send `x-operator-token`, except genuine
+/// same-origin browser traffic (Origin/Referer authority == Host), which is
+/// exempt as CSRF protection — browsers enforce Origin, and a client that can
+/// forge it already has the network access this token gates (same tradeoff
+/// as the sibling's OPERATOR_TOKEN).
+///
+/// Defense in depth: when the browser-only `Sec-Fetch-Site` header is present
+/// with any value other than `same-origin`, the exemption is denied even if
+/// Origin matches — a real browser never sends that combination.
 fn require_operator(
     st: &AppState,
     headers: &HeaderMap,
 ) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
+    let unauthorized = || {
+        Err((
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "operator token required (x-operator-token)" })),
+        ))
+    };
     let token = match st.operator_token.as_deref().filter(|t| !t.is_empty()) {
         Some(t) => t,
         None => return Ok(()),
     };
+    if let Some(site) = headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+    {
+        if !site.eq_ignore_ascii_case("same-origin") {
+            return unauthorized();
+        }
+    }
     let host = headers
         .get("host")
         .and_then(|v| v.to_str().ok())
@@ -190,10 +211,7 @@ fn require_operator(
         .and_then(|v| v.to_str().ok())
     {
         Some(v) if v == token => Ok(()),
-        _ => Err((
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "error": "operator token required (x-operator-token)" })),
-        )),
+        _ => unauthorized(),
     }
 }
 

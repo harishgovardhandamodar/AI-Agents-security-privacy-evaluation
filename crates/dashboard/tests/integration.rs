@@ -340,11 +340,23 @@ async fn operator_auth_gates_mutations() {
     let r = c
         .post(format!("http://{addr}/api/agents"))
         .header("origin", format!("http://{addr}"))
+        .header("sec-fetch-site", "same-origin")
         .json(&serde_json::json!({"id": "auth-t2", "name": "T2"}))
         .send()
         .await
         .unwrap();
     assert_eq!(r.status(), 200);
+
+    // Forged Origin with a cross-site fetch metadata header is rejected.
+    let r = c
+        .post(format!("http://{addr}/api/agents"))
+        .header("origin", format!("http://{addr}"))
+        .header("sec-fetch-site", "cross-site")
+        .json(&serde_json::json!({"id": "auth-t3", "name": "T3"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
 
     // Reads stay open.
     let r = c

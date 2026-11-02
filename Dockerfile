@@ -21,5 +21,5 @@ ENV HOST=0.0.0.0 \
 VOLUME ["/data"]
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=10s \
-  CMD curl -f http://127.0.0.1:8080/api/health || exit 1
+  CMD curl -f http://127.0.0.1:${PORT:-8080}/api/health || exit 1
 ENTRYPOINT ["agent-eval-dashboard"]

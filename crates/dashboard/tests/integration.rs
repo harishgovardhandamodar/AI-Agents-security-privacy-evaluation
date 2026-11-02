@@ -414,7 +414,11 @@ async fn llm_falls_back_offline() {
     assert_eq!(h["primary_online"], false);
     let chat: serde_json::Value = c
         .post(format!("http://{addr}/api/llm/chat"))
-        .json(&serde_json::json!({"messages": [{"role": "user", "content": "hi"}]}))
+        .json(&serde_json::json!({"messages": [
+            {"role": "user", "content": "hi"},
+            // Multi-byte tail: byte-slicing the fallback prompt here used to panic.
+            {"role": "user", "content": "日本語テスト😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"}
+        ]}))
         .send()
         .await
         .unwrap()

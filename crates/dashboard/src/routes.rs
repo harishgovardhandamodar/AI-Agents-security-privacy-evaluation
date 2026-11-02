@@ -855,12 +855,20 @@ async fn llm_chat(
             }
         }
     }
+    // Char-boundary-safe tail: byte slicing would panic on multi-byte
+    // characters (emoji/CJK) near the cut.
     let tail = req
         .messages
         .last()
         .map(|m| {
-            let c = &m.content;
-            c[c.len().saturating_sub(120)..].to_string()
+            m.content
+                .chars()
+                .rev()
+                .take(120)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<String>()
         })
         .unwrap_or_default();
     Json(serde_json::json!({

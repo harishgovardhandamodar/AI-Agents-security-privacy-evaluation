@@ -36,9 +36,15 @@ impl AppState {
         if token.is_some() {
             eprintln!("operator auth enabled for mutating /api/agents endpoints");
         }
+        // Connect timeout baked into the client; per-request `.timeout()`s
+        // below are the total per-backend read budgets (LLM_READ_TIMEOUT).
+        let http = reqwest::Client::builder()
+            .connect_timeout(llm.connect_timeout)
+            .build()
+            .unwrap_or_default();
         Self {
             registry: AgentRegistry::load_or_presets(&store),
-            http: reqwest::Client::new(),
+            http,
             llm,
             operator_token: token,
         }

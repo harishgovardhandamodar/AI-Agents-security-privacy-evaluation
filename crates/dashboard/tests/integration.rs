@@ -427,6 +427,15 @@ async fn llm_falls_back_offline() {
         .unwrap();
     assert_eq!(chat["fallback"], true);
     assert_eq!(chat["backend"], "fallback");
+
+    // Validation errors are 400, not 200-with-error.
+    let bad = c
+        .post(format!("http://{addr}/api/llm/chat"))
+        .json(&serde_json::json!({"messages": []}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
 }
 
 #[test]

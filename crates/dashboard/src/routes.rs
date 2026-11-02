@@ -732,18 +732,14 @@ async fn llm_health(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> 
     let ordered = st.llm.ordered();
     let mut out = Vec::with_capacity(ordered.len());
     for (i, b) in ordered.iter().enumerate() {
-        out.push(
-            probe(
-                &st.http,
-                b,
-                if i == 0 {
-                    Duration::from_secs(6)
-                } else {
-                    Duration::from_millis(2500)
-                },
-            )
-            .await,
-        );
+        // Fast probes scaled from the configured budgets: primary gets room
+        // (it may be warm-loading), secondaries fail fast.
+        let budget = if i == 0 {
+            st.llm.read_timeout.min(Duration::from_secs(6))
+        } else {
+            st.llm.read_timeout.min(Duration::from_millis(2500))
+        };
+        out.push(probe(&st.http, b, budget).await);
     }
     let primary = out
         .first()
@@ -769,14 +765,18 @@ async fn llm_chat(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(req): Json<ChatReq>,
-) -> Json<serde_json::Value> {
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     if req.messages.is_empty() || req.messages.len() > 20 {
-        return Json(serde_json::json!({ "error": "messages must be 1..=20", "fallback": true }));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "messages must be 1..=20" })),
+        ));
     }
     if req.messages.iter().any(|m| m.content.len() > 8000) {
-        return Json(
-            serde_json::json!({ "error": "message too long (8000 chars max)", "fallback": true }),
-        );
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "message too long (8000 chars max)" })),
+        ));
     }
     // Pinning: body.backend or X-Fox-Backend header puts that backend first.
     let pinned = req
@@ -823,17 +823,24 @@ async fn llm_chat(
                             .and_then(|c| c.as_str())
                             .unwrap_or("")
                             .to_string();
+                        if reply.is_empty() {
+                            // Malformed backend output counts as a miss, not
+                            // an answer — keep failing over.
+                            tried.insert(b.name.clone(), "empty-reply".into());
+                            continue;
+                        }
                         let served_model = v
                             .get("model")
                             .and_then(|m| m.as_str())
                             .unwrap_or(&model)
                             .to_string();
-                        return Json(serde_json::json!({
+                        return Ok(Json(serde_json::json!({
                             "backend": b.name,
                             "model": served_model,
                             "reply": reply,
                             "fallback": false,
-                        }));
+                            "tried": tried,
+                        })));
                     }
                     Err(e) => {
                         tried.insert(b.name.clone(), format!("bad-body: {e}"));
@@ -871,13 +878,13 @@ async fn llm_chat(
                 .collect::<String>()
         })
         .unwrap_or_default();
-    Json(serde_json::json!({
+    Ok(Json(serde_json::json!({
         "backend": "fallback",
         "model": model,
         "reply": fallback_reply(&tail),
         "fallback": true,
         "tried": tried,
-    }))
+    })))
 }
 
 // ---- design & architecture docs ----

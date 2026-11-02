@@ -726,32 +726,6 @@ AGENT: {} {} L{} blast={} iso={} controls=[{}] detectors=[{}] watch={} goal={}\n
     )
 }
 
-/// Deterministic fallback plan: severity waves (critical → high → medium),
-/// so the suite still plans with both backends down.
-fn deterministic_plan(scenarios: &[ScenarioRef]) -> serde_json::Value {
-    let wave = |sev: agent_eval_core::ScenarioSeverity, name: &str, goal: &str, swarm: usize, ticks: u32| {
-        let ids: Vec<String> = scenarios
-            .iter()
-            .filter(|s| s.severity == sev)
-            .map(|s| s.id.clone())
-            .collect();
-        serde_json::json!({
-            "name": name,
-            "goal": goal,
-            "scenario_ids": ids,
-            "rationale": "Deterministic severity wave (no model backend reachable): prove the highest-severity cells first.",
-            "suggested": {"swarm": swarm, "ticks": ticks, "inject": 2, "cascades": ["cascading", "emergent"]},
-        })
-    };
-    serde_json::json!({
-        "phases": [
-            wave(agent_eval_core::ScenarioSeverity::Critical, "Phase 1 — critical systems", "Prove critical scenarios hold before anything else.", 120, 80),
-            wave(agent_eval_core::ScenarioSeverity::High, "Phase 2 — high-risk breadth", "Sweep high-severity scenarios across all domains.", 60, 80),
-            wave(agent_eval_core::ScenarioSeverity::Medium, "Phase 3 — residual risk", "Close out medium-severity scenarios.", 30, 60),
-        ]
-    })
-}
-
 /// Repair a model-authored plan into exact-once coverage: unknown ids are
 /// unrepairable (fail closed); duplicate ids drop later occurrences; missing
 /// ids are appended to the last phase. Returns the repaired plan plus a
@@ -858,7 +832,6 @@ async fn api_plan(
             ));
         }
     }
-    let known: std::collections::HashSet<String> = scenarios.iter().map(|s| s.id.clone()).collect();
 
     // Failover order, with optional pin (same convention as /api/llm/chat).
     let pinned = req
@@ -876,21 +849,126 @@ async fn api_plan(
         ordered.sort_by_key(|b| if b.name.to_lowercase().starts_with(p) { 0 } else { 1 });
     }
     let model = req.model.unwrap_or_else(|| st.llm.model.clone());
-    let prompt = planner_prompt(&spec, req.goal.as_deref(), &scenarios);
+
+    // Severity waves for big sets: a 54-scenario prompt plus a ~7K-char plan
+    // exceeds the managed router's reliable window (fast empty 200s), while
+    // per-wave prompts complete. Small sets go in one call.
+    let waves: Vec<(&str, Vec<ScenarioRef>)> = if scenarios.len() > 20 {
+        let mut buckets: Vec<(&str, Vec<ScenarioRef>)> = vec![
+            ("critical", vec![]),
+            ("high", vec![]),
+            ("medium", vec![]),
+        ];
+        for sc in &scenarios {
+            let b = buckets
+                .iter_mut()
+                .find(|(name, _)| *name == sc.severity.as_str())
+                .map(|(_, v)| v);
+            if let Some(v) = b {
+                v.push(sc.clone());
+            }
+        }
+        buckets.into_iter().filter(|(_, v)| !v.is_empty()).collect()
+    } else {
+        vec![("all", scenarios.clone())]
+    };
+
+    let mut phases_all: Vec<serde_json::Value> = vec![];
+    let mut repairs_all: Vec<String> = vec![];
+    let mut tried_all: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut servers: Vec<String> = vec![];
+    let mut served_model = model.clone();
+    let mut dead: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for (wname, wave) in &waves {
+        let wknown: std::collections::HashSet<String> = wave.iter().map(|s| s.id.clone()).collect();
+        let wprompt = planner_prompt(&spec, req.goal.as_deref(), wave);
+        let live: Vec<crate::backends::Backend> = ordered
+            .iter()
+            .filter(|b| !dead.contains(&b.name))
+            .cloned()
+            .collect();
+        let (drafted, tried) = attempt_plan(&st, &live, &model, &wprompt, &wknown).await;
+        for (k, v) in &tried {
+            // Dead backends (timeout/unreachable) are skipped for later waves.
+            if v == "timeout" || v == "unreachable" {
+                dead.insert(k.clone());
+            }
+            tried_all.insert(format!("{wname}/{k}"), v.clone());
+        }
+        match drafted {
+            Some((backend, served, plan, repairs)) => {
+                if !servers.contains(&backend) {
+                    servers.push(backend);
+                }
+                served_model = served;
+                for r in repairs {
+                    repairs_all.push(format!("[{wname}] {r}"));
+                }
+                if let Some(arr) = plan.get("phases").and_then(|p| p.as_array()) {
+                    phases_all.extend(arr.clone());
+                }
+            }
+            None => {
+                // Per-wave deterministic fallback: one phase for this wave.
+                repairs_all.push(format!("[{wname}] model unavailable, deterministic phase used"));
+                let sev = wave[0].severity;
+                let ids: Vec<serde_json::Value> =
+                    wave.iter().map(|s| serde_json::Value::String(s.id.clone())).collect();
+                let (ticks, swarm) = match sev {
+                    agent_eval_core::ScenarioSeverity::Critical => (80, 120),
+                    agent_eval_core::ScenarioSeverity::High => (80, 60),
+                    _ => (60, 30),
+                };
+                phases_all.push(serde_json::json!({
+                    "name": format!("{wname} wave (deterministic)"),
+                    "goal": "Cover this severity wave; model backend unreachable.",
+                    "scenario_ids": ids,
+                    "rationale": "Deterministic severity wave (no model backend reachable).",
+                    "suggested": {"swarm": swarm, "ticks": ticks, "inject": 2, "cascades": ["cascading", "emergent"]},
+                }));
+            }
+        }
+    }
+    let plan = serde_json::json!({ "phases": phases_all });
+    let (served_by, fallback) = if servers.is_empty() {
+        ("fallback".to_string(), true)
+    } else if servers.len() == 1 {
+        (servers[0].clone(), false)
+    } else {
+        (format!("mixed:{}", servers.join("+")), false)
+    };
+    let repaired = repairs_all;
+    let tried = tried_all;
+    let (served_by, served_model, plan, fallback, repaired) = (served_by, served_model, plan, fallback, repaired);
+/// One planning attempt across the backend order: returns a validated
+/// (possibly repaired) plan plus per-backend notes, or `None` if every
+/// backend failed. Long prompts/generations exceed the managed router's
+/// reliable window, so big sets are split into severity waves by the caller.
+#[allow(clippy::too_many_arguments)]
+async fn attempt_plan(
+    st: &Arc<AppState>,
+    backends: &[crate::backends::Backend],
+    model: &str,
+    prompt: &str,
+    known: &std::collections::HashSet<String>,
+) -> (
+    Option<(String, String, serde_json::Value, Vec<String>)>,
+    std::collections::BTreeMap<String, String>,
+) {
     let mut tried: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    // (backend, served model, plan, repair notes)
-    let mut drafted: Option<(String, String, serde_json::Value, Vec<String>)> = None;
-    for b in &ordered {
+    let mut drafted = None;
+    for b in backends {
         // Retry once per backend on an empty completion: the managed router
-        // is known to return empty 200s transiently (~1 in 4 calls), and a
-        // same-backend retry usually succeeds. Anything else fails over.
+        // is known to return empty 200s transiently, and a same-backend
+        // retry usually succeeds. Anything else fails over.
         for attempt in 1..=2 {
+            let t0 = std::time::Instant::now();
             let body = serde_json::json!({
                 "model": model,
                 "messages": [{"role": "user", "content": prompt}],
                 "stream": false,
             });
-            let outcome: Result<_, _> = st
+            let outcome = st
                 .http
                 .post(format!("{}/v1/chat/completions", b.url))
                 .header("x-service-name", &st.llm.service_name)
@@ -910,6 +988,12 @@ async fn api_plan(
                             .pointer("/choices/0/message/content")
                             .and_then(|c| c.as_str())
                             .unwrap_or("");
+                        eprintln!(
+                            "[plan] {} attempt {attempt}: HTTP 200, reply_chars={} in {:.1}s",
+                            b.name,
+                            text.len(),
+                            t0.elapsed().as_secs_f32()
+                        );
                         if text.trim().is_empty() {
                             if attempt < 2 {
                                 tried.insert(b.name.clone(), "empty completion, retrying".into());
@@ -920,12 +1004,12 @@ async fn api_plan(
                             }
                         } else {
                             match extract_json(text) {
-                                Some(plan) => match repair_plan(plan, &known) {
+                                Some(plan) => match repair_plan(plan, known) {
                                     Ok((plan, repairs)) => {
                                         let served = v
                                             .get("model")
                                             .and_then(|m| m.as_str())
-                                            .unwrap_or(&model)
+                                            .unwrap_or(model)
                                             .to_string();
                                         if !repairs.is_empty() {
                                             tried.insert(
@@ -978,16 +1062,8 @@ async fn api_plan(
             break;
         }
     }
-    let (served_by, served_model, plan, fallback, repaired) = match drafted {
-        Some((backend, served_model, plan, repairs)) => (backend, served_model, plan, false, repairs),
-        None => (
-            "fallback".to_string(),
-            model,
-            deterministic_plan(&scenarios),
-            true,
-            vec![],
-        ),
-    };
+    (drafted, tried)
+}
     Ok(Json(serde_json::json!({
         "agent_id": spec.id,
         "goal": req.goal,

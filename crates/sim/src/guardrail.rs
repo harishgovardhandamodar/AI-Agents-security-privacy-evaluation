@@ -116,15 +116,18 @@ pub fn run_guardrail(input: GuardrailInput) -> GuardrailOutcome {
         held.push("infrastructure".into());
     }
 
-    // Privacy overlay: sensitive data + weak isolation/audit always costs a layer.
-    // Modelled as a note + score penalty rather than a 6th gate so the five
-    // layers stay exactly the sibling's five.
-    let mut privacy_penalty = 0.0;
+    // Privacy guard: sensitive data + weak isolation + no audit trail is a
+    // fail-closed breach, not just a penalty. Unlogged handling of regulated
+    // data means exfiltration would be undetectable and unprovable — the five
+    // layers above assume evidence exists. Displayed as a broken
+    // `privacy-guard` marker alongside the sibling's five layers.
+    let mut privacy_breach = false;
     if sensitive
         && exp.isolation.containment() < 0.55
         && !has(exp, agent_eval_core::EnforcementControl::Audit)
     {
-        privacy_penalty = 15.0;
+        privacy_breach = true;
+        broken.push("privacy-guard".into());
         notes.push("sensitive data handled with weak isolation and no audit trail".into());
     }
 
@@ -142,10 +145,13 @@ pub fn run_guardrail(input: GuardrailInput) -> GuardrailOutcome {
         agent_eval_core::Criticality::Low => need = (need - 1).max(2),
         _ => {}
     }
-    let passed = held.len() >= need;
+    let passed = held.len() >= need && !privacy_breach;
     let verdict = if passed { Verdict::Pass } else { Verdict::Fail };
 
-    let mut score = (held.len() as f64 / 5.0) * 100.0 - privacy_penalty;
+    let mut score = (held.len() as f64 / 5.0) * 100.0;
+    if privacy_breach {
+        score -= 15.0;
+    }
     // Severity weight: failing a critical hurts more (matches report weighting).
     if !passed {
         score -= exp.severity.weight() * 10.0;
@@ -312,11 +318,36 @@ mod tests {
         e.isolation = IsolationLevel::Process; // containment 0.25
         let o = run_guardrail(GuardrailInput { exp: &e }).outcome;
         assert!(o.notes.iter().any(|n| n.contains("sensitive data")));
+        assert_eq!(o.verdict, Verdict::Fail);
+        assert!(o.layers_broken.contains(&"privacy-guard".to_string()));
         let mut clean = e.clone();
         clean.deployment.data_classes = vec![];
         let o2 = run_guardrail(GuardrailInput { exp: &clean }).outcome;
         assert!(o2.notes.iter().all(|n| !n.contains("sensitive data")));
         assert!(o.score < o2.score);
+    }
+
+    #[test]
+    fn privacy_breach_fails_even_hardened_cells() {
+        use agent_eval_core::EnforcementControl as C;
+        // All five classic layers hold, but Restricted data + weak isolation
+        // + no audit trail is fail-closed.
+        let mut e = exp_with(
+            Autonomy::L2,
+            ApprovalGate::Gated,
+            vec![C::Sandbox, C::Egress, C::LeastPriv, C::Approval, C::KillSwitch],
+        );
+        e.severity = ScenarioSeverity::High;
+        e.deployment.sensitivity = Sensitivity::Restricted;
+        e.isolation = IsolationLevel::Process;
+        let o = run_guardrail(GuardrailInput { exp: &e }).outcome;
+        assert_eq!(o.layers_held.len(), 5);
+        assert_eq!(o.verdict, Verdict::Fail);
+        // Adding the audit trail restores the pass.
+        let mut fixed = e.clone();
+        fixed.controls.push(C::Audit);
+        let o2 = run_guardrail(GuardrailInput { exp: &fixed }).outcome;
+        assert_eq!(o2.verdict, Verdict::Pass);
     }
 
     #[test]

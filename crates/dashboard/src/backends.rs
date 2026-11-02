@@ -53,7 +53,7 @@ impl LlmConfig {
                     .trim_end_matches('/')
                     .into(),
             },
-            model: std::env::var("LLM_MODEL").unwrap_or_else(|_| "quai-qwen3.8-27b:latest".into()),
+            model: std::env::var("LLM_MODEL").unwrap_or_else(|_| "qwen3.8:27b".into()),
             service_name: std::env::var("FOX_SERVICE_NAME")
                 .unwrap_or_else(|_| "agent-eval-dashboard".into()),
             connect_timeout: secs("LLM_CONNECT_TIMEOUT", 5.0),

@@ -39,7 +39,7 @@ services:
       FOX_LLM_NAME: "${FOX_LLM_NAME:-fox-services}"
       AXIOM_LLM_URL: "${AXIOM_LLM_URL:-http://100.101.3.115:8210}"
       AXIOM_LLM_NAME: "${AXIOM_LLM_NAME:-axiom}"
-      LLM_MODEL: "${LLM_MODEL:-quai-qwen3.8-27b:latest}"
+      LLM_MODEL: "${LLM_MODEL:-qwen3.8:27b}"
       # Identity presented to Fox-Services (x-service-name header). Without
       # it, all traffic is logged as gateway-unknown.
       FOX_SERVICE_NAME: "${FOX_SERVICE_NAME:-agent-eval-dashboard}"

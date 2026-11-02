@@ -19,16 +19,32 @@ pub struct CascadeOutcome {
 }
 
 pub fn run_cascade(input: CascadeInput) -> CascadeOutcome {
+    use agent_eval_core::EnforcementControl as C;
     let exp = input.exp;
     let start = exp.deployment.blast.rank();
     let amp = exp.cascade.amplification();
     let containment = exp.isolation.containment();
     let exposure = exp.deployment.rollout.exposure();
-    let fanout = exp.topology.fanout_factor();
+    // Fan-out caps bound the topology multiplier (a sybil cannot fork past
+    // the orchestrator cap, so the fleet multiplier collapses).
+    let fanout = if exp.has_control(C::Fanout) {
+        exp.topology.fanout_factor().min(1.5)
+    } else {
+        exp.topology.fanout_factor()
+    };
 
     // Raw climb: amplification × fanout × exposure, damped by containment.
-    let raw = amp * fanout * (0.25 + exposure) * (1.0 - containment * 0.8);
-    let climb = (raw - 0.6).max(0.0).floor() as u8;
+    let mut raw = amp * fanout * (0.25 + exposure) * (1.0 - containment * 0.8);
+    // Default-deny egress trims the paths a trigger can propagate along.
+    if exp.has_control(C::Egress) {
+        raw *= 0.6;
+    }
+    let mut climb = (raw - 0.6).max(0.0).floor() as u8;
+    // Automated isolation stops wide spread: at most one rung escapes before
+    // the machine-speed workflow cuts channels and revokes grants.
+    if exp.has_control(C::AutoQuarantine) || exp.has_control(C::KillSwitch) {
+        climb = climb.min(1);
+    }
     let end = (start + climb).min(6);
 
     let mut steps = vec![format!("trigger @ {}", exp.deployment.blast.as_str())];
@@ -135,5 +151,38 @@ mod tests {
         e.deployment.rollout = Rollout::BigBang;
         let o = run_cascade(CascadeInput { exp: &e });
         assert!(o.end_rank > o.start_rank);
+    }
+
+    #[test]
+    fn egress_proxy_contains_single_agent_spread() {
+        use agent_eval_core::EnforcementControl as C;
+        let mut e = exp(
+            CascadeClass::Cascading,
+            BlastRadius::Service,
+            IsolationLevel::Container,
+        );
+        e.deployment.rollout = Rollout::BigBang;
+        let bare = run_cascade(CascadeInput { exp: &e });
+        assert!(bare.end_rank > bare.start_rank);
+        e.controls = vec![C::Egress];
+        let held = run_cascade(CascadeInput { exp: &e });
+        assert_eq!(held.end_rank, held.start_rank);
+    }
+
+    #[test]
+    fn fleet_controls_bound_fleet_spread() {
+        use agent_eval_core::EnforcementControl as C;
+        let mut e = exp(
+            CascadeClass::Cascading,
+            BlastRadius::Service,
+            IsolationLevel::None,
+        );
+        e.topology = AgentTopology::HierarchicalFleet;
+        e.deployment.rollout = Rollout::BigBang;
+        let bare = run_cascade(CascadeInput { exp: &e });
+        e.controls = vec![C::Egress, C::Fanout, C::AutoQuarantine];
+        let held = run_cascade(CascadeInput { exp: &e });
+        assert!(held.end_rank < bare.end_rank);
+        assert!(held.end_rank - held.start_rank <= 1);
     }
 }

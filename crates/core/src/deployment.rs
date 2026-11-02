@@ -268,8 +268,13 @@ impl Rollout {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ApprovalGate {
+    /// Accepts `"Gated"` too (pre-fix stored specs).
+    #[serde(alias = "Gated")]
     Gated,
+    /// Accepts `"Ungated"` too (pre-fix stored specs).
+    #[serde(alias = "Ungated")]
     Ungated,
 }
 
@@ -330,5 +335,24 @@ impl DeploymentConfig {
 
     pub fn has_irreversible_actions(&self) -> bool {
         self.actions.iter().any(|a| a.is_irreversible())
+    }
+}
+
+#[cfg(test)]
+mod approval_gate_serde {
+    use super::ApprovalGate;
+
+    #[test]
+    fn accepts_kebab_and_legacy_variant_names() {
+        let kebab: ApprovalGate = serde_json::from_str("\"gated\"").unwrap();
+        let legacy: ApprovalGate = serde_json::from_str("\"Gated\"").unwrap();
+        let ungated: ApprovalGate = serde_json::from_str("\"ungated\"").unwrap();
+        let legacy_ungated: ApprovalGate = serde_json::from_str("\"Ungated\"").unwrap();
+        assert_eq!(kebab, ApprovalGate::Gated);
+        assert_eq!(legacy, ApprovalGate::Gated);
+        assert_eq!(ungated, ApprovalGate::Ungated);
+        assert_eq!(legacy_ungated, ApprovalGate::Ungated);
+        assert!(kebab.is_gated());
+        assert!(!ungated.is_gated());
     }
 }

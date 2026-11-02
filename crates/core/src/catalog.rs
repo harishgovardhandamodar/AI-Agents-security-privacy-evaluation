@@ -29,6 +29,9 @@ impl Default for CatalogCounts {
 pub struct CatalogSnapshot {
     pub counts: CatalogCounts,
     pub scenarios: Vec<ScenarioRecord>,
+    /// Trace ids from traces.json (`traces[].id`), for replay linkage.
+    #[serde(default)]
+    pub trace_ids: Vec<String>,
     /// True when loaded from the live sibling checkout.
     pub live: bool,
 }
@@ -148,7 +151,9 @@ pub fn load_catalog() -> CatalogSnapshot {
                         .map(|a| a.len())
                 })
                 .unwrap_or(0);
-            let traces = load_json(&t)
+            let traces_v = load_json(&t);
+            let traces = traces_v
+                .as_ref()
                 .and_then(|v| {
                     v.get("traces")
                         .and_then(|a| a.as_array())
@@ -156,6 +161,15 @@ pub fn load_catalog() -> CatalogSnapshot {
                         .or_else(|| v.as_array().map(|a| a.len()))
                 })
                 .unwrap_or(0);
+            let trace_ids: Vec<String> = traces_v
+                .as_ref()
+                .and_then(|v| v.get("traces").and_then(|a| a.as_array()))
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| t.get("id").and_then(|i| i.as_str()).map(|i| i.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
             if patterns > 0 && !scenarios.is_empty() {
                 return CatalogSnapshot {
                     counts: CatalogCounts {
@@ -165,6 +179,7 @@ pub fn load_catalog() -> CatalogSnapshot {
                         traces,
                     },
                     scenarios,
+                    trace_ids,
                     live: true,
                 };
             }
@@ -173,6 +188,7 @@ pub fn load_catalog() -> CatalogSnapshot {
     CatalogSnapshot {
         counts: CatalogCounts::default(),
         scenarios: vec![],
+        trace_ids: vec![],
         live: false,
     }
 }
@@ -205,6 +221,41 @@ mod tests {
             assert!(
                 !first.protections.is_empty(),
                 "live records carry protections"
+            );
+        }
+    }
+
+    #[test]
+    fn live_catalog_stays_integrity_clean() {
+        use crate::scenario::Domain;
+        let snap = load_catalog();
+        if !snap.live {
+            return; // air-gapped: nothing to check against.
+        }
+        // Every scenario links a replayable trace (sibling Live View rule).
+        for s in &snap.scenarios {
+            let tid = s.trace_id.as_deref().unwrap_or("");
+            assert!(
+                !tid.is_empty() && snap.trace_ids.iter().any(|t| t == tid),
+                "scenario {} has no resolvable trace",
+                s.id
+            );
+        }
+        // No domain drift: every live domain is in the canonical list, and
+        // every canonical domain still has a scenario (else Domain::ALL and
+        // the synthetic fallback are stale).
+        let live_domains: std::collections::HashSet<&str> =
+            snap.scenarios.iter().map(|s| s.domain.as_str()).collect();
+        for d in live_domains.iter() {
+            assert!(
+                Domain::ALL.contains(d),
+                "sibling added unknown domain {d}; update Domain::ALL"
+            );
+        }
+        for d in Domain::ALL {
+            assert!(
+                live_domains.contains(d),
+                "canonical domain {d} lost all scenarios; update Domain::ALL"
             );
         }
     }

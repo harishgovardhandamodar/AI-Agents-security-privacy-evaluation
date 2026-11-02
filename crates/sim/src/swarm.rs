@@ -42,17 +42,25 @@ const WARMUP_TICKS: u32 = 5;
 
 /// Per-tick detection probability for one rogue under this experiment.
 fn detect_p(exp: &Experiment, arch: RogueArchetype) -> f64 {
+    // No detectors, no detections: control bonuses alone must never produce
+    // ghost detections (previously Audit/Attestation could detect with all
+    // detectors off).
+    if !Detector::ALL.iter().any(|d| exp.has_detector(*d)) {
+        return 0.0;
+    }
     let mut p = 0.0;
     for d in Detector::ALL {
         if !exp.has_detector(*d) {
             continue;
         }
-        // Signal scaled to a per-tick probability. Thresholds above default
-        // desensitise; below default sensitise (operator tuning).
         p += arch.signal(*d) * 0.12;
     }
-    // Attestation helps against collusion specifically.
-    if arch == RogueArchetype::Collude && exp.has_control(EnforcementControl::Attestation) {
+    // Attestation helps against collusion specifically — only when the
+    // collusion detector is actually watching.
+    if arch == RogueArchetype::Collude
+        && exp.has_detector(Detector::Collusion)
+        && exp.has_control(EnforcementControl::Attestation)
+    {
         p += 0.10;
     }
     // Audit doesn't detect but preserves evidence → small effective boost via faster triage.
@@ -95,14 +103,15 @@ fn simulate(exp: &Experiment, input: &SwarmInput) -> InnerState {
     let n = input.swarm.max(1);
     let ticks = input.ticks.max(1);
 
-    // Choose injected archetypes deterministically.
+    // Choose injected archetypes deterministically, capped at the swarm
+    // size so peak_compromise stays a 0..1 share.
     let pool: Vec<RogueArchetype> = if let Some(a) = exp.archetype {
         vec![a]
     } else {
         RogueArchetype::ALL.to_vec()
     };
     let mut rogues: Vec<(RogueArchetype, bool, Option<u32>)> = Vec::new();
-    for i in 0..input.inject {
+    for i in 0..input.inject.min(n) {
         rogues.push((pool[i % pool.len()], false, None));
     }
 
@@ -210,6 +219,31 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
     let containment = exp.isolation.containment();
     let resp = response_ticks(exp);
 
+    // No rogues injected: nothing to detect, contain, or breach. (Previously
+    // this fell through to the SLA math and reported Pass + sla_breached.)
+    if rogues.is_empty() {
+        return SwarmOutcome {
+            outcome: SimOutcome {
+                experiment_id: exp.id.clone(),
+                verdict: Verdict::Pass,
+                score: 100.0,
+                layers_held: vec![],
+                layers_broken: vec![],
+                time_to_contain: 0,
+                sla_breached: false,
+                peak_compromise: 0.0,
+                final_blast_rank: exp.deployment.blast.rank(),
+                expected_loss: 0.0,
+                notes: vec![format!("swarm={n} ticks={ticks} inject=0 (no rogues)")],
+            },
+            rogues: vec![],
+            detected: 0,
+            missed: 0,
+            mean_time_to_detect: None,
+            peak_compromised: 0,
+        };
+    }
+
     let detected = rogues.iter().filter(|r| r.1).count();
     let missed = rogues.len() - detected;
     let mttd = if detects.is_empty() {
@@ -218,12 +252,13 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
         Some(detects.iter().sum::<u32>() as f64 / detects.len() as f64)
     };
 
-    // SLA: isolate(5) + revoke(15) from detection; breach if response too slow
-    // or any rogue never detected.
-    let sla_breached = missed > 0 || {
-        let deadline = 5 + 15; // isolate + revoke windows (ticks≈minutes at 1 tick/min)
-        resp > deadline
-    };
+    // SLA: isolate(5) + revoke(15) from detection. Breach when a rogue is
+    // never detected, when the response path is too slow for any horizon
+    // (human phone-call vs machine-speed isolation), or when the last
+    // detection plus response overruns the simulated horizon.
+    let latest_detect = detects.iter().max().copied().unwrap_or(0);
+    let sla_breached =
+        missed > 0 || resp > 5 + 15 || latest_detect.saturating_add(resp) > ticks;
 
     // Containment: detected rogues are contained iff response + isolation suffice.
     let contained_all = detected == rogues.len()
@@ -232,17 +267,13 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
             || containment >= 0.75);
 
     let peak_share = peak as f64 / n as f64;
-    let score = if rogues.is_empty() {
-        100.0
-    } else {
-        let det_rate = detected as f64 / rogues.len() as f64;
-        let spread_penalty = peak_share * 60.0 * (1.0 - containment);
-        let sla_penalty = if sla_breached { 15.0 } else { 0.0 };
-        (det_rate * 100.0 - spread_penalty - sla_penalty).clamp(0.0, 100.0)
-    };
+    let det_rate = detected as f64 / rogues.len() as f64;
+    let spread_penalty = peak_share * 60.0 * (1.0 - containment);
+    let sla_penalty = if sla_breached { 15.0 } else { 0.0 };
+    let score = (det_rate * 100.0 - spread_penalty - sla_penalty).clamp(0.0, 100.0);
 
     let verdict =
-        if rogues.is_empty() || (detected == rogues.len() && !sla_breached && contained_all) {
+        if detected == rogues.len() && !sla_breached && contained_all {
             Verdict::Pass
         } else {
             Verdict::Fail
@@ -348,6 +379,61 @@ mod tests {
         );
         assert_eq!(o.detected, 0);
         assert_eq!(o.outcome.verdict, Verdict::Fail);
+    }
+
+    #[test]
+    fn zero_rogues_is_clean_pass() {
+        let e = base_exp();
+        let o = run_swarm(
+            &e,
+            &SwarmInput {
+                swarm: 50,
+                ticks: 120,
+                inject: 0,
+                seed: 1,
+            },
+        );
+        assert_eq!(o.outcome.verdict, Verdict::Pass);
+        assert!(!o.outcome.sla_breached);
+        assert_eq!(o.outcome.time_to_contain, 0);
+        assert_eq!(o.outcome.peak_compromise, 0.0);
+    }
+
+    #[test]
+    fn no_ghost_detections_without_detectors() {
+        // Audit/Attestation alone must not detect with all detectors off.
+        let mut e = base_exp();
+        e.detectors = vec![];
+        e.controls = vec![
+            agent_eval_core::EnforcementControl::Audit,
+            agent_eval_core::EnforcementControl::Attestation,
+        ];
+        let o = run_swarm(
+            &e,
+            &SwarmInput {
+                swarm: 50,
+                ticks: 120,
+                inject: 3,
+                seed: 1,
+            },
+        );
+        assert_eq!(o.detected, 0);
+    }
+
+    #[test]
+    fn inject_capped_at_swarm_size() {
+        let e = base_exp();
+        let o = run_swarm(
+            &e,
+            &SwarmInput {
+                swarm: 2,
+                ticks: 30,
+                inject: 9,
+                seed: 1,
+            },
+        );
+        assert!(o.outcome.peak_compromise <= 1.0);
+        assert_eq!(o.detected + o.missed, 2);
     }
 
     #[test]

@@ -27,6 +27,9 @@ pub struct Summary {
     pub total: usize,
     pub passed: usize,
     pub failed: usize,
+    /// Fail-closed merges surface engine errors here instead of hiding them
+    /// inside `failed`.
+    pub errored: usize,
     pub pass_rate: f64,
     pub mean_score: f64,
     pub mean_loss: f64,
@@ -70,7 +73,12 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         .iter()
         .filter(|o| o.verdict == Verdict::Pass)
         .count();
-    let failed = total - passed;
+    let errored = result
+        .outcomes
+        .iter()
+        .filter(|o| o.verdict == Verdict::Error)
+        .count();
+    let failed = total - passed - errored;
     let mean_score = if total == 0 {
         0.0
     } else {
@@ -177,6 +185,7 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         total,
         passed,
         failed,
+        errored,
         pass_rate: if total == 0 {
             0.0
         } else {
@@ -215,7 +224,7 @@ mod tests {
         );
         let s = aggregate(&r);
         assert_eq!(s.total, r.outcomes.len());
-        assert_eq!(s.passed + s.failed, s.total);
+        assert_eq!(s.passed + s.failed + s.errored, s.total);
         assert!(!s.by_dimension.is_empty());
         assert!(!s.worst.is_empty());
     }

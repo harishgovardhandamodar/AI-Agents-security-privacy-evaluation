@@ -397,9 +397,11 @@ fn emit(out: &PathBuf, result: &CampaignResult) -> Result<(), Box<dyn std::error
         render_html(result, &summary, &catalog),
     )?;
     println!(
-        "pass {}/{} ({:.1}%) mean_score={:.1} sla_breach={:.1}% coverage={}/{} ({:.0}%)",
+        "pass {}/{} (fail {}, error {}) ({:.1}%) mean_score={:.1} sla_breach={:.1}% coverage={}/{} ({:.0}%)",
         summary.passed,
         summary.total,
+        summary.failed,
+        summary.errored,
         summary.pass_rate * 100.0,
         summary.mean_score,
         summary.sla_breach_rate * 100.0,

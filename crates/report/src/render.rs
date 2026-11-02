@@ -48,10 +48,11 @@ Deterministic seed={}. A passing synthetic run proves the *controls are wired*, 
     ));
     md.push_str("## Summary\n\n");
     md.push_str(&format!(
-        "- Experiments: **{}** (pass **{}**, fail **{}**, pass rate **{:.1}%**)\n",
+        "- Experiments: **{}** (pass **{}**, fail **{}**, error **{}**, pass rate **{:.1}%**)\n",
         summary.total,
         summary.passed,
         summary.failed,
+        summary.errored,
         summary.pass_rate * 100.0
     ));
     md.push_str(&format!(

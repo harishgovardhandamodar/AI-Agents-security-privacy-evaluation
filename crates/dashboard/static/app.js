@@ -661,7 +661,8 @@ $("run-start").onclick = async () => {
       esc(w.describe) + "</td><td>" + w.score.toFixed(1) + "</td><td>" + w.expected_loss.toFixed(2) + "</td></tr>"
     ).join("");
     out.innerHTML =
-      "<h3>verdict: " + s.passed + "/" + s.total + " pass (" + (s.pass_rate * 100).toFixed(1) + "%) · " +
+      "<h3>verdict: " + s.passed + "/" + s.total + " pass (" + (s.pass_rate * 100).toFixed(1) + "%)" +
+      (s.errored ? " · errors: " + s.errored : "") + " · " +
       "mean " + s.mean_score.toFixed(1) + " · sla breach " + (s.sla_breach_rate * 100).toFixed(1) + "%</h3>" +
       "<h3>Worst cells</h3><table><thead><tr><th>#</th><th>experiment</th><th>shape</th><th>score</th><th>loss</th></tr></thead><tbody>" +
       worst + "</tbody></table>" +

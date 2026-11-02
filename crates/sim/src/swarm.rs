@@ -462,8 +462,14 @@ mod tests {
         let b = run_swarm(&e, &base()).detected;
         let s = run_swarm(&e, &sensitive).detected;
         let n = run_swarm(&e, &numb).detected;
-        assert!(s >= b, "lower thresholds detect at least as much ({s} vs {b})");
-        assert!(n <= b, "higher thresholds detect at most as much ({n} vs {b})");
+        assert!(
+            s >= b,
+            "lower thresholds detect at least as much ({s} vs {b})"
+        );
+        assert!(
+            n <= b,
+            "higher thresholds detect at most as much ({n} vs {b})"
+        );
     }
 
     #[test]

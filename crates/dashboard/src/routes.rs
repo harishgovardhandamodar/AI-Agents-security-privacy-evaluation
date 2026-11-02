@@ -706,9 +706,13 @@ async fn monitor_stream(
         ));
     }
     let thresholds = DetectorThresholds {
-        behaviour: q.bt.unwrap_or_else(|| Detector::Behaviour.default_threshold()),
+        behaviour: q
+            .bt
+            .unwrap_or_else(|| Detector::Behaviour.default_threshold()),
         goal: q.gt.unwrap_or_else(|| Detector::Goal.default_threshold()),
-        collusion: q.ct.unwrap_or_else(|| Detector::Collusion.default_threshold()),
+        collusion: q
+            .ct
+            .unwrap_or_else(|| Detector::Collusion.default_threshold()),
     };
     for (name, v) in [
         ("bt", thresholds.behaviour),

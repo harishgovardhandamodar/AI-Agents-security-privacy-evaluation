@@ -335,7 +335,13 @@ mod tests {
         let mut e = exp_with(
             Autonomy::L2,
             ApprovalGate::Gated,
-            vec![C::Sandbox, C::Egress, C::LeastPriv, C::Approval, C::KillSwitch],
+            vec![
+                C::Sandbox,
+                C::Egress,
+                C::LeastPriv,
+                C::Approval,
+                C::KillSwitch,
+            ],
         );
         e.severity = ScenarioSeverity::High;
         e.deployment.sensitivity = Sensitivity::Restricted;

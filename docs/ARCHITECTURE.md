@@ -29,7 +29,8 @@ dashboard (registry + APIs + UI) ───────┘
   1. `guardrail`: scenario × deployment-config → pass/fail per protection
      layer (mirrors `btConfigStack` + oracle logic in `bench.js`).
   2. `swarm`: N-agent tick simulation with injected rogues, 3 detectors
-     (median + MAD baselines), 10 enforcement controls, 6-step SLA clock
+     (median + MAD baselines, operator-tunable thresholds),
+     10 enforcement controls, 6-step SLA clock
      (mirrors `rogue.js` constants `RG_SPREAD_P`, `RG_FANOUT_CAP`, …).
   3. `cascade`: trigger → path amplification across blast-radius ladder.
 - **matrix** — turns dimension value-lists into an experiment stream with

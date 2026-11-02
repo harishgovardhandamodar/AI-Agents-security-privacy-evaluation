@@ -17,6 +17,12 @@
 The honest caveat ships in every report header: *a passing synthetic run
 proves the controls are wired, not that any agent is safe.*
 
+Privacy is fail-closed on top of the five layers: sensitive or regulated
+data handled with weak isolation and no audit trail breaks a
+`privacy-guard` marker and fails the cell even when all five classic
+layers hold — unlogged handling would make exfiltration undetectable
+and unprovable.
+
 ## STRIDE-lite over the suite
 
 ```mermaid
@@ -46,8 +52,10 @@ flowchart TB
 ## Dashboard-specific boundaries
 
 - **Agent registry** (`data/agents.json`): operator-supplied specs are
-  validated (id charset, required name) but treated as untrusted input —
-  they only parameterise the deterministic sim, never execute.
+  validated (id charset + length, required name, non-empty actions, length
+  caps, control/detector dedup) but treated as untrusted input — they only
+  parameterise the deterministic sim, never execute. Mutating endpoints
+  require `OPERATOR_TOKEN` when set (same-origin browser traffic exempt).
 - **LLM proxy**: request/response bodies pass through; message count (≤20)
   and length (≤8000 chars) are capped; backends are server-side only.
 - **SSE streams**: precomputed trajectories, paced replay — no live fleet

@@ -426,7 +426,9 @@ fn emit(out: &PathBuf, result: &CampaignResult) -> Result<(), Box<dyn std::error
     let tag = std::process::id();
     for (i, (name, body)) in artifacts.iter().enumerate() {
         let tmp = out.join(format!(".{name}.{tag}.{i}.tmp"));
-        if let Err(e) = std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, out.join(name))) {
+        if let Err(e) =
+            std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, out.join(name)))
+        {
             let _ = std::fs::remove_file(&tmp);
             return Err(e.into());
         }

@@ -514,6 +514,95 @@ async fn planner_uses_model_plan_when_valid() {
 }
 
 #[tokio::test]
+async fn planner_retries_empty_completion() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc as SArc, Mutex};
+    // Mock backend: empty completion on first call, valid plan after.
+    let calls: SArc<AtomicUsize> = Default::default();
+    let seen: SArc<Mutex<Vec<String>>> = Default::default();
+    let mock = {
+        let calls = calls.clone();
+        let seen = seen.clone();
+        axum::Router::new()
+            .route("/v1/models", axum::routing::get(|| async {
+                axum::Json(serde_json::json!({"data": [{"id": "m"}]}))
+            }))
+            .route("/v1/chat/completions", axum::routing::post(move |headers: axum::http::HeaderMap| {
+                let calls = calls.clone();
+                let seen = seen.clone();
+                async move {
+                    seen.lock().unwrap().push(
+                        headers.get("x-service-name").and_then(|v| v.to_str().ok()).unwrap_or("").to_string(),
+                    );
+                    let n = calls.fetch_add(1, Ordering::SeqCst);
+                    let content = if n == 0 {
+                        "".to_string()
+                    } else {
+                        serde_json::json!({"phases": [
+                            {"name": "P1", "goal": "g1",
+                             "scenario_ids": ["fin-card-injection", "support-pii-echo"],
+                             "rationale": "r1",
+                             "suggested": {"swarm": 60, "ticks": 80, "inject": 1, "cascades": ["cascading"]}},
+                        ]})
+                        .to_string()
+                    };
+                    axum::Json(serde_json::json!({
+                        "choices": [{"message": {"content": content}}],
+                        "model": "m",
+                    }))
+                }
+            }))
+    };
+    let mock_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = mock_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(mock_listener, mock).await.unwrap();
+    });
+
+    let dir = std::env::temp_dir().join(format!("dash-retry-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let mut llm = LlmConfig::from_env();
+    llm.primary = "fox".into();
+    llm.fox = agent_eval_dashboard::Backend {
+        name: "fox-services".into(),
+        url: format!("http://{mock_addr}"),
+    };
+    llm.axiom = agent_eval_dashboard::Backend {
+        name: "axiom".into(),
+        url: "http://127.0.0.1:2".into(),
+    };
+    let state = Arc::new(AppState {
+        registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+        http: reqwest::Client::new(),
+        llm,
+        operator_token: None,
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, agent_eval_dashboard::build_router(state)).await.unwrap();
+    });
+    let c = reqwest::Client::new();
+    let r: serde_json::Value = c
+        .post(format!("http://{addr}/api/plan"))
+        .json(&serde_json::json!({
+            "agent_id": "guarded-fleet",
+            "scenario_ids": ["fin-card-injection", "support-pii-echo"],
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(r["fallback"], false);
+    assert_eq!(r["served_by"], "fox-services");
+    assert_eq!(r["plan"]["phases"].as_array().unwrap().len(), 1);
+    assert!(calls.load(Ordering::SeqCst) >= 2, "empty first reply must be retried");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn design_docs_and_vendor() {
     let (addr, c) = spawn_server().await;
     let list: serde_json::Value = c

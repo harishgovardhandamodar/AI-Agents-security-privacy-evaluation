@@ -691,6 +691,8 @@ struct PlanReq {
     /// Operator goal steering the plan (e.g. "prove the fleet survives collusion").
     #[serde(default)]
     goal: Option<String>,
+    /// Explicit scenario subset (validated ids). Null = whole catalog, optionally narrowed by domains.
+    scenario_ids: Option<Vec<String>>,
     /// Null/absent = every catalog scenario.
     domains: Option<Vec<String>>,
     /// Model override; defaults to the configured LLM_MODEL.
@@ -832,7 +834,22 @@ async fn api_plan(
     let snap = load_catalog();
     let mut scenarios: Vec<ScenarioRef> =
         agent_eval_core::refs_from_snapshot(&snap.scenarios, snap.live);
-    if let Some(domains) = req.domains {
+    if let Some(ids) = req.scenario_ids {
+        // Explicit subset (e.g. re-planning one domain or a short list).
+        let mut picked = vec![];
+        for id in ids {
+            match agent_eval_core::resolve_scenario(&snap.scenarios, &id) {
+                Some((d, s)) => picked.push(ScenarioRef::new(&id, &d, s)),
+                None => {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        Json(serde_json::json!({ "error": format!("unknown scenario_id: {id}") })),
+                    ))
+                }
+            }
+        }
+        scenarios = picked;
+    } else if let Some(domains) = req.domains {
         scenarios.retain(|s| domains.iter().any(|d| d == &s.domain));
         if scenarios.is_empty() {
             return Err((
@@ -864,69 +881,101 @@ async fn api_plan(
     // (backend, served model, plan, repair notes)
     let mut drafted: Option<(String, String, serde_json::Value, Vec<String>)> = None;
     for b in &ordered {
-        let body = serde_json::json!({
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "stream": false,
-        });
-        match st
-            .http
-            .post(format!("{}/v1/chat/completions", b.url))
-            .header("x-service-name", &st.llm.service_name)
-            .timeout(st.llm.connect_timeout + st.llm.read_timeout)
-            .json(&body)
-            .send()
-            .await
-        {
-            Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
-                Ok(v) => {
-                    let text = v
-                        .pointer("/choices/0/message/content")
-                        .and_then(|c| c.as_str())
-                        .unwrap_or("");
-                    match extract_json(text) {
-                        Some(plan) => match repair_plan(plan, &known) {
-                            Ok((plan, repairs)) => {
-                                let served = v
-                                    .get("model")
-                                    .and_then(|m| m.as_str())
-                                    .unwrap_or(&model)
-                                    .to_string();
-                                if !repairs.is_empty() {
-                                    tried.insert(
-                                        b.name.clone(),
-                                        format!("plan repaired: {}", repairs.join("; ")),
-                                    );
+        // Retry once per backend on an empty completion: the managed router
+        // is known to return empty 200s transiently (~1 in 4 calls), and a
+        // same-backend retry usually succeeds. Anything else fails over.
+        for attempt in 1..=2 {
+            let body = serde_json::json!({
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "stream": false,
+            });
+            let outcome: Result<_, _> = st
+                .http
+                .post(format!("{}/v1/chat/completions", b.url))
+                .header("x-service-name", &st.llm.service_name)
+                .timeout(st.llm.connect_timeout + st.llm.read_timeout)
+                .json(&body)
+                .send()
+                .await;
+            enum Step {
+                Done,
+                NextBackend,
+                Retry,
+            }
+            let step = match outcome {
+                Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
+                    Ok(v) => {
+                        let text = v
+                            .pointer("/choices/0/message/content")
+                            .and_then(|c| c.as_str())
+                            .unwrap_or("");
+                        if text.trim().is_empty() {
+                            if attempt < 2 {
+                                tried.insert(b.name.clone(), "empty completion, retrying".into());
+                                Step::Retry
+                            } else {
+                                tried.insert(b.name.clone(), "empty completion twice".into());
+                                Step::NextBackend
+                            }
+                        } else {
+                            match extract_json(text) {
+                                Some(plan) => match repair_plan(plan, &known) {
+                                    Ok((plan, repairs)) => {
+                                        let served = v
+                                            .get("model")
+                                            .and_then(|m| m.as_str())
+                                            .unwrap_or(&model)
+                                            .to_string();
+                                        if !repairs.is_empty() {
+                                            tried.insert(
+                                                b.name.clone(),
+                                                format!("plan repaired: {}", repairs.join("; ")),
+                                            );
+                                        }
+                                        drafted = Some((b.name.clone(), served, plan, repairs));
+                                        Step::Done
+                                    }
+                                    Err(reason) => {
+                                        tried.insert(
+                                            b.name.clone(),
+                                            format!("plan rejected: {reason}"),
+                                        );
+                                        Step::NextBackend
+                                    }
+                                },
+                                None => {
+                                    tried.insert(b.name.clone(), "plan unparseable: no JSON object".into());
+                                    Step::NextBackend
                                 }
-                                drafted = Some((b.name.clone(), served, plan, repairs));
-                                break;
                             }
-                            Err(reason) => {
-                                tried.insert(b.name.clone(), format!("plan rejected: {reason}"));
-                            }
-                        },
-                        None => {
-                            tried.insert(b.name.clone(), "plan unparseable: no JSON object".into());
                         }
                     }
+                    Err(e) => {
+                        tried.insert(b.name.clone(), format!("bad-body: {e}"));
+                        Step::NextBackend
+                    }
+                },
+                Ok(resp) => {
+                    tried.insert(b.name.clone(), format!("http-{}", resp.status()));
+                    Step::NextBackend
                 }
                 Err(e) => {
-                    tried.insert(b.name.clone(), format!("bad-body: {e}"));
+                    tried.insert(
+                        b.name.clone(),
+                        if e.is_timeout() { "timeout".into() } else { "unreachable".into() },
+                    );
+                    Step::NextBackend
                 }
-            },
-            Ok(resp) => {
-                tried.insert(b.name.clone(), format!("http-{}", resp.status()));
+            };
+            match step {
+                Step::Done => break,
+                Step::Retry => continue,
+                Step::NextBackend => break,
             }
-            Err(e) => {
-                tried.insert(
-                    b.name.clone(),
-                    if e.is_timeout() {
-                        "timeout".into()
-                    } else {
-                        "unreachable".into()
-                    },
-                );
-            }
+        }
+        if drafted.is_some() {
+            break;
         }
     }
     let (served_by, served_model, plan, fallback, repaired) = match drafted {

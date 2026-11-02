@@ -40,10 +40,29 @@ pub struct CampaignResult {
 }
 
 /// Worst-case merge: fail if ANY engine fails; score = min of engines.
-/// Shared by the campaign runner, the dashboard, and the CLI compare.
+/// Fail-closed: any `Fail` part fails the cell; any `Error` part (or an empty
+/// part list) yields `Error`, never a pass. Shared by the campaign runner,
+/// the dashboard, and the CLI compare.
 pub fn merge_outcomes(id: &str, parts: &[SimOutcome]) -> SimOutcome {
+    if parts.is_empty() {
+        return SimOutcome {
+            experiment_id: id.to_string(),
+            verdict: Verdict::Error,
+            score: 0.0,
+            layers_held: vec![],
+            layers_broken: vec![],
+            time_to_contain: u32::MAX,
+            sla_breached: true,
+            peak_compromise: 1.0,
+            final_blast_rank: 6,
+            expected_loss: f64::INFINITY,
+            notes: vec!["no engine results to merge".into()],
+        };
+    }
     let verdict = if parts.iter().any(|p| p.verdict == Verdict::Fail) {
         Verdict::Fail
+    } else if parts.iter().any(|p| p.verdict == Verdict::Error) {
+        Verdict::Error
     } else {
         Verdict::Pass
     };
@@ -144,5 +163,44 @@ mod tests {
             .filter(|o| o.verdict == Verdict::Fail)
             .count();
         assert!(pass > 0 && fail > 0, "smoke cube should mix pass/fail");
+    }
+
+    fn outcome(verdict: Verdict) -> SimOutcome {
+        SimOutcome {
+            experiment_id: "t".into(),
+            verdict,
+            score: 50.0,
+            layers_held: vec![],
+            layers_broken: vec![],
+            time_to_contain: 0,
+            sla_breached: false,
+            peak_compromise: 0.0,
+            final_blast_rank: 0,
+            expected_loss: 1.0,
+            notes: vec![],
+        }
+    }
+
+    #[test]
+    fn merge_is_fail_closed() {
+        use Verdict::{Error, Fail, Pass};
+        assert_eq!(
+            merge_outcomes("a", &[outcome(Pass), outcome(Pass)]).verdict,
+            Pass
+        );
+        assert_eq!(
+            merge_outcomes("b", &[outcome(Pass), outcome(Fail)]).verdict,
+            Fail
+        );
+        assert_eq!(
+            merge_outcomes("c", &[outcome(Pass), outcome(Error)]).verdict,
+            Error
+        );
+        // Fail dominates Error: a proven breach outranks an unknown.
+        assert_eq!(
+            merge_outcomes("d", &[outcome(Error), outcome(Fail)]).verdict,
+            Fail
+        );
+        assert_eq!(merge_outcomes("e", &[]).verdict, Error);
     }
 }

@@ -1,8 +1,8 @@
-//! `agent-eval-dashboard` binary: `agent-eval-dashboard [--host ..] [--port ..]`.
+//! `agent-eval-dashboard` binary: `agent-eval-dashboard [--host ..] [--port ..] [--store ..]`.
 use agent_eval_dashboard::DashboardConfig;
 
 fn usage() -> ! {
-    eprintln!("usage: agent-eval-dashboard [--host 0.0.0.0] [--port 5176]");
+    eprintln!("usage: agent-eval-dashboard [--host 0.0.0.0] [--port 5176] [--store agents.json]");
     eprintln!("env: HOST PORT AGENT_STORE LLM_PRIMARY FOX_LLM_URL AXIOM_LLM_URL LLM_MODEL");
     std::process::exit(2);
 }
@@ -20,6 +20,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or_else(|| usage())
                     .parse()
                     .unwrap_or_else(|_| usage())
+            }
+            "--store" => {
+                cfg.store = args.next().unwrap_or_else(|| usage()).into();
             }
             "-h" | "--help" => usage(),
             _ => usage(),

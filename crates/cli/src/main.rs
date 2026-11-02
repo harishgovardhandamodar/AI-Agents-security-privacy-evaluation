@@ -25,6 +25,42 @@ enum StrategyArg {
     Pairwise,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CascadeArg {
+    Inherent,
+    Derived,
+    Emergent,
+    Cascading,
+}
+
+impl From<CascadeArg> for agent_eval_core::CascadeClass {
+    fn from(c: CascadeArg) -> Self {
+        match c {
+            CascadeArg::Inherent => Self::Inherent,
+            CascadeArg::Derived => Self::Derived,
+            CascadeArg::Emergent => Self::Emergent,
+            CascadeArg::Cascading => Self::Cascading,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum SeverityArg {
+    Critical,
+    High,
+    Medium,
+}
+
+impl From<SeverityArg> for agent_eval_core::ScenarioSeverity {
+    fn from(s: SeverityArg) -> Self {
+        match s {
+            SeverityArg::Critical => Self::Critical,
+            SeverityArg::High => Self::High,
+            SeverityArg::Medium => Self::Medium,
+        }
+    }
+}
+
 impl From<StrategyArg> for Strategy {
     fn from(s: StrategyArg) -> Self {
         match s {
@@ -84,10 +120,10 @@ enum Cmd {
         agents: Vec<String>,
         #[arg(long)]
         scenario_id: Option<String>,
-        #[arg(long, default_value = "cascading")]
-        cascade: String,
-        #[arg(long, default_value = "high")]
-        severity: String,
+        #[arg(long, value_enum, default_value_t = CascadeArg::Cascading)]
+        cascade: CascadeArg,
+        #[arg(long, value_enum, default_value_t = SeverityArg::High)]
+        severity: SeverityArg,
         #[arg(long, default_value_t = 7)]
         seed: u64,
         #[arg(long, default_value_t = 60)]
@@ -211,16 +247,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             inject,
             store,
         } => {
-            use agent_eval_core::{resolve_scenario, CascadeClass, ScenarioSeverity};
+            use agent_eval_core::resolve_scenario;
             if agents.is_empty() {
                 return Err("provide --agents a,b (agent ids from the registry)".into());
             }
-            let cascade: CascadeClass = match cascade.as_str() {
-                "inherent" => CascadeClass::Inherent,
-                "derived" => CascadeClass::Derived,
-                "emergent" => CascadeClass::Emergent,
-                _ => CascadeClass::Cascading,
-            };
+            // Unknown --cascade/--severity values are rejected by clap
+            // (ValueEnum) instead of silently falling through to a default.
+            let cascade = agent_eval_core::CascadeClass::from(cascade);
             let snap = load_catalog();
             let (domain, sev, scen_id) = match scenario_id {
                 Some(id) => {
@@ -229,11 +262,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     (d, s, id)
                 }
                 None => {
-                    let s = match severity.as_str() {
-                        "critical" => ScenarioSeverity::Critical,
-                        "medium" => ScenarioSeverity::Medium,
-                        _ => ScenarioSeverity::High,
-                    };
+                    let s = agent_eval_core::ScenarioSeverity::from(severity);
                     (
                         "general".to_string(),
                         s,
@@ -387,15 +416,21 @@ fn emit(out: &PathBuf, result: &CampaignResult) -> Result<(), Box<dyn std::error
     let catalog = load_catalog();
     let summary = aggregate(result);
     std::fs::create_dir_all(out)?;
-    std::fs::write(
-        out.join("report.md"),
-        render_markdown(result, &summary, &catalog),
-    )?;
-    std::fs::write(out.join("report.json"), render_json(result, &summary))?;
-    std::fs::write(
-        out.join("report.html"),
-        render_html(result, &summary, &catalog),
-    )?;
+    // Atomic writes: render to temp files, then rename — a failure or Ctrl-C
+    // mid-emit never leaves a half-written report behind.
+    let artifacts = [
+        ("report.md", render_markdown(result, &summary, &catalog)),
+        ("report.json", render_json(result, &summary)),
+        ("report.html", render_html(result, &summary, &catalog)),
+    ];
+    let tag = std::process::id();
+    for (i, (name, body)) in artifacts.iter().enumerate() {
+        let tmp = out.join(format!(".{name}.{tag}.{i}.tmp"));
+        if let Err(e) = std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, out.join(name))) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+    }
     println!(
         "pass {}/{} (fail {}, error {}) ({:.1}%) mean_score={:.1} sla_breach={:.1}% coverage={}/{} ({:.0}%)",
         summary.passed,

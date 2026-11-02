@@ -19,6 +19,10 @@ pub struct LlmConfig {
     pub fox: Backend,
     pub axiom: Backend,
     pub model: String,
+    /// Sent as `x-service-name` so Fox-Services attributes traffic to this
+    /// app instead of `gateway-unknown` (see `x-service-name` in its gateway
+    /// pipeline). Env `FOX_SERVICE_NAME`.
+    pub service_name: String,
     pub connect_timeout: Duration,
     pub read_timeout: Duration,
 }
@@ -50,6 +54,8 @@ impl LlmConfig {
                     .into(),
             },
             model: std::env::var("LLM_MODEL").unwrap_or_else(|_| "quai-qwen3.8-27b:latest".into()),
+            service_name: std::env::var("FOX_SERVICE_NAME")
+                .unwrap_or_else(|_| "agent-eval-dashboard".into()),
             connect_timeout: secs("LLM_CONNECT_TIMEOUT", 5.0),
             read_timeout: secs("LLM_READ_TIMEOUT", 120.0),
         }
@@ -80,10 +86,13 @@ pub struct BackendStatus {
 }
 
 /// Fast liveness + model-count probe. Never fails closed (offline is data).
+/// Identifies this app via `x-service-name` so Fox-Services attributes the
+/// traffic instead of logging `gateway-unknown`.
 pub async fn probe(
     client: &reqwest::Client,
     backend: &Backend,
     timeout: Duration,
+    service_name: &str,
 ) -> BackendStatus {
     let t0 = Instant::now();
     let mut st = BackendStatus {
@@ -96,6 +105,7 @@ pub async fn probe(
     };
     match client
         .get(format!("{}/v1/models", backend.url))
+        .header("x-service-name", service_name)
         .timeout(timeout)
         .send()
         .await
@@ -154,6 +164,7 @@ mod tests {
                 url: axiom_url.into(),
             },
             model: "m".into(),
+            service_name: "agent-eval-dashboard".into(),
             connect_timeout: Duration::from_secs(1),
             read_timeout: Duration::from_secs(5),
         }
@@ -187,7 +198,13 @@ mod tests {
             name: "void".into(),
             url: "http://127.0.0.1:1".into(),
         };
-        let st = probe(&client, &b, Duration::from_millis(300)).await;
+        let st = probe(
+            &client,
+            &b,
+            Duration::from_millis(300),
+            "agent-eval-dashboard",
+        )
+        .await;
         assert!(!st.online);
         assert!(st.error.is_some());
     }

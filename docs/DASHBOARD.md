@@ -65,6 +65,10 @@ secondary (2.5 s) so the status pill settles quickly. Both down ⇒ chat
 returns `fallback: true` with a deterministic guardrail checklist, and every
 simulation endpoint keeps working (all sim math is local and seeded).
 
+Every backend call carries `x-service-name` (`FOX_SERVICE_NAME`, default
+`agent-eval-dashboard`) so Fox-Services attributes the traffic to this app
+instead of `gateway-unknown`.
+
 ## Defaults & limits
 
 | Endpoint / flag | Defaults | Caps |

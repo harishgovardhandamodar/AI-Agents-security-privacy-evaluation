@@ -484,6 +484,108 @@ async fn operator_auth_gates_mutations() {
 }
 
 #[tokio::test]
+async fn llm_requests_carry_service_name() {
+    use agent_eval_dashboard::{AgentRegistry, AppState, Backend, LlmConfig};
+    use std::sync::{Arc as SArc, Mutex};
+    let seen: SArc<Mutex<Vec<(String, String)>>> = Default::default();
+    // Mock model backend recording the identity header per path.
+    let mk = |path: &'static str, seen: SArc<Mutex<Vec<(String, String)>>>| {
+        move |headers: axum::http::HeaderMap| {
+            let seen = seen.clone();
+            async move {
+                let name = headers
+                    .get("x-service-name")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                seen.lock().unwrap().push((path.to_string(), name));
+                axum::Json(serde_json::json!({
+                    "data": [{"id": "m"}],
+                    "choices": [{"message": {"content": "hi"}}],
+                    "model": "m",
+                }))
+            }
+        }
+    };
+    let seen_m = seen.clone();
+    let seen_c = seen.clone();
+    let mock = axum::Router::new()
+        .route("/v1/models", axum::routing::get(mk("/v1/models", seen_m)))
+        .route(
+            "/v1/chat/completions",
+            axum::routing::post(mk("/v1/chat/completions", seen_c)),
+        );
+    let mock_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = mock_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(mock_listener, mock).await.unwrap();
+    });
+
+    let dir = std::env::temp_dir().join(format!("dash-svc-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let llm = LlmConfig {
+        primary: "fox".into(),
+        fox: Backend {
+            name: "fox-services".into(),
+            url: format!("http://{mock_addr}"),
+        },
+        axiom: Backend {
+            name: "axiom".into(),
+            url: "http://127.0.0.1:2".into(),
+        },
+        model: "m".into(),
+        service_name: "test-svc".into(),
+        connect_timeout: std::time::Duration::from_secs(2),
+        read_timeout: std::time::Duration::from_secs(5),
+    };
+    let state = Arc::new(AppState {
+        registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+        http: reqwest::Client::new(),
+        llm,
+        operator_token: None,
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, agent_eval_dashboard::build_router(state))
+            .await
+            .unwrap();
+    });
+    let c = reqwest::Client::new();
+    let _: serde_json::Value = c
+        .get(format!("http://{addr}/api/llm/health"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let chat: serde_json::Value = c
+        .post(format!("http://{addr}/api/llm/chat"))
+        .json(&serde_json::json!({"messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(chat["fallback"], false);
+    assert_eq!(chat["backend"], "fox-services");
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen.iter()
+            .any(|(p, n)| p == "/v1/models" && n == "test-svc"),
+        "probe must identify: {seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .any(|(p, n)| p == "/v1/chat/completions" && n == "test-svc"),
+        "chat proxy must identify: {seen:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn llm_falls_back_offline() {
     let (addr, c) = spawn_server().await;
     let h: serde_json::Value = c

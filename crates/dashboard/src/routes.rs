@@ -952,7 +952,7 @@ async fn llm_health(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> 
         } else {
             st.llm.read_timeout.min(Duration::from_millis(2500))
         };
-        out.push(probe(&st.http, b, budget).await);
+        out.push(probe(&st.http, b, budget, &st.llm.service_name).await);
     }
     let primary = out
         .first()
@@ -1023,6 +1023,7 @@ async fn llm_chat(
         match st
             .http
             .post(format!("{}/v1/chat/completions", b.url))
+            .header("x-service-name", &st.llm.service_name)
             .timeout(st.llm.connect_timeout + st.llm.read_timeout)
             .json(&body)
             .send()

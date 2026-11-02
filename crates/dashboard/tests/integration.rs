@@ -355,6 +355,18 @@ async fn design_docs_and_vendor() {
 }
 
 #[tokio::test]
+async fn campaign_rejects_over_budget_sweeps() {
+    let (addr, c) = spawn_server().await;
+    let r = c
+        .post(format!("http://{addr}/api/run"))
+        .json(&serde_json::json!({"sample": 2000, "swarm": 1000, "ticks": 500}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+}
+
+#[tokio::test]
 async fn operator_auth_gates_mutations() {
     use agent_eval_dashboard::{AgentRegistry, AppState, LlmConfig};
     let dir = std::env::temp_dir().join(format!("dash-auth-{}", std::process::id()));

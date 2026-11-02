@@ -555,6 +555,18 @@ async fn api_run(
         ));
     }
     validate_sim_params(req.swarm, req.ticks, req.inject)?;
+    // Compute budget: the campaign is single-pass synchronous math (~30M
+    // cell-ticks/sec). Cap the product so one request cannot wedge a worker
+    // for a minute; split bigger sweeps across runs/seeds.
+    let volume = req.sample as u64 * req.swarm as u64 * u64::from(req.ticks);
+    if volume > 100_000_000 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "sample × swarm × ticks exceeds 100M cell-ticks; split the sweep"
+            })),
+        ));
+    }
     let strategy = match req.strategy {
         StrategyArg::Sampled => Strategy::Sampled,
         StrategyArg::Exhaustive => Strategy::Exhaustive,

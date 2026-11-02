@@ -23,6 +23,12 @@ fn bar(rate: f64, width: usize) -> String {
     )
 }
 
+/// Table-cell sanitiser: live catalog ids flow into `|` tables, so pipes
+/// and newlines must not be able to re-structure a row.
+fn cell(s: &str) -> String {
+    s.replace('|', "/").replace('\n', " ").replace('\r', "")
+}
+
 pub fn render_markdown(
     result: &CampaignResult,
     summary: &Summary,
@@ -67,8 +73,8 @@ Deterministic seed={}. A passing synthetic run proves the *controls are wired*, 
     for s in &summary.by_dimension {
         md.push_str(&format!(
             "| {} | {} | {} | {} | {:.1}% | {:.1} | `{}` |\n",
-            s.dimension,
-            s.value,
+            cell(&s.dimension),
+            cell(&s.value),
             s.total,
             s.passed,
             s.pass_rate * 100.0,
@@ -83,8 +89,8 @@ Deterministic seed={}. A passing synthetic run proves the *controls are wired*, 
         md.push_str(&format!(
             "| {} | {} | {} | {:.1} | {:.2} |\n",
             i + 1,
-            w.experiment_id,
-            w.describe,
+            cell(&w.experiment_id),
+            cell(&w.describe),
             w.score,
             w.expected_loss
         ));

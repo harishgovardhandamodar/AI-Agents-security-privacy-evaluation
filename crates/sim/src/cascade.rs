@@ -93,7 +93,12 @@ pub fn run_cascade(input: CascadeInput) -> CascadeOutcome {
             sla_breached: verdict == Verdict::Fail,
             peak_compromise: (end - start) as f64 / 6.0,
             final_blast_rank: end,
-            expected_loss: exp.severity.weight() * (end as f64 + 1.0) * (1.0 - containment * 0.6),
+            // Same convention as the guardrail oracle: a contained spread
+            // reports a quarter of the raw reach-weighted loss.
+            expected_loss: exp.severity.weight()
+                * (end as f64 + 1.0)
+                * (1.0 - containment * 0.6)
+                * if escaped { 1.0 } else { 0.25 },
             notes: steps.clone(),
         },
         steps,

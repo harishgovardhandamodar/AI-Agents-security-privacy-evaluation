@@ -24,7 +24,7 @@ use axum::{
     Router,
 };
 use serde::Deserialize;
-use std::{collections::HashMap, convert::Infallible, sync::Arc, time::Duration};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
@@ -831,7 +831,7 @@ async fn llm_chat(
         });
     }
     let model = req.model.unwrap_or_else(|| st.llm.model.clone());
-    let mut tried: HashMap<String, String> = HashMap::new();
+    let mut tried: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     for b in &ordered {
         let body = serde_json::json!({
             "model": model,

@@ -57,20 +57,30 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
 // ---- static UI (embedded so the Docker image is a single binary) ----
 
-async fn index() -> Html<&'static str> {
-    Html(include_str!("../static/index.html"))
+async fn index() -> (
+    [(&'static str, &'static str); 2],
+    Html<&'static str>,
+) {
+    (
+        // Never cache the shell: new tabs/handlers ship in these bytes.
+        [("content-type", "text/html"), ("cache-control", "no-store")],
+        Html(include_str!("../static/index.html")),
+    )
 }
 
-async fn app_js() -> ([(&'static str, &'static str); 1], &'static str) {
+async fn app_js() -> ([(&'static str, &'static str); 2], &'static str) {
     (
-        [("content-type", "application/javascript")],
+        [
+            ("content-type", "application/javascript"),
+            ("cache-control", "no-store"),
+        ],
         include_str!("../static/app.js"),
     )
 }
 
-async fn styles() -> ([(&'static str, &'static str); 1], &'static str) {
+async fn styles() -> ([(&'static str, &'static str); 2], &'static str) {
     (
-        [("content-type", "text/css")],
+        [("content-type", "text/css"), ("cache-control", "no-store")],
         include_str!("../static/styles.css"),
     )
 }

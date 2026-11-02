@@ -834,7 +834,12 @@ async function loadPlannerFilters() {
 
 $("plan-run").onclick = async () => {
   const msg = $("plan-msg");
-  msg.textContent = "Fox is drafting the assessment plan…";
+  msg.textContent = "Fox is drafting the assessment plan (3 waves, ~1–2 min)…";
+  const t0 = Date.now();
+  const tick = setInterval(() => {
+    msg.textContent = "Fox is drafting the assessment plan… " + Math.round((Date.now() - t0) / 1000) +
+      "s elapsed (per-wave model calls; a deterministic plan is guaranteed even if backends stall)";
+  }, 5000);
   try {
     const body = { agent_id: $("plan-agent").value };
     if ($("plan-goal").value.trim()) body.goal = $("plan-goal").value.trim();
@@ -875,7 +880,9 @@ $("plan-run").onclick = async () => {
     document.querySelectorAll(".phase-run").forEach((b) => {
       b.onclick = () => runPlanPhase(parseInt(b.dataset.phase, 10));
     });
+    clearInterval(tick);
   } catch (e) {
+    clearInterval(tick);
     msg.textContent = "error: " + e.message;
   }
 };

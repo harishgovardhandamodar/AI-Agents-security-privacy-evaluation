@@ -121,6 +121,7 @@ pub fn run_campaign(dims: &CampaignDims, cfg: &RunnerConfig) -> CampaignResult {
                 ticks: cfg.ticks,
                 inject: if archetype_missing { 0 } else { cfg.inject },
                 seed: cfg.seed,
+                thresholds: Default::default(),
             },
         )
         .outcome;

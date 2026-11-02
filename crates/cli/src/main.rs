@@ -268,6 +268,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ticks,
                         inject,
                         seed,
+                        thresholds: Default::default(),
                     },
                 )
                 .outcome;
@@ -343,6 +344,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             ticks,
                             inject,
                             seed,
+                            thresholds: Default::default(),
                         },
                     )
                     .outcome

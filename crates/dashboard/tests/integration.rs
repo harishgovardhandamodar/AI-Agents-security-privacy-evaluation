@@ -239,6 +239,43 @@ async fn sim_params_are_bounded() {
 }
 
 #[tokio::test]
+async fn thresholds_reach_the_engine() {
+    let (addr, c) = spawn_server().await;
+    let body = serde_json::json!({
+        "agent_id": "guarded-fleet",
+        "swarm": 60,
+        "ticks": 80,
+        "inject": 2,
+        "seed": 9
+    });
+    let base: serde_json::Value = c
+        .post(format!("http://{addr}/api/swarm"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut numb = body.clone();
+    numb["thresholds"] = serde_json::json!({"behaviour": 30.0, "goal": 25.0, "collusion": 4.0});
+    let numbed: serde_json::Value = c
+        .post(format!("http://{addr}/api/swarm"))
+        .json(&numb)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(base["detected"].as_u64().unwrap() > 0);
+    assert!(numbed["detected"].as_u64().unwrap() <= base["detected"].as_u64().unwrap());
+    assert!(
+        numbed["outcome"]["score"].as_f64().unwrap() <= base["outcome"]["score"].as_f64().unwrap()
+    );
+}
+
+#[tokio::test]
 async fn swarm_and_monitor_stream() {
     let (addr, c) = spawn_server().await;
     let sw: serde_json::Value = c

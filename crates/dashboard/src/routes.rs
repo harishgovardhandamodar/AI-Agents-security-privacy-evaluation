@@ -6,7 +6,7 @@ use crate::{
     backends::{fallback_reply, probe, BackendStatus},
     AppState,
 };
-use agent_eval_core::{load_catalog, CascadeClass, ScenarioSeverity};
+use agent_eval_core::{load_catalog, CascadeClass, Detector, DetectorThresholds, ScenarioSeverity};
 use agent_eval_matrix::{CampaignDims, CampaignResult, RunnerConfig, Strategy};
 use agent_eval_report::aggregate;
 use agent_eval_sim::{
@@ -260,6 +260,9 @@ struct SimulateReq {
     ticks: u32,
     #[serde(default = "default_inject")]
     inject: usize,
+    /// Operator-tuned detector thresholds (defaults = sibling tuning).
+    #[serde(default)]
+    thresholds: Option<DetectorThresholds>,
 }
 
 fn default_cascade() -> CascadeClass {
@@ -314,7 +317,7 @@ fn merge_parts(id: &str, parts: &[SimOutcome]) -> SimOutcome {
     agent_eval_matrix::merge_outcomes(id, parts)
 }
 
-// Nine scalar params read clearer than a bag struct at the single call site.
+// Ten scalar params read clearer than a bag struct at the single call site.
 #[allow(clippy::too_many_arguments)]
 fn run_all(
     spec: &AgentSpec,
@@ -326,6 +329,7 @@ fn run_all(
     swarm: usize,
     ticks: u32,
     inject: usize,
+    thresholds: &DetectorThresholds,
 ) -> serde_json::Value {
     let exp: Experiment = spec.to_experiment(cascade, severity, domain, scenario_id, seed);
     let g = run_guardrail(GuardrailInput { exp: &exp }).outcome;
@@ -335,6 +339,7 @@ fn run_all(
         ticks,
         inject,
         seed,
+        thresholds: thresholds.clone(),
     };
     let sw_full = run_swarm(&exp, &swarm_input);
     let s = sw_full.outcome.clone();
@@ -359,19 +364,10 @@ fn run_all(
 }
 
 /// One merged evaluation of an experiment (guardrail + cascade + swarm).
-fn evaluate(exp: &Experiment, swarm: usize, ticks: u32, inject: usize, seed: u64) -> SimOutcome {
+fn evaluate(exp: &Experiment, input: &SwarmInput) -> SimOutcome {
     let g = run_guardrail(GuardrailInput { exp }).outcome;
     let c = run_cascade(CascadeInput { exp }).outcome;
-    let s = run_swarm(
-        exp,
-        &SwarmInput {
-            swarm,
-            ticks,
-            inject,
-            seed,
-        },
-    )
-    .outcome;
+    let s = run_swarm(exp, input).outcome;
     merge_parts(&exp.id, &[g, c, s])
 }
 
@@ -420,6 +416,7 @@ async fn api_simulate(
         req.swarm,
         req.ticks,
         req.inject,
+        &req.thresholds.clone().unwrap_or_default(),
     )))
 }
 
@@ -445,6 +442,9 @@ struct SensitivityReq {
     ticks: u32,
     #[serde(default = "default_inject")]
     inject: usize,
+    /// Operator-tuned detector thresholds (defaults = sibling tuning).
+    #[serde(default)]
+    thresholds: Option<DetectorThresholds>,
 }
 
 /// Drop each control and each detector once; rank by score delta. The
@@ -459,20 +459,28 @@ async fn api_sensitivity(
     let (domain, severity, scenario_id) =
         scenario_of(req.scenario_id, req.cascade, req.severity, req.domain)?;
     let base_exp = spec.to_experiment(req.cascade, severity, &domain, &scenario_id, req.seed);
-    let base = evaluate(&base_exp, req.swarm, req.ticks, req.inject, req.seed);
+    let thresholds = req.thresholds.clone().unwrap_or_default();
+    let input = SwarmInput {
+        swarm: req.swarm,
+        ticks: req.ticks,
+        inject: req.inject,
+        seed: req.seed,
+        thresholds,
+    };
+    let base = evaluate(&base_exp, &input);
     let mut deltas = vec![];
     for c in &spec.controls {
         let mut variant = spec.clone();
         variant.controls.retain(|x| x != c);
         let exp = variant.to_experiment(req.cascade, severity, &domain, &scenario_id, req.seed);
-        let out = evaluate(&exp, req.swarm, req.ticks, req.inject, req.seed);
+        let out = evaluate(&exp, &input);
         deltas.push(sensitivity_row("control", c.as_str(), &base, &out));
     }
     for d in &spec.detectors {
         let mut variant = spec.clone();
         variant.detectors.retain(|x| x != d);
         let exp = variant.to_experiment(req.cascade, severity, &domain, &scenario_id, req.seed);
-        let out = evaluate(&exp, req.swarm, req.ticks, req.inject, req.seed);
+        let out = evaluate(&exp, &input);
         deltas.push(sensitivity_row("detector", d.as_str(), &base, &out));
     }
     deltas.sort_by(|a: &serde_json::Value, b: &serde_json::Value| {
@@ -594,6 +602,9 @@ struct SwarmReq {
     inject: usize,
     #[serde(default = "default_seed")]
     seed: u64,
+    /// Operator-tuned detector thresholds (defaults = sibling tuning).
+    #[serde(default)]
+    thresholds: Option<DetectorThresholds>,
 }
 
 fn default_swarm_big() -> usize {
@@ -621,6 +632,7 @@ async fn api_swarm(
         ticks: req.ticks,
         inject: req.inject,
         seed: req.seed,
+        thresholds: req.thresholds.clone().unwrap_or_default(),
     };
     let out = run_swarm(&exp, &input);
     let traj = swarm_trajectory(&exp, &input);
@@ -651,6 +663,10 @@ struct StreamQuery {
     seed: u64,
     #[serde(default = "default_pace")]
     pace_ms: u64,
+    /// Per-detector threshold overrides (0.1..=10 each; defaults = sibling tuning).
+    bt: Option<f64>,
+    gt: Option<f64>,
+    ct: Option<f64>,
 }
 
 fn default_pace() -> u64 {
@@ -677,6 +693,23 @@ async fn monitor_stream(
             Json(serde_json::json!({ "error": "pace_ms must be 5..=1000" })),
         ));
     }
+    let thresholds = DetectorThresholds {
+        behaviour: q.bt.unwrap_or_else(|| Detector::Behaviour.default_threshold()),
+        goal: q.gt.unwrap_or_else(|| Detector::Goal.default_threshold()),
+        collusion: q.ct.unwrap_or_else(|| Detector::Collusion.default_threshold()),
+    };
+    for (name, v) in [
+        ("bt", thresholds.behaviour),
+        ("gt", thresholds.goal),
+        ("ct", thresholds.collusion),
+    ] {
+        if !(0.1..=10.0).contains(&v) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("{name} must be 0.1..=10") })),
+            ));
+        }
+    }
     let exp = spec.to_experiment(
         CascadeClass::Cascading,
         ScenarioSeverity::High,
@@ -689,6 +722,7 @@ async fn monitor_stream(
         ticks: q.ticks,
         inject: q.inject,
         seed: q.seed,
+        thresholds,
     };
     let traj = swarm_trajectory(&exp, &input);
     let final_out = run_swarm(&exp, &input);

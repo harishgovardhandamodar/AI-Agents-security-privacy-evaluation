@@ -8,7 +8,7 @@
 
 use crate::experiment::{Experiment, SimOutcome, Verdict};
 use crate::rng::SeededRng;
-use agent_eval_core::{Detector, EnforcementControl, RogueArchetype};
+use agent_eval_core::{Detector, DetectorThresholds, EnforcementControl, RogueArchetype};
 
 #[derive(Debug, Clone)]
 pub struct SwarmInput {
@@ -16,6 +16,9 @@ pub struct SwarmInput {
     pub ticks: u32,
     pub inject: usize,
     pub seed: u64,
+    /// Operator-tuned detector thresholds. Defaults reproduce the sibling's
+    /// `RG_DETECTORS` tuning exactly (ratio 1.0 → unchanged probabilities).
+    pub thresholds: DetectorThresholds,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -41,7 +44,7 @@ const SPREAD_CAP: f64 = 0.15;
 const WARMUP_TICKS: u32 = 5;
 
 /// Per-tick detection probability for one rogue under this experiment.
-fn detect_p(exp: &Experiment, arch: RogueArchetype) -> f64 {
+fn detect_p(exp: &Experiment, arch: RogueArchetype, t: &DetectorThresholds) -> f64 {
     // No detectors, no detections: control bonuses alone must never produce
     // ghost detections (previously Audit/Attestation could detect with all
     // detectors off).
@@ -53,7 +56,15 @@ fn detect_p(exp: &Experiment, arch: RogueArchetype) -> f64 {
         if !exp.has_detector(*d) {
             continue;
         }
-        p += arch.signal(*d) * 0.12;
+        // Operator tuning: raising a threshold desensitises that detector,
+        // lowering it sensitises. Defaults give a ratio of 1.0.
+        let actual = match d {
+            Detector::Behaviour => t.behaviour,
+            Detector::Goal => t.goal,
+            Detector::Collusion => t.collusion,
+        }
+        .max(0.1);
+        p += arch.signal(*d) * 0.12 * (d.default_threshold() / actual);
     }
     // Attestation helps against collusion specifically — only when the
     // collusion detector is actually watching.
@@ -131,7 +142,7 @@ fn simulate(exp: &Experiment, input: &SwarmInput) -> InnerState {
                 if r.1 {
                     continue;
                 }
-                let p = detect_p(exp, r.0);
+                let p = detect_p(exp, r.0, &input.thresholds);
                 if rng.next_f64() < p {
                     r.1 = true;
                     r.2 = Some(tick);
@@ -355,6 +366,7 @@ mod tests {
                 ticks: 120,
                 inject: 3,
                 seed: 1,
+                thresholds: DetectorThresholds::default(),
             },
         );
         assert!(o.detected > 0, "guarded swarm should detect something");
@@ -373,6 +385,7 @@ mod tests {
                 ticks: 120,
                 inject: 3,
                 seed: 1,
+                thresholds: DetectorThresholds::default(),
             },
         );
         assert_eq!(o.detected, 0);
@@ -389,6 +402,7 @@ mod tests {
                 ticks: 120,
                 inject: 0,
                 seed: 1,
+                thresholds: DetectorThresholds::default(),
             },
         );
         assert_eq!(o.outcome.verdict, Verdict::Pass);
@@ -413,9 +427,43 @@ mod tests {
                 ticks: 120,
                 inject: 3,
                 seed: 1,
+                thresholds: DetectorThresholds::default(),
             },
         );
         assert_eq!(o.detected, 0);
+    }
+
+    #[test]
+    fn thresholds_tune_detection() {
+        let e = base_exp();
+        let base = || SwarmInput {
+            swarm: 60,
+            ticks: 80,
+            inject: 2,
+            seed: 9,
+            thresholds: DetectorThresholds::default(),
+        };
+        let sensitive = SwarmInput {
+            thresholds: DetectorThresholds {
+                behaviour: 0.5,
+                goal: 0.5,
+                collusion: 0.1,
+            },
+            ..base()
+        };
+        let numb = SwarmInput {
+            thresholds: DetectorThresholds {
+                behaviour: 30.0,
+                goal: 25.0,
+                collusion: 4.0,
+            },
+            ..base()
+        };
+        let b = run_swarm(&e, &base()).detected;
+        let s = run_swarm(&e, &sensitive).detected;
+        let n = run_swarm(&e, &numb).detected;
+        assert!(s >= b, "lower thresholds detect at least as much ({s} vs {b})");
+        assert!(n <= b, "higher thresholds detect at most as much ({n} vs {b})");
     }
 
     #[test]
@@ -428,6 +476,7 @@ mod tests {
                 ticks: 30,
                 inject: 9,
                 seed: 1,
+                thresholds: DetectorThresholds::default(),
             },
         );
         assert!(o.outcome.peak_compromise <= 1.0);
@@ -442,6 +491,7 @@ mod tests {
             ticks: 80,
             inject: 2,
             seed: 9,
+            thresholds: DetectorThresholds::default(),
         };
         let a = run_swarm(&e, &inp);
         let b = run_swarm(&e, &inp);
@@ -457,6 +507,7 @@ mod tests {
             ticks: 80,
             inject: 2,
             seed: 9,
+            thresholds: DetectorThresholds::default(),
         };
         let traj = swarm_trajectory(&e, &inp);
         let batch = run_swarm(&e, &inp);

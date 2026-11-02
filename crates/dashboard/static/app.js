@@ -300,6 +300,15 @@ function campaignMarkdown(r) {
   return md;
 }
 
+/* ---------- shared simulate inputs ---------- */
+function simThresholds() {
+  const bt = parseFloat($("sim-bt").value), gt = parseFloat($("sim-gt").value), ct = parseFloat($("sim-ct").value);
+  if ([bt, gt, ct].every((v) => isFinite(v) && v >= 0.1 && v <= 10)) {
+    return { behaviour: bt, goal: gt, collusion: ct };
+  }
+  return undefined;
+}
+
 /* ---------- simulate ---------- */
 function layersHtml(outcome) {
   const h = (outcome.layers_held || []).map((l) => '<span class="held">' + l + "</span>").join(" ");
@@ -336,6 +345,8 @@ $("sim-run").onclick = async () => {
       inject: +$("sim-inject").value,
     };
     if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
+    const st = simThresholds();
+    if (st) body.thresholds = st;
     const r = await api("/api/simulate", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -390,6 +401,8 @@ $("cmp-run").onclick = async () => {
       inject: +$("sim-inject").value,
     };
     if ($("sim-scenario").value) base.scenario_id = $("sim-scenario").value;
+    const cst = simThresholds();
+    if (cst) base.thresholds = cst;
     const results = await Promise.all(ids.map(async (id) => {
       const r = await api("/api/simulate", {
         method: "POST",
@@ -437,6 +450,8 @@ $("sen-run").onclick = async () => {
       inject: +$("sim-inject").value,
     };
     if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
+    const sst = simThresholds();
+    if (sst) body.thresholds = sst;
     const r = await api("/api/sensitivity", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -550,6 +565,9 @@ $("mon-start").onclick = () => {
     inject: $("mon-inject").value,
     seed: $("mon-seed").value,
     pace_ms: $("mon-pace").value,
+    bt: $("mon-bt").value,
+    gt: $("mon-gt").value,
+    ct: $("mon-ct").value,
   });
   monSource = new EventSource("/api/monitor/stream?" + q.toString());
   monMttd = null;

@@ -43,7 +43,8 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | `/api/scenarios` | GET | full scenario records (attack chain, protections, detection, trace id) |
 | `/api/run` | POST | `{sample≤2000, seed, strategy, swarm, ticks, inject}` |
 | `/api/swarm` | POST | single swarm + full trajectory |
-| `/api/monitor/stream?agent_id=…` | GET (SSE) | `agent` → `tick`* → `done` |
+| `GET /api/monitor/stream?agent_id=…` | GET (SSE) | `agent` → `tick`* → `done`; optional `bt/gt/ct` threshold overrides (0.1..=10) |
+| `/api/swarm`, `/api/simulate`, `/api/sensitivity` | POST | optional `thresholds: {behaviour, goal, collusion}` (defaults = sibling `RG_DETECTORS` tuning; lower = more sensitive) |
 | `/api/llm/health` | GET | per-backend probe (axiom first) |
 | `/api/llm/chat` | POST | `{messages≤20, model?, backend?}` + `X-Fox-Backend` pin; failover, deterministic local fallback |
 | `/api/design` / `/api/design/{id}` | GET | 5 architecture docs (grouped) + markdown |

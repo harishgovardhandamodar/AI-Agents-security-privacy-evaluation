@@ -8,7 +8,7 @@
 use agent_eval_core::{
     ActionClass, AgentTopology, ApprovalGate, Autonomy, BlastRadius, CascadeClass, Criticality,
     DataClass, Detector, EnforcementControl, Hosting, IsolationLevel, RogueArchetype, Rollout,
-    ScenarioSeverity, Sensitivity,
+    ScenarioSeverity, Sensitivity, ALL_CONTROLS,
 };
 use agent_eval_sim::Experiment;
 use serde::{Deserialize, Serialize};
@@ -114,6 +114,9 @@ impl AgentSpec {
         if self.id.is_empty() {
             return Err("id is required".into());
         }
+        if self.id.len() > 64 {
+            return Err("id must be ≤ 64 chars".into());
+        }
         if !self
             .id
             .chars()
@@ -123,6 +126,23 @@ impl AgentSpec {
         }
         if self.name.is_empty() {
             return Err("name is required".into());
+        }
+        if self.name.len() > 200 {
+            return Err("name must be ≤ 200 chars".into());
+        }
+        if self.notes.len() > 4000 {
+            return Err("notes must be ≤ 4000 chars".into());
+        }
+        if self.actions.is_empty() {
+            // A do-nothing agent vacuously holds the runtime-policy layer and
+            // outscores agents that actually do things.
+            return Err("actions must list at least one action class".into());
+        }
+        if self.controls.len() > ALL_CONTROLS.len() {
+            return Err("too many controls".into());
+        }
+        if self.detectors.len() > Detector::ALL.len() {
+            return Err("too many detectors".into());
         }
         Ok(())
     }
@@ -317,8 +337,14 @@ impl AgentRegistry {
         self.agents.read().unwrap().get(id).cloned()
     }
 
-    pub fn upsert(&self, spec: AgentSpec) -> Result<AgentSpec, String> {
+    pub fn upsert(&self, mut spec: AgentSpec) -> Result<AgentSpec, String> {
         spec.validate()?;
+        // Normalise sets: duplicates would otherwise count twice in the
+        // sensitivity sweep (dropping the same control twice).
+        spec.controls.sort_by_key(|c| c.as_str());
+        spec.controls.dedup();
+        spec.detectors.sort_by_key(|d| d.as_str());
+        spec.detectors.dedup();
         self.agents
             .write()
             .unwrap()
@@ -356,6 +382,32 @@ mod tests {
         assert!(s.validate().is_err());
         s.id = "ok-id_1".into();
         assert!(s.validate().is_ok());
+        s.id = "x".repeat(65);
+        assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn validation_rejects_do_nothing_agents() {
+        let mut s = presets().into_iter().next().unwrap();
+        s.id = "idle".into();
+        s.actions = vec![];
+        assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn upsert_dedupes_control_sets() {
+        use agent_eval_core::EnforcementControl as C;
+        let dir = std::env::temp_dir().join(format!("agent-dedupe-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let reg = AgentRegistry::load_or_presets(&dir.join("agents.json"));
+        let mut s = presets().into_iter().next().unwrap();
+        s.id = "dupes".into();
+        s.controls = vec![C::Sandbox, C::Egress, C::Sandbox, C::Egress];
+        s.detectors = vec![Detector::Behaviour, Detector::Behaviour];
+        let saved = reg.upsert(s).unwrap();
+        assert_eq!(saved.controls.len(), 2);
+        assert_eq!(saved.detectors.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

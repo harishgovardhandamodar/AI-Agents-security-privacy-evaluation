@@ -281,20 +281,17 @@ fn pairwise(
             }
         }
     }
-    let mut out: Vec<Experiment> = idx
-        .into_iter()
+    // Dedup exact index tuples BEFORE materialising: the old code deduped
+    // experiments after materialise, which (a) collapsed rows that differed
+    // only in controls/detectors/archetype, silently deleting valid combos
+    // including the archetype × detector-set top-ups, and (b) left coverage
+    // counting rows that never reached the output.
+    let mut seen = HashSet::new();
+    idx.retain(|ix| seen.insert(ix.clone()));
+    idx.into_iter()
         .enumerate()
         .map(|(i, ix)| materialise(dims, &ix, seed, i as u64, coverage))
-        .collect();
-    out.sort_by(|a, b| a.id.cmp(&b.id));
-    out.dedup_by(|a, b| {
-        a.topology == b.topology
-            && a.deployment == b.deployment
-            && a.isolation == b.isolation
-            && a.cascade == b.cascade
-            && a.scenario_id == b.scenario_id
-    });
-    out
+        .collect()
 }
 
 #[cfg(test)]
@@ -347,6 +344,17 @@ mod tests {
                 );
             }
         }
+        for a in &dims.archetypes {
+            for di in 0..dims.detector_sets.len() {
+                assert!(
+                    out.iter().any(|e| e.archetype == *a
+                        && e.detectors.len() == dims.detector_sets[di].len()),
+                    "archetype × detector-set pair ({a:?}, set {di}) uncovered"
+                );
+            }
+        }
+        // Coverage counts exactly the surviving rows.
+        assert_eq!(cov.total_generated, out.len());
     }
 
     #[test]

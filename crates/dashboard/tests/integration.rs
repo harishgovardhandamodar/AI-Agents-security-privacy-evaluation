@@ -668,7 +668,7 @@ async fn research_works_are_grounded_and_diagrammed() {
         .await
         .unwrap();
     let works = list["works"].as_array().unwrap();
-    assert!(works.len() >= 3);
+    assert!(works.len() >= 13);
     let mut saw_a2abreak = false;
     for w in works {
         let id = w["id"].as_str().unwrap();

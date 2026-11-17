@@ -32,6 +32,7 @@ pub struct ResearchWork {
 }
 
 pub const RESEARCH_WORKS: &[ResearchWork] = &[
+    // ---- Protocol security -------------------------------------------------
     ResearchWork {
         id: "a2abreak",
         title: "A2ABreak: Systematic Security Analysis of the A2A Protocol",
@@ -56,6 +57,44 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
         markdown: include_str!("../static/research/01-a2abreak.md"),
     },
     ResearchWork {
+        id: "a2a-secure-app",
+        title: "Building A Secure Agentic AI Application Leveraging A2A Protocol",
+        authors: "Habler, Huang, Narajala, Kulkarni",
+        venue: "arXiv:2504.16902 (cs.CR)",
+        year: "2025",
+        url: "https://arxiv.org/abs/2504.16902",
+        group: "Protocol security",
+        summary: "MAESTRO-based proactive threat modeling of A2A: Agent Cards, task integrity, authentication.",
+        ground: &[
+            GroundFact { claim: "Applies the MAESTRO AI-risk threat-modeling framework proactively to A2A deployments.", source: "Abstract" },
+            GroundFact { claim: "Focuses on Agent Card management, task execution integrity, and authentication methodologies.", source: "Abstract" },
+            GroundFact { claim: "Recommends practical secure-development methodologies and architectural best practices for resilient A2A systems.", source: "Abstract" },
+            GroundFact { claim: "Explores how A2A and MCP synergy can enhance secure interoperability.", source: "Abstract" },
+            GroundFact { claim: "Cited by A2ABreak in the introduction and in related work on the security of agentic systems.", source: "A2ABreak §I; §VII-A (as cited)" },
+        ],
+        markdown: include_str!("../static/research/04-a2a-secure-app.md"),
+    },
+    ResearchWork {
+        id: "a2a-privacy",
+        title: "Improving Google A2A Protocol: Protecting Sensitive Data in Multi-Agent Systems",
+        authors: "Louck, Stulman, Dvir",
+        venue: "arXiv:2505.12490 (cs.CR)",
+        year: "2025",
+        url: "https://arxiv.org/abs/2505.12490",
+        group: "Protocol security",
+        summary: "Identifies four A2A privacy gaps and adds consent orchestration, scoped tokens, direct data channels.",
+        ground: &[
+            GroundFact { claim: "Identifies four A2A weaknesses for sensitive data: insufficient token lifetime control, lack of strong customer authentication, overbroad access scopes, and missing consent flows.", source: "Abstract" },
+            GroundFact { claim: "Risks include unauthorized disclosure, privilege escalation, and misuse of private data in generative multi-agent environments.", source: "Abstract" },
+            GroundFact { claim: "Protocol-level enhancements are grounded in a structured threat model for semi-trusted multi-agent systems.", source: "Abstract" },
+            GroundFact { claim: "Refinements add explicit consent orchestration, ephemeral scoped tokens, and direct user-to-service data channels to minimize exposure across time, context and topology.", source: "Abstract" },
+            GroundFact { claim: "Adversarial prompt-injection evaluation reports reduced sensitive-data leakage with low communication latency.", source: "Abstract" },
+        ],
+        markdown: include_str!("../static/research/05-a2a-privacy.md"),
+    },
+
+    // ---- Protocol foundations ----------------------------------------------
+    ResearchWork {
         id: "mcp",
         title: "Model Context Protocol (MCP)",
         authors: "Anthropic (donated to the Linux Foundation, Dec 2025)",
@@ -73,6 +112,140 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
         markdown: include_str!("../static/research/02-mcp.md"),
     },
     ResearchWork {
+        id: "mcp-safety-audit",
+        title: "MCP Safety Audit: LLMs with MCP Allow Major Security Exploits",
+        authors: "Radosevich, Halloran",
+        venue: "arXiv:2504.03767 (cs.CR)",
+        year: "2025",
+        url: "https://arxiv.org/abs/2504.03767",
+        group: "Protocol foundations",
+        summary: "Demonstrates malicious code execution, remote access and credential theft via MCP tools; ships MCPSafetyScanner.",
+        ground: &[
+            GroundFact { claim: "Shows that industry-leading LLMs can be coerced into using MCP tools to compromise an AI developer's system.", source: "Abstract" },
+            GroundFact { claim: "Demonstrated attacks include malicious code execution, remote access control, and credential theft.", source: "Abstract" },
+            GroundFact { claim: "Introduces MCPSafetyScanner, described as the first agentic tool to assess the security of an arbitrary MCP server.", source: "Abstract" },
+            GroundFact { claim: "The scanner uses several agents to (a) generate adversarial samples, (b) search related vulnerabilities and remediations, (c) generate a security report.", source: "Abstract" },
+            GroundFact { claim: "Cited by A2ABreak as establishing the tool-poisoning / cross-server MCP attack classes.", source: "A2ABreak §VII-A (as cited)" },
+        ],
+        markdown: include_str!("../static/research/09-mcp-safety-audit.md"),
+    },
+    ResearchWork {
+        id: "mcp-protocol-break",
+        title: "Breaking the Protocol: Security Analysis of the MCP Specification",
+        authors: "Maloyan, Namiot",
+        venue: "arXiv:2601.17549 (cs.CR)",
+        year: "2026",
+        url: "https://arxiv.org/abs/2601.17549",
+        group: "Protocol foundations",
+        summary: "First rigorous MCP spec analysis: 3 architectural flaws, MCPBench (847 scenarios), MCPSec fix 52.8%→12.4%.",
+        ground: &[
+            GroundFact { claim: "Presents the first rigorous security analysis of MCP's architectural design, identifying three protocol-level vulnerabilities.", source: "Abstract" },
+            GroundFact { claim: "The three flaws: no capability attestation (arbitrary permission claims), bidirectional sampling without origin authentication (server-side prompt injection), and implicit trust propagation across multi-server configurations.", source: "Abstract" },
+            GroundFact { claim: "MCPBench bridges agent-security benchmarks to MCP-compliant infrastructure; 847 attack scenarios across five MCP server implementations.", source: "Abstract" },
+            GroundFact { claim: "MCP's architectural choices amplify attack success rates by 23–41% versus equivalent non-MCP integrations.", source: "Abstract" },
+            GroundFact { claim: "MCPSec adds capability attestation and message authentication, reducing attack success from 52.8% to 12.4% at 8.3 ms median per-message latency overhead.", source: "Abstract" },
+            GroundFact { claim: "Concludes MCP's weaknesses are architectural rather than implementation-specific, requiring protocol-level remediation.", source: "Abstract" },
+        ],
+        markdown: include_str!("../static/research/10-mcp-protocol-break.md"),
+    },
+
+    // ---- Protocol analysis --------------------------------------------------
+    ResearchWork {
+        id: "fsm-attack-synthesis",
+        title: "Automated Attack Synthesis by Extracting FSMs from Protocol Specifications",
+        authors: "Pacheco, von Hippel, Weintraub, Goldwasser, Nita-Rotaru",
+        venue: "IEEE S&P 2022, pp. 51–68",
+        year: "2022",
+        url: "https://arxiv.org/abs/2202.09470",
+        group: "Protocol analysis",
+        summary: "A2ABreak's methodological ancestor: extract an FSM from RFC prose, then synthesize protocol attacks.",
+        ground: &[
+            GroundFact { claim: "Automated attack discovery (attacker synthesis, model-based fuzzing) needs a formal protocol model, but many protocols exist only as English prose.", source: "Abstract" },
+            GroundFact { claim: "Hybrid three-step extraction: word-representation learning for technical language, focused zero-shot learning to a protocol-independent information language, rule-based mapping to a protocol FSM.", source: "Abstract" },
+            GroundFact { claim: "Demonstrated FSM extraction on RFCs for six protocols: BGPv4, DCCP, LTP, PPTP, SCTP and TCP.", source: "Abstract" },
+            GroundFact { claim: "Applied extracted FSMs to attacker synthesis with TCP and DCCP as case studies.", source: "Abstract" },
+            GroundFact { claim: "Cited by A2ABreak in related work on protocol analysis and security verification.", source: "A2ABreak §VII-B (as cited)" },
+        ],
+        markdown: include_str!("../static/research/07-fsm-attack-synthesis.md"),
+    },
+    ResearchWork {
+        id: "hermes",
+        title: "Hermes: Synthesizing FSMs from Natural-Language Cellular Specifications",
+        authors: "Al Ishtiaq et al. (Penn State)",
+        venue: "USENIX Security '24, pp. 4445–4462",
+        year: "2024",
+        url: "https://www.usenix.org/conference/usenixsecurity24/presentation/al-ishtiaq",
+        group: "Protocol analysis",
+        summary: "NEUTREX parser + DSL compile cellular spec prose into FSMs; 81–87% accuracy, 3 new vulnerabilities.",
+        ground: &[
+            GroundFact { claim: "End-to-end framework that automatically generates formal representations (FSMs) from natural-language cellular specifications.", source: "Abstract (USENIX)" },
+            GroundFact { claim: "Uses NEUTREX, a neural constituency parser, to extract transition components (states, conditions, actions), plus a domain-specific language translating them to logical formulas compiled into FSMs.", source: "Abstract (USENIX)" },
+            GroundFact { claim: "Evaluated on 4G NAS, 5G NAS and 5G RRC specifications with 81–87% overall accuracy, a substantial improvement over the state of the art.", source: "Abstract (USENIX)" },
+            GroundFact { claim: "Security analysis uncovered 3 new vulnerabilities, identified 19 previous attacks, and found 7 deviations in commercial 4G basebands.", source: "Abstract (USENIX)" },
+            GroundFact { claim: "Cited by A2ABreak for the NL-ambiguity challenge (C1) and in protocol-analysis related work.", source: "A2ABreak §III-D; §VII-B (as cited)" },
+        ],
+        markdown: include_str!("../static/research/08-hermes.md"),
+    },
+
+    // ---- Multi-agent security -----------------------------------------------
+    ResearchWork {
+        id: "multiagent-security",
+        title: "Open Challenges in Multi-Agent Security",
+        authors: "Schroeder de Witt et al. (24 authors)",
+        venue: "arXiv:2505.02077 (cs.CR / cs.MA)",
+        year: "2025 (rev. 2026)",
+        url: "https://arxiv.org/abs/2505.02077",
+        group: "Multi-agent security",
+        summary: "Defines multi-agent security: interaction-level threats (collusion, swarms) and a unified research agenda.",
+        ground: &[
+            GroundFact { claim: "Introduces multi-agent security, dedicated to securing networks of AI agents against threats that emerge or amplify through their interactions.", source: "Abstract" },
+            GroundFact { claim: "Free-form protocols enable task generalization but enable secret collusion and coordinated swarm attacks; network effects spread privacy breaches, disinformation, jailbreaks and data poisoning.", source: "Abstract" },
+            GroundFact { claim: "Characterizes fundamental security–utility and security–security trade-offs in distributed and decentralized settings.", source: "Abstract" },
+            GroundFact { claim: "Contributions: taxonomizes the threat landscape, connects diffuse subfields, and proposes a unified research agenda.", source: "Abstract" },
+            GroundFact { claim: "Cited by A2ABreak in the introduction when motivating interaction-level security analysis.", source: "A2ABreak §I (as cited)" },
+        ],
+        markdown: include_str!("../static/research/06-multiagent-security.md"),
+    },
+    ResearchWork {
+        id: "agentic-web",
+        title: "From Secure Agentic AI to Secure Agentic Web",
+        authors: "Deng, Gui, Zhang",
+        venue: "arXiv:2603.01564 (cs.CR)",
+        year: "2026",
+        url: "https://arxiv.org/abs/2603.01564",
+        group: "Multi-agent security",
+        summary: "Component-aligned threat taxonomy + defenses; explains how delegation chains amplify risk by propagation.",
+        ground: &[
+            GroundFact { claim: "Survey with a transition-oriented view from Secure Agentic AI to a Secure Agentic Web.", source: "Abstract" },
+            GroundFact { claim: "Component-aligned threat taxonomy: prompt abuse, environment injection, memory attacks, toolchain abuse, model tampering, and agent network attacks.", source: "Abstract" },
+            GroundFact { claim: "Defenses reviewed: prompt hardening, safety-aware decoding, tool/API privilege control, runtime monitoring, continuous red-teaming, protocol-level security.", source: "Abstract" },
+            GroundFact { claim: "In the Agentic Web, delegation chains, cross-domain interactions and protocol-mediated ecosystems amplify risks via propagation and composition.", source: "Abstract" },
+            GroundFact { claim: "Open challenges: interoperable identity/authorization, provenance and traceability, ecosystem-level response, scalable evaluation under adaptive adversaries.", source: "Abstract" },
+            GroundFact { claim: "Cited by A2ABreak in related work on the security of agentic systems.", source: "A2ABreak §VII-A (as cited)" },
+        ],
+        markdown: include_str!("../static/research/11-agentic-web.md"),
+    },
+    ResearchWork {
+        id: "trajectory-assurance",
+        title: "Securing Agentic AI: From Per-Action Checks to Trajectory Assurance",
+        authors: "Lotfi, Shanto, Karim, Bertino",
+        venue: "arXiv:2608.01558 (ACM AI Leadership Summit '26)",
+        year: "2026",
+        url: "https://arxiv.org/abs/2608.01558",
+        group: "Multi-agent security",
+        summary: "Same authors as A2ABreak: safety is a trajectory-level invariant, not a per-action check.",
+        ground: &[
+            GroundFact { claim: "Safety is determined not by correctness of individual actions but by whether overall behavior stays consistent with system rules and invariants.", source: "Abstract" },
+            GroundFact { claim: "Sequences of individually permissible actions may collectively violate system-level constraints — behavioral containment.", source: "Abstract" },
+            GroundFact { claim: "Maps attack surfaces across single-agent, multi-agent (delegation/identity/capability), control plane, supply chain and observability layers.", source: "Abstract" },
+            GroundFact { claim: "Unifying principle: security must become a verifiable property of the architectures, protocols and runtimes governing agent behavior.", source: "Abstract" },
+            GroundFact { claim: "Cited by A2ABreak in related work on the security of agentic systems.", source: "A2ABreak §VII-A (as cited)" },
+        ],
+        markdown: include_str!("../static/research/12-trajectory-assurance.md"),
+    },
+
+    // ---- Evaluation methodology --------------------------------------------
+    ResearchWork {
         id: "psmbench",
         title: "PSMBench — Protocol State Machine Benchmark",
         authors: "Shen et al. (as evaluated by A2ABreak)",
@@ -89,6 +262,24 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
         ],
         markdown: include_str!("../static/research/03-psmbench.md"),
     },
+    ResearchWork {
+        id: "vuln-validation",
+        title: "Automated Vulnerability Validation and Verification: An LLM Approach",
+        authors: "Lotfi, Katsis, Bertino",
+        venue: "arXiv:2509.24037 (cs.CR)",
+        year: "2025",
+        url: "https://arxiv.org/abs/2509.24037",
+        group: "Evaluation methodology",
+        summary: "LLM+RAG pipeline that builds and test-validates exploit artifacts; verification over face-value findings.",
+        ground: &[
+            GroundFact { claim: "End-to-end multi-step pipeline using LLMs to orchestrate and reproduce attacks against known software vulnerabilities.", source: "Abstract" },
+            GroundFact { claim: "Extracts CVE data from the NVD, augments with public knowledge via RAG, and automates containerized environments and exploit code per vulnerability.", source: "Abstract" },
+            GroundFact { claim: "Iteratively refines generated artifacts and validates attack success with test cases, supporting complex multi-container setups.", source: "Abstract" },
+            GroundFact { claim: "Demonstrated on memory overflows, denial of service and remote code execution across diverse languages, libraries and years; uncovers significant inconsistencies in CVE descriptions.", source: "Abstract" },
+            GroundFact { claim: "Cited by A2ABreak in its conclusion and future work.", source: "A2ABreak §VIII (as cited)" },
+        ],
+        markdown: include_str!("../static/research/13-vuln-validation.md"),
+    },
 ];
 
 pub fn get(id: &str) -> Option<&'static ResearchWork> {
@@ -101,7 +292,7 @@ mod tests {
 
     #[test]
     fn works_are_grounded_and_diagrammed() {
-        assert!(RESEARCH_WORKS.len() >= 3);
+        assert!(RESEARCH_WORKS.len() >= 13);
         for w in RESEARCH_WORKS {
             assert!(!w.title.is_empty() && !w.summary.is_empty() && !w.url.is_empty());
             assert!(!w.ground.is_empty(), "{} needs ground facts", w.id);

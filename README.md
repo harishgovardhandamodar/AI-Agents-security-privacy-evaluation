@@ -17,7 +17,7 @@ interactive catalog this suite is grounded in:
 | `core::RogueArchetype` (6), `Detector` (3), `EnforcementControl` (10), SLA (6 steps) | `js/rogue.js` |
 | Bench oracle / adapters (guardrail · golden · live) | `js/bench.js`, `js/adversary.js` |
 | Planner stack derivation (`dpStack`) | `js/deploy.js` |
-| Dashboard **Research** tab (ground facts, concept diagrams) | A2ABreak — *Systematic Security Analysis of the A2A Protocol* (arXiv:2609.10871, ACSAC '26), plus MCP and PSMBench as grounded context |
+| Dashboard **Research** tab (ground facts, concept diagrams) | A2ABreak — *Systematic Security Analysis of the A2A Protocol* (arXiv:2609.10871, ACSAC '26), plus 12 similar grounded works: A2A defensive/privacy papers (arXiv:2504.16902, 2505.12490), MCP security (2504.03767, 2601.17549), FSM-from-spec lineage (IEEE S&P 2022, USENIX Sec '24), multi-agent/agentic-web surveys (2505.02077, 2603.01564), assurance/verification (2608.01558, 2509.24037), and PSMBench |
 
 At runtime the suite loads the live catalog JSONs from the sibling checkout
 when present (`../AI-Agents-Patterns/data/*.json`), otherwise falls back to

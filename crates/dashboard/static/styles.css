@@ -55,10 +55,14 @@ table.heat td.cell.broken { background: #2a0a0a; color: #f85149; }
 canvas { max-width: 100%; }
 ol.chain { margin: 0.25rem 0; padding-left: 1.4rem; font-size: 0.85rem; }
 ol.chain li, #sim-scen-detail ul li { margin: 0.2rem 0; }
-#design-list button { display: block; width: 100%; text-align: left; background: transparent; color: #e6edf3; border: 1px solid transparent; border-radius: 6px; padding: 0.4rem 0.6rem; margin: 0.15rem 0; }
-#design-list button span { color: #8b949e; font-size: 0.78rem; }
-#design-list button.on { background: #161b22; border-color: #30363d; }
+#design-list button, #research-list button { display: block; width: 100%; text-align: left; background: transparent; color: #e6edf3; border: 1px solid transparent; border-radius: 6px; padding: 0.4rem 0.6rem; margin: 0.15rem 0; }
+#design-list button span, #research-list button span { color: #8b949e; font-size: 0.78rem; }
+#design-list button.on, #research-list button.on { background: #161b22; border-color: #30363d; }
 .design-group { color: #8b949e; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; margin: 0.6rem 0 0.2rem; }
+#research-link { color: #58a6ff; text-decoration: none; white-space: nowrap; }
+#research-link:hover { text-decoration: underline; }
+#research-ground td { vertical-align: top; font-size: 0.82rem; }
+#research-ground td:last-child { white-space: nowrap; color: #8b949e; }
 .pillset { display: flex; gap: 0.35rem; flex-wrap: wrap; }
 .held, .broken { font-size: 0.75rem; padding: 0.1rem 0.5rem; border-radius: 999px; }
 .held { background: #0a2a1a; border: 1px solid #1f6f43; }

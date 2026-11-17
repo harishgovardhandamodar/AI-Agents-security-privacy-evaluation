@@ -25,6 +25,7 @@
   <button data-tab="campaign">Campaign</button>
   <button data-tab="playbook">Playbook</button>
   <button data-tab="planner">Planner</button>
+  <button data-tab="research">Research</button>
   <button data-tab="design">Design</button>
   <button data-tab="model">Model</button>
 </nav>
@@ -193,6 +194,35 @@
         <span id="plan-msg" class="msg"></span>
       </div>
       <div id="plan-out"></div>
+    </div>
+  </section>
+
+  <!-- RESEARCH -->
+  <section id="tab-research" class="tab">
+    <div class="cols">
+      <div class="card" style="min-width:270px;max-width:340px">
+        <h2>Research library</h2>
+        <p class="hint">Grounded papers behind the threat model. Each entry carries section-level facts and Mermaid diagrams of its core concepts.</p>
+        <div id="research-list"></div>
+      </div>
+      <div class="card grow">
+        <div class="row" style="justify-content:space-between">
+          <h2 id="research-title">—</h2>
+          <button id="research-source" class="mini">view source</button>
+        </div>
+        <p class="hint" id="research-meta"></p>
+        <div class="row">
+          <a id="research-link" href="#" target="_blank" rel="noopener">read the paper ↗</a>
+          <span id="research-summary" class="hint"></span>
+        </div>
+        <h3>Ground information</h3>
+        <table id="research-ground">
+          <thead><tr><th>grounded claim</th><th>source</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <h3>Core concepts &amp; theories</h3>
+        <div id="research-doc" class="markdown"></div>
+      </div>
     </div>
   </section>
 

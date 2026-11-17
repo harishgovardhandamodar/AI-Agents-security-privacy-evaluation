@@ -24,6 +24,7 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | Campaign | Bounded combinatorial run (sample/seed/strategy) → summary, worst cells, per-dimension table, donut + bar charts. Cap: 2000 cells / 100M cell-ticks per request. |
 | Playbook | One-click end-to-end assessment: one agent × every scenario (× cascade classes) on the target setup, with verdict table, worst-cells chart, pass/fail donut, and JSON download. Domain/cascade filters + thresholds supported. **Show results** re-renders the last stored assessment (survives reload via localStorage); **Force re-run** bumps the seed for a fresh draw. |
 | Planner | Fox agentic planner (Qwen): drafts a phased plan of action covering every scenario for the agent, ordered by risk; per-phase “Run this phase” executes a scoped playbook run and “Judge with axiom” gets an independent model verdict on the executed cells. Large sets are split into severity waves (single long prompts exceed the router's reliable window); per-wave deterministic fallback if a backend is down. |
+| Research | Grounded research library behind the threat model: A2ABreak (the A2A protocol security paper), MCP (complementary protocol), and PSMBench (FSM-extraction benchmark). Each work shows bibliographic metadata, section-level ground facts with their source location, a Mermaid visualization of its core concepts/theories, and a source toggle. All content is embedded at build time (offline-safe). |
 | Design | Design & Architecture docs with live Mermaid diagrams (sibling-style tab): system context, runtime flows, data model, threat model, matrix & reporting. Source toggle per doc. |
 | Model | Backend health (axiom / fox-services), failover chat with backend pin. |
 
@@ -50,6 +51,8 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | `/api/llm/health` | GET | per-backend probe (axiom first) |
 | `/api/llm/chat` | POST | `{messages≤20, model?, backend?}` + `X-Fox-Backend` pin; failover, deterministic local fallback |
 | `/api/design` / `/api/design/{id}` | GET | 5 architecture docs (grouped) + markdown |
+| `/api/research` | GET | grounded research library: metadata, group, summary, ground-fact count |
+| `/api/research/{id}` | GET | one work: metadata + `ground:[{claim,source}]` + markdown with Mermaid blocks; 404 on unknown id |
 | `/vendor/mermaid.min.js` | GET | Sibling-vendored Mermaid when the checkout is present (404 → code blocks) |
 
 ## Operator auth

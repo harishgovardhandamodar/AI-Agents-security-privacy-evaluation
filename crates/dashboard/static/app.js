@@ -1055,19 +1055,30 @@ function mdRender(md) {
   return html;
 }
 
-async function activateMermaid() {
+async function activateMermaid(containerSel) {
+  const root = containerSel || "#design-doc";
   if (!(await ensureMermaid())) return false;
   try {
-    const els = document.querySelectorAll("#design-doc .mermaid-src");
-    for (const el of els) {
+    const els = document.querySelectorAll(root + " .mermaid-src");
+    for (let n = 0; n < els.length; n++) {
+      const el = els[n];
       const src = el.dataset.mermaid
         .replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
       const div = document.createElement("div");
       div.className = "mermaid";
-      div.textContent = src;
+      // Render sequentially with a unique id per diagram. A single
+      // mermaid.run({nodes: [...]}) stamps every SVG with the same id and
+      // silently drops some diagrams on larger pages (the Research tab has
+      // up to eight). Explicit render() calls keep each diagram distinct.
+      try {
+        const id = "dg-" + Date.now().toString(36) + "-" + n + "-" + Math.floor(Math.random() * 1e6);
+        const { svg } = await window.mermaid.render(id, src);
+        div.innerHTML = svg;
+      } catch (e) {
+        div.textContent = src; // keep the source if this one fails
+      }
       el.replaceWith(div);
     }
-    await window.mermaid.run({ nodes: document.querySelectorAll("#design-doc .mermaid") });
     MERMAID_OK = true;
     return true;
   } catch (e) { /* keep code blocks */ return false; }
@@ -1120,6 +1131,63 @@ async function loadDesignList() {
   if (docs.length) await loadDesignDoc(docs[0].id);
 }
 
+/* ---------- grounded research library ---------- */
+let RESEARCH_SRC = "";
+
+async function loadResearchDoc(id) {
+  const w = await api("/api/research/" + encodeURIComponent(id));
+  $("research-title").textContent = w.title;
+  $("research-meta").textContent = [w.authors, w.venue, w.year, w.group].filter(Boolean).join(" · ");
+  $("research-summary").textContent = w.summary || "";
+  const link = $("research-link");
+  link.href = w.url || "#";
+  link.textContent = "read the paper ↗";
+  $("research-ground").querySelector("tbody").innerHTML = (w.ground || []).map((f) =>
+    "<tr><td>" + esc(f.claim) + "</td><td><code>" + esc(f.source) + "</code></td></tr>").join("");
+  RESEARCH_SRC = w.markdown || "";
+  $("research-source").textContent = "view source";
+  $("research-doc").innerHTML = mdRender(RESEARCH_SRC);
+  document.querySelectorAll("#research-list button").forEach((b) =>
+    b.classList.toggle("on", b.dataset.id === id));
+  await activateMermaid("#research-doc");
+}
+
+$("research-source").onclick = async () => {
+  const doc = $("research-doc");
+  if ($("research-source").textContent === "view source") {
+    doc.innerHTML = "<pre><code>" + esc(RESEARCH_SRC) + "</code></pre>";
+    $("research-source").textContent = "view rendered";
+  } else {
+    doc.innerHTML = mdRender(RESEARCH_SRC);
+    $("research-source").textContent = "view source";
+    await activateMermaid("#research-doc");
+  }
+};
+
+async function loadResearchList() {
+  const { works } = await api("/api/research");
+  const list = $("research-list");
+  list.innerHTML = "";
+  let lastGroup = "";
+  for (const w of works) {
+    if (w.group !== lastGroup) {
+      const g = document.createElement("div");
+      g.className = "design-group";
+      g.textContent = w.group;
+      list.appendChild(g);
+      lastGroup = w.group;
+    }
+    const b = document.createElement("button");
+    b.dataset.id = w.id;
+    b.title = w.summary;
+    b.innerHTML = "<strong>" + esc(w.title) + "</strong><br><span>" + esc(w.summary) +
+      "</span><br><span class='hint'>" + esc(w.venue) + " · " + esc(w.year) + " · " + w.facts + " facts</span>";
+    b.onclick = () => loadResearchDoc(w.id);
+    list.appendChild(b);
+  }
+  if (works.length) await loadResearchDoc(works[0].id);
+}
+
 /* ---------- model ---------- */
 function renderLlmTable(h) {
   const tb = $("llm-table").querySelector("tbody");
@@ -1160,5 +1228,7 @@ $("chat-send").onclick = async () => {
   await loadPlaybookFilters();
   await loadPlannerFilters();
   await loadDesignList();
+  await loadResearchList();
   await refreshBackends();
 })();
+

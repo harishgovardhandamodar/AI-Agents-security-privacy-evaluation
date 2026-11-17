@@ -52,16 +52,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/llm/chat", post(llm_chat))
         .route("/api/design", get(design_list))
         .route("/api/design/{id}", get(design_get))
+        .route("/api/research", get(research_list))
+        .route("/api/research/{id}", get(research_get))
         .route("/vendor/mermaid.min.js", get(vendor_mermaid))
         .with_state(state)
 }
 
 // ---- static UI (embedded so the Docker image is a single binary) ----
 
-async fn index() -> (
-    [(&'static str, &'static str); 2],
-    Html<&'static str>,
-) {
+async fn index() -> ([(&'static str, &'static str); 2], Html<&'static str>) {
     (
         // Never cache the shell: new tabs/handlers ship in these bytes.
         [("content-type", "text/html"), ("cache-control", "no-store")],
@@ -762,7 +761,9 @@ fn repair_plan(
             .ok_or_else(|| format!("phase {i} missing scenario_ids"))?;
         let mut kept = Vec::with_capacity(ids.len());
         for id in ids.iter() {
-            let id = id.as_str().ok_or_else(|| format!("phase {i} has a non-string id"))?;
+            let id = id
+                .as_str()
+                .ok_or_else(|| format!("phase {i} has a non-string id"))?;
             if !known.contains(id) {
                 return Err(format!("unknown scenario_id: {id}"));
             }
@@ -778,17 +779,28 @@ fn repair_plan(
         *ids = kept;
     }
     if dupes > 0 {
-        repairs.push(format!("dropped {dupes} duplicate scenario reference(s) (first occurrence kept)"));
+        repairs.push(format!(
+            "dropped {dupes} duplicate scenario reference(s) (first occurrence kept)"
+        ));
     }
-    let missing: Vec<String> = known.iter().filter(|id| !seen.contains(*id)).cloned().collect();
+    let missing: Vec<String> = known
+        .iter()
+        .filter(|id| !seen.contains(*id))
+        .cloned()
+        .collect();
     if !missing.is_empty() {
         let n = missing.len();
         let last = phases.last_mut().unwrap();
-        let ids = last.get_mut("scenario_ids").and_then(|v| v.as_array_mut()).unwrap();
+        let ids = last
+            .get_mut("scenario_ids")
+            .and_then(|v| v.as_array_mut())
+            .unwrap();
         for id in missing {
             ids.push(serde_json::Value::String(id));
         }
-        repairs.push(format!("appended {n} uncovered scenario(s) to the final phase"));
+        repairs.push(format!(
+            "appended {n} uncovered scenario(s) to the final phase"
+        ));
     }
     Ok((plan, repairs))
 }
@@ -796,7 +808,9 @@ fn repair_plan(
 fn extract_json(text: &str) -> Option<serde_json::Value> {
     // Prefer a fenced ```json block, else the whole reply.
     let inner = if let Some(s) = text.find("```json").and_then(|i| {
-        text[i + 7..].find("```").map(|j| text[i + 7..i + 7 + j].to_string())
+        text[i + 7..]
+            .find("```")
+            .map(|j| text[i + 7..i + 7 + j].to_string())
     }) {
         s
     } else if let (Some(a), Some(b)) = (text.find('{'), text.rfind('}')) {
@@ -857,7 +871,13 @@ async fn api_plan(
         .map(|s| s.to_lowercase());
     let mut ordered = st.llm.ordered();
     if let Some(p) = pinned.as_deref() {
-        ordered.sort_by_key(|b| if b.name.to_lowercase().starts_with(p) { 0 } else { 1 });
+        ordered.sort_by_key(|b| {
+            if b.name.to_lowercase().starts_with(p) {
+                0
+            } else {
+                1
+            }
+        });
     }
     let model = req.model.unwrap_or_else(|| st.llm.model.clone());
 
@@ -865,11 +885,8 @@ async fn api_plan(
     // exceeds the managed router's reliable window (fast empty 200s), while
     // per-wave prompts complete. Small sets go in one call.
     let waves: Vec<(&str, Vec<ScenarioRef>)> = if scenarios.len() > 20 {
-        let mut buckets: Vec<(&str, Vec<ScenarioRef>)> = vec![
-            ("critical", vec![]),
-            ("high", vec![]),
-            ("medium", vec![]),
-        ];
+        let mut buckets: Vec<(&str, Vec<ScenarioRef>)> =
+            vec![("critical", vec![]), ("high", vec![]), ("medium", vec![])];
         for sc in &scenarios {
             let b = buckets
                 .iter_mut()
@@ -886,7 +903,8 @@ async fn api_plan(
 
     let mut phases_all: Vec<serde_json::Value> = vec![];
     let mut repairs_all: Vec<String> = vec![];
-    let mut tried_all: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut tried_all: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
     let mut servers: Vec<String> = vec![];
     let mut served_model = model.clone();
     let mut dead: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -921,10 +939,14 @@ async fn api_plan(
             }
             None => {
                 // Per-wave deterministic fallback: one phase for this wave.
-                repairs_all.push(format!("[{wname}] model unavailable, deterministic phase used"));
+                repairs_all.push(format!(
+                    "[{wname}] model unavailable, deterministic phase used"
+                ));
                 let sev = wave[0].severity;
-                let ids: Vec<serde_json::Value> =
-                    wave.iter().map(|s| serde_json::Value::String(s.id.clone())).collect();
+                let ids: Vec<serde_json::Value> = wave
+                    .iter()
+                    .map(|s| serde_json::Value::String(s.id.clone()))
+                    .collect();
                 let (ticks, swarm) = match sev {
                     agent_eval_core::ScenarioSeverity::Critical => (80, 120),
                     agent_eval_core::ScenarioSeverity::High => (80, 60),
@@ -1005,7 +1027,10 @@ async fn attempt_plan(
                 Retry,
             }
             let step = match outcome {
-                Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
+                Ok(resp) if resp.status().is_success() => match resp
+                    .json::<serde_json::Value>()
+                    .await
+                {
                     Ok(v) => {
                         let text = v
                             .pointer("/choices/0/message/content")
@@ -1052,7 +1077,10 @@ async fn attempt_plan(
                                     }
                                 },
                                 None => {
-                                    tried.insert(b.name.clone(), "plan unparseable: no JSON object".into());
+                                    tried.insert(
+                                        b.name.clone(),
+                                        "plan unparseable: no JSON object".into(),
+                                    );
                                     Step::NextBackend
                                 }
                             }
@@ -1070,7 +1098,11 @@ async fn attempt_plan(
                 Err(e) => {
                     tried.insert(
                         b.name.clone(),
-                        if e.is_timeout() { "timeout".into() } else { "unreachable".into() },
+                        if e.is_timeout() {
+                            "timeout".into()
+                        } else {
+                            "unreachable".into()
+                        },
                     );
                     Step::NextBackend
                 }
@@ -1139,7 +1171,11 @@ async fn api_adjudicate(
             c.cascade.as_deref().unwrap_or("?"),
             c.verdict.as_deref().unwrap_or("?"),
             c.score.map(|s| s.to_string()).unwrap_or_else(|| "?".into()),
-            if c.broken.is_empty() { "none".into() } else { c.broken.join("+") },
+            if c.broken.is_empty() {
+                "none".into()
+            } else {
+                c.broken.join("+")
+            },
         ));
     }
     let prompt = format!(
@@ -1162,7 +1198,13 @@ async fn api_adjudicate(
         .map(|s| s.to_lowercase());
     let mut ordered = st.llm.ordered();
     if let Some(p) = pinned.as_deref() {
-        ordered.sort_by_key(|b| if b.name.to_lowercase().starts_with(p) { 0 } else { 1 });
+        ordered.sort_by_key(|b| {
+            if b.name.to_lowercase().starts_with(p) {
+                0
+            } else {
+                1
+            }
+        });
     }
     let model = req.model.unwrap_or_else(|| st.llm.model.clone());
     let mut tried: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
@@ -1182,47 +1224,56 @@ async fn api_adjudicate(
                 .send()
                 .await;
             match outcome {
-                Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
-                    Ok(v) => {
-                        let text = v
-                            .pointer("/choices/0/message/content")
-                            .and_then(|c| c.as_str())
-                            .unwrap_or("");
-                        eprintln!(
-                            "[adjudicate] {} attempt {attempt}: HTTP 200, reply_chars={}",
-                            b.name,
-                            text.len()
-                        );
-                        if text.trim().is_empty() {
-                            tried.insert(
-                                b.name.clone(),
-                                if attempt < 2 { "empty completion, retrying".into() } else { "empty completion twice".into() },
+                Ok(resp) if resp.status().is_success() => {
+                    match resp.json::<serde_json::Value>().await {
+                        Ok(v) => {
+                            let text = v
+                                .pointer("/choices/0/message/content")
+                                .and_then(|c| c.as_str())
+                                .unwrap_or("");
+                            eprintln!(
+                                "[adjudicate] {} attempt {attempt}: HTTP 200, reply_chars={}",
+                                b.name,
+                                text.len()
                             );
-                            if attempt < 2 {
-                                continue;
+                            if text.trim().is_empty() {
+                                tried.insert(
+                                    b.name.clone(),
+                                    if attempt < 2 {
+                                        "empty completion, retrying".into()
+                                    } else {
+                                        "empty completion twice".into()
+                                    },
+                                );
+                                if attempt < 2 {
+                                    continue;
+                                }
+                                break;
+                            }
+                            match extract_json(text) {
+                                Some(a) => {
+                                    let served = v
+                                        .get("model")
+                                        .and_then(|m| m.as_str())
+                                        .unwrap_or(&model)
+                                        .to_string();
+                                    done = Some((b.name.clone(), served, a));
+                                }
+                                None => {
+                                    tried.insert(
+                                        b.name.clone(),
+                                        "adjudication unparseable: no JSON object".into(),
+                                    );
+                                }
                             }
                             break;
                         }
-                        match extract_json(text) {
-                            Some(a) => {
-                                let served = v
-                                    .get("model")
-                                    .and_then(|m| m.as_str())
-                                    .unwrap_or(&model)
-                                    .to_string();
-                                done = Some((b.name.clone(), served, a));
-                            }
-                            None => {
-                                tried.insert(b.name.clone(), "adjudication unparseable: no JSON object".into());
-                            }
+                        Err(e) => {
+                            tried.insert(b.name.clone(), format!("bad-body: {e}"));
+                            break;
                         }
-                        break;
                     }
-                    Err(e) => {
-                        tried.insert(b.name.clone(), format!("bad-body: {e}"));
-                        break;
-                    }
-                },
+                }
                 Ok(resp) => {
                     tried.insert(b.name.clone(), format!("http-{}", resp.status()));
                     break;
@@ -1230,7 +1281,11 @@ async fn api_adjudicate(
                 Err(e) => {
                     tried.insert(
                         b.name.clone(),
-                        if e.is_timeout() { "timeout".into() } else { "unreachable".into() },
+                        if e.is_timeout() {
+                            "timeout".into()
+                        } else {
+                            "unreachable".into()
+                        },
                     );
                     break;
                 }
@@ -1705,6 +1760,43 @@ async fn design_get(
         None => Err((
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": "unknown design doc" })),
+        )),
+    }
+}
+
+// ---- grounded research works ----
+
+async fn research_list() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "works": crate::research::RESEARCH_WORKS.iter().map(|w| serde_json::json!({
+            "id": w.id, "title": w.title, "authors": w.authors, "venue": w.venue,
+            "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
+            "facts": w.ground.len(),
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+async fn research_get(
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    match crate::research::get(&id) {
+        Some(w) => Ok(Json(serde_json::json!({
+            "id": w.id,
+            "title": w.title,
+            "authors": w.authors,
+            "venue": w.venue,
+            "year": w.year,
+            "url": w.url,
+            "group": w.group,
+            "summary": w.summary,
+            "ground": w.ground.iter().map(|f| serde_json::json!({
+                "claim": f.claim, "source": f.source,
+            })).collect::<Vec<_>>(),
+            "markdown": w.markdown,
+        }))),
+        None => Err((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "unknown research work" })),
         )),
     }
 }

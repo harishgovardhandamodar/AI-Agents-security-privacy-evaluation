@@ -8,11 +8,13 @@
 mod agents;
 mod backends;
 mod design_docs;
+mod research;
 mod routes;
 
 pub use agents::{presets, AgentRegistry, AgentSpec};
 pub use backends::{Backend, BackendStatus, LlmConfig};
 pub use design_docs::{get as get_design_doc, DESIGN_DOCS};
+pub use research::{get as get_research_work, RESEARCH_WORKS};
 pub use routes::build_router;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};

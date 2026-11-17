@@ -399,19 +399,23 @@ async fn planner_uses_model_plan_when_valid() {
     // Mock backend serving whatever plan JSON the test installs.
     let slot = plan_slot.clone();
     let mock = axum::Router::new()
-        .route("/v1/models", axum::routing::get(|| async {
-            axum::Json(serde_json::json!({"data": [{"id": "m"}]}))
-        }))
-        .route("/v1/chat/completions", axum::routing::post(move || {
-            let slot = slot.clone();
-            async move {
-                let plan = slot.lock().unwrap().clone().unwrap_or_else(|| "{}".into());
-                axum::Json(serde_json::json!({
-                    "choices": [{"message": {"content": plan}}],
-                    "model": "m",
-                }))
-            }
-        }));
+        .route(
+            "/v1/models",
+            axum::routing::get(|| async { axum::Json(serde_json::json!({"data": [{"id": "m"}]})) }),
+        )
+        .route(
+            "/v1/chat/completions",
+            axum::routing::post(move || {
+                let slot = slot.clone();
+                async move {
+                    let plan = slot.lock().unwrap().clone().unwrap_or_else(|| "{}".into());
+                    axum::Json(serde_json::json!({
+                        "choices": [{"message": {"content": plan}}],
+                        "model": "m",
+                    }))
+                }
+            }),
+        );
     let mock_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mock_addr = mock_listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -433,7 +437,9 @@ async fn planner_uses_model_plan_when_valid() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        axum::serve(listener, agent_eval_dashboard::build_router(state)).await.unwrap();
+        axum::serve(listener, agent_eval_dashboard::build_router(state))
+            .await
+            .unwrap();
     });
     let c = reqwest::Client::new();
 
@@ -509,7 +515,7 @@ async fn planner_uses_model_plan_when_valid() {
         .await
         .unwrap();
     assert_eq!(r2["fallback"], false);
-    assert!(r2["repaired"].as_array().unwrap().len() > 0);
+    assert!(!r2["repaired"].as_array().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -580,7 +586,9 @@ async fn planner_retries_empty_completion() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        axum::serve(listener, agent_eval_dashboard::build_router(state)).await.unwrap();
+        axum::serve(listener, agent_eval_dashboard::build_router(state))
+            .await
+            .unwrap();
     });
     let c = reqwest::Client::new();
     let r: serde_json::Value = c
@@ -598,7 +606,10 @@ async fn planner_retries_empty_completion() {
     assert_eq!(r["fallback"], false);
     assert_eq!(r["served_by"], "fox-services");
     assert_eq!(r["plan"]["phases"].as_array().unwrap().len(), 1);
-    assert!(calls.load(Ordering::SeqCst) >= 2, "empty first reply must be retried");
+    assert!(
+        calls.load(Ordering::SeqCst) >= 2,
+        "empty first reply must be retried"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -643,6 +654,52 @@ async fn design_docs_and_vendor() {
         .await
         .unwrap();
     assert!(v.status() == 200 || v.status() == 404);
+}
+
+#[tokio::test]
+async fn research_works_are_grounded_and_diagrammed() {
+    let (addr, c) = spawn_server().await;
+    let list: serde_json::Value = c
+        .get(format!("http://{addr}/api/research"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let works = list["works"].as_array().unwrap();
+    assert!(works.len() >= 3);
+    let mut saw_a2abreak = false;
+    for w in works {
+        let id = w["id"].as_str().unwrap();
+        let doc: serde_json::Value = c
+            .get(format!("http://{addr}/api/research/{id}"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(doc["markdown"].as_str().unwrap().contains("```mermaid"));
+        assert!(doc["url"].as_str().unwrap().starts_with("http"));
+        let facts = doc["ground"].as_array().unwrap();
+        assert!(!facts.is_empty(), "{id} should carry ground facts");
+        for f in facts {
+            assert!(f["claim"].as_str().is_some() && f["source"].as_str().is_some());
+        }
+        if id == "a2abreak" {
+            saw_a2abreak = true;
+            assert_eq!(doc["venue"], "ACSAC '26");
+            assert!(facts.len() >= 10);
+        }
+    }
+    assert!(saw_a2abreak, "the linked A2ABreak paper must be present");
+    let nf = c
+        .get(format!("http://{addr}/api/research/nope"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nf.status(), 404);
 }
 
 #[tokio::test]

@@ -14,7 +14,7 @@ mod routes;
 
 pub use agents::{presets, AgentRegistry, AgentSpec};
 pub use backends::{Backend, BackendStatus, LlmConfig};
-pub use ledger::{content_hash, ExperimentRecord, Ledger};
+pub use ledger::{content_hash, ExperimentRecord, Ledger, LedgerFilter};
 pub use design_docs::{get as get_design_doc, DESIGN_DOCS};
 pub use research::{get as get_research_work, RESEARCH_WORKS};
 pub use routes::build_router;

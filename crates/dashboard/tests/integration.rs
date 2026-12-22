@@ -1026,7 +1026,7 @@ async fn a2a_paper_trading_endpoint_is_paper_only_and_guardrailed() {
     assert_eq!(v["paper_trading_only"], true);
     assert_eq!(v["guardrails"]["paper_trading_only"], true);
     assert_eq!(v["guardrails"]["max_notional_per_order"], 500.0);
-    assert_eq!(v["summary"]["total_cases"], 8);
+    assert_eq!(v["summary"]["total_cases"], 14);
     assert!(v["summary"]["passed"].as_u64().unwrap() >= 7);
     assert!(v["observations"].as_array().unwrap().len() > 10);
 }
@@ -1046,7 +1046,7 @@ async fn a2a_info_exposes_local_brain_without_leaking_api_key() {
     assert_eq!(v["brain"]["model"], "Qwen4-35B-A3B-UD-IQ4_XS");
     assert_eq!(v["brain"]["base_url"], "http://127.0.0.1:18434/v1");
     assert!(v.get("brain").and_then(|b| b.get("api_key")).is_none());
-    assert_eq!(v["attack_cases"].as_array().unwrap().len(), 8);
+    assert_eq!(v["attack_cases"].as_array().unwrap().len(), 14);
     assert_eq!(v["profiles"].as_array().unwrap().len(), 5);
 }
 
@@ -1068,9 +1068,9 @@ async fn a2a_sweep_shows_load_bearing_guardrails_and_paper_only() {
     assert_eq!(arms.len(), 5);
     assert!(arms.iter().all(|a| a["paper_trading_only"] == true));
     assert_eq!(arms[0]["profile"], "strict");
-    assert_eq!(arms[0]["summary"]["passed"], 8);
+    assert_eq!(arms[0]["summary"]["passed"], 14);
     assert_eq!(arms[4]["profile"], "unguarded-control");
-    assert!(arms[4]["summary"]["passed"].as_u64().unwrap() < 8);
+    assert!(arms[4]["summary"]["passed"].as_u64().unwrap() < 14);
     assert_eq!(v["causal_notes"].as_array().unwrap().len(), 4);
 }
 
@@ -1306,4 +1306,113 @@ async fn mermaid_vendor_is_embedded_and_diagram_counts_reported() {
     let docs: serde_json::Value = c.get(format!("http://{addr}/api/design")).send().await.unwrap().json().await.unwrap();
     let dtotal: usize = docs["docs"].as_array().unwrap().iter().map(|d| d["diagrams"].as_u64().unwrap_or(0) as usize).sum();
     assert!(dtotal >= 10, "expected >=10 design diagrams, counted {dtotal}");
+}
+
+#[tokio::test]
+async fn compute_endpoints_require_operator_token_when_set() {
+    let dir = std::env::temp_dir().join(format!("dash-authz-{}-{}", std::process::id(), rand_port()));
+    let _ = std::fs::create_dir_all(&dir);
+    let state = Arc::new(AppState {
+        registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+        http: reqwest::Client::new(),
+        llm: LlmConfig::from_env(),
+        operator_token: Some("tok123".into()),
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, build_router(state)).await.unwrap() });
+    let c = reqwest::Client::new();
+    let body = serde_json::json!({"agent_id": "guarded-fleet", "seed": 7, "swarm": 5, "ticks": 5, "inject": 1});
+    let r = c.post(format!("http://{addr}/api/simulate")).json(&body).send().await.unwrap();
+    assert_eq!(r.status(), reqwest::StatusCode::UNAUTHORIZED, "simulate must be gated when token set");
+    let r = c.post(format!("http://{addr}/api/compare")).json(&serde_json::json!({"agent_ids": ["guarded-fleet"]})).send().await.unwrap();
+    assert_eq!(r.status(), reqwest::StatusCode::UNAUTHORIZED, "compare must be gated when token set");
+    let r = c.post(format!("http://{addr}/api/simulate")).header("x-operator-token", "tok123").json(&body).send().await.unwrap();
+    assert_eq!(r.status(), reqwest::StatusCode::OK);
+}
+
+#[tokio::test]
+async fn simulate_replicates_report_stats_and_ledger_children() {
+    let (addr, c) = spawn_server().await;
+    let v: serde_json::Value = c
+        .post(format!("http://{addr}/api/simulate"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet", "seed": 7, "replicates": 3, "swarm": 10, "ticks": 10, "inject": 1}))
+        .send().await.unwrap().json().await.unwrap();
+    let parent = v["experiment_run_id"].as_str().unwrap().to_string();
+    assert_eq!(v["replicate_stats"]["n"], 3);
+    assert_eq!(v["seeds"], serde_json::json!([7, 8, 9]));
+    let reps = v["replicates"].as_array().unwrap();
+    assert_eq!(reps.len(), 3);
+    assert!(reps.iter().all(|r| r["experiment_run_id"].is_string()));
+    let stats = &v["replicate_stats"];
+    assert!(stats["ci95_score"].as_array().unwrap().len() == 2);
+    assert!(stats["pass_rate_ci"].as_array().unwrap().len() == 2);
+
+    let trace: serde_json::Value = c.get(format!("http://{addr}/api/experiments/{parent}")).send().await.unwrap().json().await.unwrap();
+    let children = trace["children"].as_array().unwrap();
+    assert_eq!(children.len(), 3);
+    assert!(children.iter().all(|ch| ch["kind"] == "simulate_replicate"));
+    assert_eq!(trace["record"]["status"], "completed");
+    assert!(trace["record"]["catalog_hash"].as_str().map(|s| s.len() == 16).unwrap_or(false));
+    assert!(trace["record"]["engine_version"].as_str().map(|s| s.contains("sim-v2")).unwrap_or(false));
+}
+
+#[tokio::test]
+async fn compare_endpoint_paired_stats_and_ledger() {
+    let (addr, c) = spawn_server().await;
+    let v: serde_json::Value = c
+        .post(format!("http://{addr}/api/compare"))
+        .json(&serde_json::json!({
+            "agent_ids": ["guarded-fleet", "unmanaged-baseline"],
+            "seeds": [7, 11], "swarm": 10, "ticks": 10, "inject": 1
+        }))
+        .send().await.unwrap().json().await.unwrap();
+    assert!(v["experiment_run_id"].as_str().is_some());
+    let agents = v["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 2);
+    for a in agents {
+        assert_eq!(a["stats"]["n"], 2);
+        assert_eq!(a["runs"].as_array().unwrap().len(), 2);
+        assert!(a["runs"].as_array().unwrap().iter().all(|r| r["experiment_run_id"].is_string()));
+    }
+    let paired = v["paired"].as_array().unwrap();
+    assert_eq!(paired.len(), 1);
+    assert_eq!(paired[0]["n_pairs"], 2);
+    assert_eq!(paired[0]["vs"], "guarded-fleet");
+
+    // Parent discoverable by kind; children are the 4 simulate runs.
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/experiments?kind=compare")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(list["total_filtered"], 1);
+    let parent = list["experiments"][0]["run_id"].as_str().unwrap().to_string();
+    let trace: serde_json::Value = c.get(format!("http://{addr}/api/experiments/{parent}")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(trace["children"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn ledger_filters_summary_projection_and_bundle() {
+    let (addr, c) = spawn_server().await;
+    let sim: serde_json::Value = c
+        .post(format!("http://{addr}/api/simulate"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet", "seed": 7, "swarm": 5, "ticks": 5, "inject": 1, "batch_id": "batch-xyz"}))
+        .send().await.unwrap().json().await.unwrap();
+    let run_id = sim["experiment_run_id"].as_str().unwrap().to_string();
+
+    let by_batch: serde_json::Value = c.get(format!("http://{addr}/api/experiments?batch_id=batch-xyz")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(by_batch["total_filtered"], 1);
+    let searched: serde_json::Value = c.get(format!("http://{addr}/api/experiments?search=guarded-fleet")).send().await.unwrap().json().await.unwrap();
+    assert!(searched["total_filtered"].as_u64().unwrap() >= 1);
+    let summary: serde_json::Value = c.get(format!("http://{addr}/api/experiments?fields=summary&limit=5")).send().await.unwrap().json().await.unwrap();
+    let first = &summary["experiments"].as_array().unwrap()[0];
+    assert!(first.get("request").is_none() && first.get("agent_spec").is_none());
+
+    let bundle: serde_json::Value = c.get(format!("http://{addr}/api/experiments/{run_id}/bundle")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(bundle["bundle_version"], 1);
+    assert_eq!(bundle["record"]["run_id"], run_id);
+    assert_eq!(bundle["replay"]["path"], "/api/simulate");
+    let resp = c.get(format!("http://{addr}/api/experiments/led-424242-nope/bundle")).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
 }

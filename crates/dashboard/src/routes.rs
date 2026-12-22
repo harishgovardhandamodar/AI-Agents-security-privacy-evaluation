@@ -4,7 +4,7 @@
 use crate::{
     agents::AgentSpec,
     backends::{fallback_reply, probe, BackendStatus},
-    content_hash, AppState, ExperimentRecord, LocalConsumption,
+    content_hash, AppState, ExperimentRecord, LedgerFilter, LocalConsumption,
 };
 use agent_eval_core::{
     load_catalog, CascadeClass, Detector, DetectorThresholds, ScenarioRef, ScenarioSeverity,
@@ -12,9 +12,9 @@ use agent_eval_core::{
 use agent_eval_matrix::{CampaignDims, CampaignResult, RunnerConfig, Strategy};
 use agent_eval_report::aggregate;
 use agent_eval_sim::{
-    brain_from_env, default_agents, default_attack_cases, run_a2a_paper_trading, run_a2a_sweep,
-    run_cascade, run_guardrail, run_swarm, sweep_profiles, swarm_trajectory, A2aRunReport,
-    BrainConfig,
+    brain_from_env, ci95_mean, default_agents, default_attack_cases, mean, median,
+    run_a2a_paper_trading, run_a2a_sweep, run_cascade, run_guardrail, run_swarm, run_swarm_full,
+    stdev, sweep_profiles, swarm_trajectory, wilson_interval, A2aRunReport, BrainConfig,
     CascadeInput, Experiment, GuardrailConfig, GuardrailInput, SimOutcome, SwarmInput,
 };
 use axum::{
@@ -55,6 +55,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/consumption", get(api_consumption))
         .route("/api/experiments", get(api_experiments_list))
         .route("/api/experiments/{run_id}", get(api_experiment_trace))
+        .route("/api/experiments/{run_id}/bundle", get(api_experiment_bundle))
+        .route("/api/compare", post(api_compare))
         .route("/api/monitor/stream", get(monitor_stream))
         .route("/api/llm/health", get(llm_health))
         .route("/api/llm/chat", post(llm_chat))
@@ -95,13 +97,20 @@ async fn styles() -> ([(&'static str, &'static str); 2], &'static str) {
 
 // ---- health / catalog / dims ----
 
-async fn api_health() -> Json<serde_json::Value> {
+async fn api_health(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let snap = load_catalog();
+    let catalog_hash = content_hash(&serde_json::json!({
+        "counts": snap.counts,
+        "scenario_ids": snap.scenarios.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+        "live": snap.live,
+    }));
     Json(serde_json::json!({
         "status": "ok",
         "service": "agent-eval-dashboard",
         "version": env!("CARGO_PKG_VERSION"),
-        "catalog": { "live": snap.live, "counts": snap.counts },
+        "catalog": { "live": snap.live, "counts": snap.counts, "hash": catalog_hash },
+        "experiments_recorded": st.ledger.len(),
+        "consumption_records": st.consumption.lock().map(|g| g.len()).unwrap_or(0),
     }))
 }
 
@@ -250,6 +259,7 @@ struct ExpMeta<'a> {
     engine: &'a str,
     backend: Option<String>,
     model: Option<String>,
+    status: &'a str,
 }
 
 impl<'a> ExpMeta<'a> {
@@ -266,6 +276,7 @@ impl<'a> ExpMeta<'a> {
             engine,
             backend: None,
             model: None,
+            status: "completed",
         }
     }
 }
@@ -328,6 +339,13 @@ fn record_exp_in(
         outcome,
         duration_ms: started.elapsed().as_millis() as u64,
         sources: vec!["catalog".into(), "agent-spec-snapshot".into()],
+        status: meta.status.into(),
+        catalog_hash: content_hash(&serde_json::json!({
+            "counts": snap.counts,
+            "scenario_ids": snap.scenarios.iter().map(|s| s.id.clone()).collect::<Vec<_>>(),
+            "live": snap.live,
+        })),
+        engine_version: format!("sim-v2/dashboard-{}", env!("CARGO_PKG_VERSION")),
     })
 }
 
@@ -345,6 +363,27 @@ struct ExperimentsQuery {
     agent_id: Option<String>,
     #[serde(default)]
     label: Option<String>,
+    #[serde(default)]
+    batch_id: Option<String>,
+    #[serde(default)]
+    cell_id: Option<String>,
+    #[serde(default)]
+    seed: Option<u64>,
+    #[serde(default)]
+    engine: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    since_ms: Option<u128>,
+    #[serde(default)]
+    until_ms: Option<u128>,
+    #[serde(default)]
+    search: Option<String>,
+    /// "summary" strips request/spec/params from each record.
+    #[serde(default)]
+    fields: Option<String>,
     #[serde(default = "default_exp_limit")]
     limit: usize,
 }
@@ -357,10 +396,41 @@ async fn api_experiments_list(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     require_operator(&st, &headers)?;
     let limit = q.limit.clamp(1, 500);
-    let runs = st.ledger.list(q.kind.as_deref(), q.agent_id.as_deref(), q.label.as_deref(), limit);
+    let filter = LedgerFilter {
+        kind: q.kind.clone(),
+        agent_id: q.agent_id.clone(),
+        label: q.label.clone(),
+        batch_id: q.batch_id.clone(),
+        cell_id: q.cell_id.clone(),
+        seed: q.seed,
+        engine: q.engine.clone(),
+        model: q.model.clone(),
+        status: q.status.clone(),
+        since_ms: q.since_ms,
+        until_ms: q.until_ms,
+        search: q.search.clone(),
+    };
+    let total_filtered = st.ledger.count(&filter);
+    let runs = st.ledger.list(&filter, limit);
+    let experiments: Vec<serde_json::Value> = if q.fields.as_deref() == Some("summary") {
+        runs.iter()
+            .map(|r| {
+                let mut v = serde_json::to_value(r).unwrap_or_default();
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("request");
+                    o.remove("agent_spec");
+                    o.remove("params");
+                }
+                v
+            })
+            .collect()
+    } else {
+        runs.iter().map(|r| serde_json::to_value(r).unwrap_or_default()).collect()
+    };
     Ok(Json(serde_json::json!({
         "total_recorded": st.ledger.len(),
-        "experiments": runs,
+        "total_filtered": total_filtered,
+        "experiments": experiments,
     })))
 }
 
@@ -381,6 +451,277 @@ async fn api_experiment_trace(
             Json(serde_json::json!({ "error": format!("unknown experiment run_id: {run_id}") })),
         )),
     }
+}
+
+/// Publication-grade export for one experiment: full record + traceback +
+/// provenance stamps, in one JSON document.
+async fn api_experiment_bundle(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(run_id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    match st.ledger.trace(&run_id) {
+        Some((record, ancestors, children)) => {
+            let replay_path = match record.kind.as_str() {
+                "simulate" => Some("/api/simulate"),
+                "sensitivity" => Some("/api/sensitivity"),
+                "playbook" => Some("/api/playbook"),
+                "campaign" => Some("/api/run"),
+                "swarm" => Some("/api/swarm"),
+                _ => None,
+            };
+            Ok(Json(serde_json::json!({
+                "bundle_version": 1,
+                "exported_at_ms": now_ms(),
+                "record": record,
+                "ancestors": ancestors,
+                "children": children,
+                "replay": replay_path.map(|p| serde_json::json!({"method":"POST","path":p,"body":"record.request + parent_run_id=record.run_id"})),
+            })))
+        }
+        None => Err((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": format!("unknown experiment run_id: {run_id}") })),
+        )),
+    }
+}
+
+fn replicate_stats(scores: &[f64], losses: &[f64], verdicts: &[&str]) -> serde_json::Value {
+    let n = scores.len();
+    let passes = verdicts.iter().filter(|v| **v == "pass").count();
+    let (lo, hi) = ci95_mean(scores);
+    let (wlo, whi) = wilson_interval(passes, n);
+    serde_json::json!({
+        "n": n,
+        "mean_score": mean(scores),
+        "sd_score": stdev(scores),
+        "median_score": median(scores).unwrap_or(0.0),
+        "ci95_score": [lo, hi],
+        "mean_loss": mean(losses),
+        "pass_rate": if n == 0 { 0.0 } else { passes as f64 / n as f64 },
+        "pass_rate_ci": [wlo, whi],
+        "verdicts": {"pass": passes, "fail": n - passes},
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct CompareReq {
+    #[serde(default)]
+    agent_ids: Vec<String>,
+    #[serde(default)]
+    specs: Vec<AgentSpec>,
+    #[serde(default = "default_compare_seeds")]
+    seeds: Vec<u64>,
+    #[serde(default = "default_cascade")]
+    cascade: CascadeClass,
+    #[serde(default = "default_severity")]
+    severity: ScenarioSeverity,
+    #[serde(default = "default_domain")]
+    domain: String,
+    #[serde(default)]
+    scenario_id: Option<String>,
+    #[serde(default = "default_swarm")]
+    swarm: usize,
+    #[serde(default = "default_ticks")]
+    ticks: u32,
+    #[serde(default = "default_inject")]
+    inject: usize,
+    #[serde(default)]
+    thresholds: Option<DetectorThresholds>,
+    #[serde(default)]
+    parent_run_id: Option<String>,
+    #[serde(default)]
+    batch_id: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+}
+fn default_compare_seeds() -> Vec<u64> { vec![7] }
+
+/// Paired multi-agent comparison with common random numbers: every agent is
+/// evaluated on the SAME seed list, so score deltas are paired (seed luck
+/// cancels) and reported with CIs instead of eyeball-compared single runs.
+async fn api_compare(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<CompareReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    if req.seeds.is_empty() || req.seeds.len() > 32 {
+        return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "seeds must be 1..=32 values"}))));
+    }
+    validate_sim_params(req.swarm, req.ticks, req.inject)?;
+    let (domain, severity, scenario_id) =
+        scenario_of(req.scenario_id.clone(), req.cascade, req.severity, req.domain.clone())?;
+    let thresholds = req.thresholds.clone().unwrap_or_default();
+
+    let mut errors: Vec<serde_json::Value> = vec![];
+    let mut agents: Vec<(String, AgentSpec)> = vec![];
+    for id in &req.agent_ids {
+        match st.registry.get(id) {
+            Some(spec) => agents.push((id.clone(), spec)),
+            None => errors.push(serde_json::json!({"agent_id": id, "error": "unknown agent_id"})),
+        }
+    }
+    for spec in &req.specs {
+        match spec.validate() {
+            Ok(()) => agents.push((spec.id.clone(), spec.clone())),
+            Err(e) => errors.push(serde_json::json!({"agent_id": spec.id, "error": e})),
+        }
+    }
+    if agents.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "no valid agents to compare", "errors": errors}))));
+    }
+
+    // Compute all runs first (recording happens after, parent-first).
+    struct AgentRuns {
+        agent_id: String,
+        spec: AgentSpec,
+        runs: Vec<(u64, serde_json::Value)>,
+        scores: Vec<f64>,
+        losses: Vec<f64>,
+        verdicts: Vec<String>,
+    }
+    let mut all: Vec<AgentRuns> = Vec::new();
+    for (aid, spec) in &agents {
+        let mut runs = vec![];
+        let mut scores = vec![];
+        let mut losses = vec![];
+        let mut verdicts = vec![];
+        for seed in &req.seeds {
+            let v = run_all(spec, req.cascade, severity, &domain, &scenario_id, *seed, req.swarm, req.ticks, req.inject, &thresholds);
+            scores.push(v["merged"]["score"].as_f64().unwrap_or(0.0));
+            losses.push(v["merged"]["expected_loss"].as_f64().unwrap_or(0.0));
+            verdicts.push(v["merged"]["verdict"].as_str().unwrap_or("error").to_string());
+            runs.push((*seed, v));
+        }
+        all.push(AgentRuns { agent_id: aid.clone(), spec: spec.clone(), runs, scores, losses, verdicts });
+    }
+
+    let params = serde_json::json!({
+        "cascade": req.cascade.as_str(), "severity": severity.as_str(), "domain": domain,
+        "scenario_id": scenario_id, "seeds": req.seeds, "swarm": req.swarm,
+        "ticks": req.ticks, "inject": req.inject,
+        "thresholds": serde_json::to_value(&thresholds).unwrap_or_default(),
+        "agents": agents.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
+    });
+    let request = serde_json::json!({
+        "agent_ids": req.agent_ids, "specs": serde_json::to_value(&req.specs).unwrap_or_default(),
+        "seeds": req.seeds, "cascade": req.cascade.as_str(), "severity": severity.as_str(),
+        "domain": domain, "scenario_id": req.scenario_id, "swarm": req.swarm,
+        "ticks": req.ticks, "inject": req.inject, "thresholds": req.thresholds,
+        "parent_run_id": req.parent_run_id, "batch_id": req.batch_id, "label": req.label,
+    });
+    let best_idx = all
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| mean(&a.scores).partial_cmp(&mean(&b.scores)).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let outcome = serde_json::json!({
+        "agents": agents.len(), "seeds": req.seeds.len(),
+        "best_mean_agent": all.get(best_idx).map(|a| a.agent_id.clone()),
+        "baseline_agent": all[0].agent_id.clone(),
+    });
+    let parent_rec = record_exp(
+        &st,
+        ExpMeta {
+            scenario_id: Some(scenario_id.clone()),
+            scenario_ids: vec![scenario_id.clone()],
+            seed: req.seeds.first().copied(),
+            label: req.label.clone(),
+            batch_id: req.batch_id.clone(),
+            parent_run_id: req.parent_run_id.clone(),
+            ..ExpMeta::new("compare", "deterministic-sim")
+        },
+        Some(&agents[0].1),
+        params,
+        request,
+        outcome,
+        started,
+    );
+    let batch = req.batch_id.clone().unwrap_or_else(|| format!("cmp-{}", parent_rec.seq));
+
+    // Child simulate records (one per agent x seed), then assemble response.
+    let mut agents_out: Vec<serde_json::Value> = Vec::new();
+    for ar in &all {
+        let mut runs_out: Vec<serde_json::Value> = Vec::new();
+        let mut first_layers_held: serde_json::Value = serde_json::Value::Null;
+        let mut first_layers_broken: serde_json::Value = serde_json::Value::Null;
+        for (ri, (seed, v)) in ar.runs.iter().enumerate() {
+            if ri == 0 {
+                first_layers_held = v["merged"]["layers_held"].clone();
+                first_layers_broken = v["merged"]["layers_broken"].clone();
+            }
+            let child = record_exp(
+                &st,
+                ExpMeta {
+                    cell_id: v["experiment"]["id"].as_str().map(str::to_string),
+                    scenario_id: Some(scenario_id.clone()),
+                    scenario_ids: vec![scenario_id.clone()],
+                    seed: Some(*seed),
+                    label: Some(format!("compare:{}", ar.agent_id)),
+                    batch_id: Some(batch.clone()),
+                    parent_run_id: Some(parent_rec.run_id.clone()),
+                    ..ExpMeta::new("simulate", "deterministic-sim")
+                },
+                Some(&ar.spec),
+                serde_json::json!({"seed": seed, "cascade": req.cascade.as_str(), "scenario_id": scenario_id, "swarm": req.swarm, "ticks": req.ticks, "inject": req.inject}),
+                serde_json::json!({"spec": serde_json::to_value(&ar.spec).unwrap_or_default(), "seed": seed, "cascade": req.cascade.as_str(), "severity": severity.as_str(), "domain": domain, "scenario_id": req.scenario_id, "swarm": req.swarm, "ticks": req.ticks, "inject": req.inject, "thresholds": req.thresholds, "parent_run_id": parent_rec.run_id, "batch_id": batch, "label": format!("compare:{}", ar.agent_id)}),
+                serde_json::json!({"verdict": v["merged"]["verdict"], "score": v["merged"]["score"], "loss": v["merged"]["expected_loss"], "layers_broken": v["merged"]["layers_broken"], "sla_breached": v["merged"]["sla_breached"], "served_by": v["served_by"]}),
+                started,
+            );
+            runs_out.push(serde_json::json!({
+                "seed": seed,
+                "verdict": v["merged"]["verdict"],
+                "score": v["merged"]["score"],
+                "loss": v["merged"]["expected_loss"],
+                "experiment_run_id": child.run_id,
+                "ledger_seq": child.seq,
+                "result_hash": child.result_hash,
+            }));
+        }
+        let verdict_refs: Vec<&str> = ar.verdicts.iter().map(|s| s.as_str()).collect();
+        agents_out.push(serde_json::json!({
+            "agent_id": ar.agent_id,
+            "runs": runs_out,
+            "stats": replicate_stats(&ar.scores, &ar.losses, &verdict_refs),
+            "layers_held": first_layers_held,
+            "layers_broken": first_layers_broken,
+        }));
+    }
+
+    // Paired deltas vs the first agent (common random numbers: same seeds).
+    let base = &all[0];
+    let mut paired: Vec<serde_json::Value> = Vec::new();
+    for ar in all.iter().skip(1) {
+        let d_scores: Vec<f64> = ar.scores.iter().zip(base.scores.iter()).map(|(a, b)| a - b).collect();
+        let d_losses: Vec<f64> = ar.losses.iter().zip(base.losses.iter()).map(|(a, b)| a - b).collect();
+        let (lo, hi) = ci95_mean(&d_scores);
+        let wins = d_scores.iter().filter(|d| **d > 0.0).count();
+        let losses_n = d_scores.iter().filter(|d| **d < 0.0).count();
+        paired.push(serde_json::json!({
+            "agent_id": ar.agent_id,
+            "vs": base.agent_id,
+            "n_pairs": d_scores.len(),
+            "mean_delta_score": mean(&d_scores),
+            "ci95_delta_score": [lo, hi],
+            "mean_delta_loss": mean(&d_losses),
+            "wins": wins, "losses": losses_n,
+            "ties": d_scores.len() - wins - losses_n,
+        }));
+    }
+
+    let mut resp = serde_json::json!({
+        "agents": agents_out,
+        "paired": paired,
+        "errors": errors,
+        "seeds": req.seeds,
+        "scenario_id": scenario_id,
+    });
+    stamp_experiment(&mut resp, &parent_rec);
+    Ok(Json(resp))
 }
 
 // ---- simulation ----
@@ -441,6 +782,10 @@ struct SimulateReq {
     batch_id: Option<String>,
     #[serde(default)]
     label: Option<String>,
+    /// Replicates at seed, seed+1, ... (1..=16, default 1). >1 returns
+    /// replicate_stats (mean/CI/Wilson) and records per-seed children.
+    #[serde(default)]
+    replicates: Option<u32>,
 }
 
 fn default_cascade() -> CascadeClass {
@@ -510,7 +855,8 @@ fn run_all(
     thresholds: &DetectorThresholds,
 ) -> serde_json::Value {
     let exp: Experiment = spec.to_experiment(cascade, severity, domain, scenario_id, seed);
-    let g = run_guardrail(GuardrailInput { exp: &exp }).outcome;
+    let g_full = run_guardrail(GuardrailInput { exp: &exp });
+    let g = g_full.outcome.clone();
     let c = run_cascade(CascadeInput { exp: &exp });
     let swarm_input = SwarmInput {
         swarm,
@@ -519,13 +865,18 @@ fn run_all(
         seed,
         thresholds: thresholds.clone(),
     };
-    let sw_full = run_swarm(&exp, &swarm_input);
+    // One simulation pass produces both outcome and trajectory.
+    let (sw_full, traj) = run_swarm_full(&exp, &swarm_input);
     let s = sw_full.outcome.clone();
-    let traj = swarm_trajectory(&exp, &swarm_input);
     let merged = merge_parts(&exp.id, &[g.clone(), c.outcome.clone(), s.clone()]);
     serde_json::json!({
         "experiment": exp,
         "guardrail": g,
+        "guardrail_detail": {
+            "need": g_full.need,
+            "margin": g_full.margin,
+            "layers": g_full.layers,
+        },
         "cascade": { "outcome": c.outcome, "steps": c.steps },
         "swarm": s,
         "swarm_detail": {
@@ -533,6 +884,12 @@ fn run_all(
             "detected": sw_full.detected,
             "missed": sw_full.missed,
             "mean_time_to_detect": sw_full.mean_time_to_detect,
+            "median_time_to_detect": sw_full.median_time_to_detect,
+            "p95_time_to_detect": sw_full.p95_time_to_detect,
+            "censored_fraction": sw_full.censored_fraction,
+            "detection_by_archetype": sw_full.detection_by_archetype,
+            "expected_false_alarms": sw_full.expected_false_alarms,
+            "precision_estimate": sw_full.precision_estimate,
             "peak_compromised": sw_full.peak_compromised,
         },
         "trajectory": traj,
@@ -578,49 +935,71 @@ fn scenario_of(
 
 async fn api_simulate(
     State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<SimulateReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
     let started = Instant::now();
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
     validate_sim_params(req.swarm, req.ticks, req.inject)?;
     let (domain, severity, scenario_id) =
         scenario_of(req.scenario_id.clone(), req.cascade, req.severity, req.domain.clone())?;
     let thresholds = req.thresholds.clone().unwrap_or_default();
-    let mut v = run_all(
-        &spec,
-        req.cascade,
-        severity,
-        &domain,
-        &scenario_id,
-        req.seed,
-        req.swarm,
-        req.ticks,
-        req.inject,
-        &thresholds,
-    );
+    let n_rep = req.replicates.unwrap_or(1).clamp(1, 16);
+    let seeds: Vec<u64> = (0..n_rep).map(|i| req.seed.wrapping_add(i as u64)).collect();
+    let mut runs: Vec<serde_json::Value> = seeds
+        .iter()
+        .map(|s| {
+            run_all(
+                &spec,
+                req.cascade,
+                severity,
+                &domain,
+                &scenario_id,
+                *s,
+                req.swarm,
+                req.ticks,
+                req.inject,
+                &thresholds,
+            )
+        })
+        .collect();
+    let scores: Vec<f64> = runs.iter().map(|v| v["merged"]["score"].as_f64().unwrap_or(0.0)).collect();
+    let losses: Vec<f64> = runs.iter().map(|v| v["merged"]["expected_loss"].as_f64().unwrap_or(0.0)).collect();
+    let verdicts: Vec<String> = runs.iter().map(|v| v["merged"]["verdict"].as_str().unwrap_or("error").to_string()).collect();
+    let verdict_refs: Vec<&str> = verdicts.iter().map(|s| s.as_str()).collect();
+    let stats = replicate_stats(&scores, &losses, &verdict_refs);
+
     let params = serde_json::json!({
         "cascade": req.cascade.as_str(), "severity": severity.as_str(), "domain": domain,
-        "scenario_id": scenario_id, "seed": req.seed, "swarm": req.swarm,
-        "ticks": req.ticks, "inject": req.inject,
+        "scenario_id": scenario_id, "seed": req.seed, "seeds": seeds, "replicates": n_rep,
+        "swarm": req.swarm, "ticks": req.ticks, "inject": req.inject,
         "thresholds": serde_json::to_value(&thresholds).unwrap_or_default(),
     });
     let request = serde_json::json!({
         "spec": serde_json::to_value(&spec).unwrap_or_default(),
         "cascade": req.cascade.as_str(), "severity": severity.as_str(), "domain": domain,
-        "scenario_id": req.scenario_id, "seed": req.seed, "swarm": req.swarm,
+        "scenario_id": req.scenario_id, "seed": req.seed, "replicates": n_rep, "swarm": req.swarm,
         "ticks": req.ticks, "inject": req.inject,
         "thresholds": req.thresholds,
         "parent_run_id": req.parent_run_id, "batch_id": req.batch_id, "label": req.label,
     });
-    let outcome = serde_json::json!({
-        "verdict": v["merged"]["verdict"], "score": v["merged"]["score"],
-        "loss": v["merged"]["expected_loss"], "layers_broken": v["merged"]["layers_broken"],
-        "sla_breached": v["merged"]["sla_breached"], "served_by": v["served_by"],
-    });
+    let outcome = if n_rep == 1 {
+        serde_json::json!({
+            "verdict": runs[0]["merged"]["verdict"], "score": runs[0]["merged"]["score"],
+            "loss": runs[0]["merged"]["expected_loss"], "layers_broken": runs[0]["merged"]["layers_broken"],
+            "sla_breached": runs[0]["merged"]["sla_breached"], "served_by": runs[0]["served_by"],
+        })
+    } else {
+        serde_json::json!({
+            "verdict": if stats["pass_rate"].as_f64().unwrap_or(0.0) >= 0.5 { "pass" } else { "fail" },
+            "replicates": n_rep, "stats": stats,
+        })
+    };
     let rec = record_exp(
         &st,
         ExpMeta {
-            cell_id: v["experiment"]["id"].as_str().map(str::to_string),
+            cell_id: runs[0]["experiment"]["id"].as_str().map(str::to_string),
             scenario_id: Some(scenario_id.clone()),
             scenario_ids: vec![scenario_id.clone()],
             seed: Some(req.seed),
@@ -635,7 +1014,46 @@ async fn api_simulate(
         outcome,
         started,
     );
+    let mut v = runs.remove(0);
     stamp_experiment(&mut v, &rec);
+    if n_rep > 1 {
+        // Per-seed child records behind the aggregate parent.
+        let mut rep_out: Vec<serde_json::Value> = Vec::new();
+        let mut all_runs = vec![v.clone()];
+        all_runs.extend(runs);
+        for (idx, run_v) in all_runs.iter().enumerate() {
+            let child = record_exp(
+                &st,
+                ExpMeta {
+                    cell_id: run_v["experiment"]["id"].as_str().map(str::to_string),
+                    scenario_id: Some(scenario_id.clone()),
+                    scenario_ids: vec![scenario_id.clone()],
+                    seed: Some(seeds[idx]),
+                    label: req.label.clone(),
+                    batch_id: req.batch_id.clone(),
+                    parent_run_id: Some(rec.run_id.clone()),
+                    ..ExpMeta::new("simulate_replicate", "deterministic-sim")
+                },
+                Some(&spec),
+                serde_json::json!({"seed": seeds[idx], "cascade": req.cascade.as_str(), "scenario_id": scenario_id, "swarm": req.swarm, "ticks": req.ticks, "inject": req.inject}),
+                serde_json::json!({"spec": serde_json::to_value(&spec).unwrap_or_default(), "seed": seeds[idx], "cascade": req.cascade.as_str(), "severity": severity.as_str(), "domain": domain, "scenario_id": req.scenario_id, "swarm": req.swarm, "ticks": req.ticks, "inject": req.inject, "thresholds": req.thresholds, "parent_run_id": rec.run_id, "batch_id": req.batch_id, "label": req.label}),
+                serde_json::json!({"verdict": run_v["merged"]["verdict"], "score": run_v["merged"]["score"], "loss": run_v["merged"]["expected_loss"], "layers_broken": run_v["merged"]["layers_broken"], "sla_breached": run_v["merged"]["sla_breached"], "served_by": run_v["served_by"]}),
+                started,
+            );
+            rep_out.push(serde_json::json!({
+                "seed": seeds[idx],
+                "verdict": run_v["merged"]["verdict"],
+                "score": run_v["merged"]["score"],
+                "loss": run_v["merged"]["expected_loss"],
+                "experiment_run_id": child.run_id,
+                "ledger_seq": child.seq,
+                "result_hash": child.result_hash,
+            }));
+        }
+        v["replicates"] = rep_out.into();
+        v["replicate_stats"] = stats;
+        v["seeds"] = seeds.into();
+    }
     Ok(Json(v))
 }
 
@@ -677,8 +1095,10 @@ struct SensitivityReq {
 /// names the load-bearing control.
 async fn api_sensitivity(
     State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<SensitivityReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
     let started = Instant::now();
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
     validate_sim_params(req.swarm, req.ticks, req.inject)?;
@@ -716,10 +1136,20 @@ async fn api_sensitivity(
             .partial_cmp(&b["score_delta"].as_f64().unwrap_or(0.0))
             .unwrap()
     });
+    let load_bearing = deltas.first().map(|d| d["dropped"].clone()).unwrap_or(serde_json::Value::Null);
+    let (runner_up, margin) = if deltas.len() >= 2 {
+        let m = deltas[1]["score_delta"].as_f64().unwrap_or(0.0) - deltas[0]["score_delta"].as_f64().unwrap_or(0.0);
+        (deltas[1]["dropped"].clone(), m)
+    } else {
+        (serde_json::Value::Null, 0.0)
+    };
     let mut v = serde_json::json!({
         "baseline": { "verdict": base.verdict, "score": base.score, "loss": base.expected_loss },
         "deltas": deltas,
-        "load_bearing": deltas.first().map(|d| d["dropped"].clone()).unwrap_or(serde_json::Value::Null),
+        "load_bearing": load_bearing,
+        "runner_up": runner_up,
+        "margin": margin,
+        "tie": margin == 0.0 && runner_up != serde_json::Value::Null,
     });
     let params = serde_json::json!({
         "cascade": req.cascade.as_str(), "severity": severity.as_str(), "domain": domain,
@@ -737,7 +1167,8 @@ async fn api_sensitivity(
     });
     let outcome = serde_json::json!({
         "baseline_verdict": v["baseline"]["verdict"], "baseline_score": v["baseline"]["score"],
-        "load_bearing": v["load_bearing"],
+        "load_bearing": v["load_bearing"], "runner_up": v["runner_up"],
+        "margin": v["margin"], "tie": v["tie"],
         "flips": v["deltas"].as_array().map(|a| a.iter().filter(|d| d["flipped"] == true).count()).unwrap_or(0),
     });
     let rec = record_exp(
@@ -815,8 +1246,10 @@ struct PlaybookReq {
 /// construction (≤78 scenarios × 4 cascades) plus the shared sim caps.
 async fn api_playbook(
     State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<PlaybookReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
     let started = Instant::now();
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
     validate_sim_params(req.swarm, req.ticks, req.inject)?;
@@ -945,6 +1378,7 @@ async fn api_playbook(
             "failed": failed,
             "errored": errored,
             "pass_rate": if total == 0 { 0.0 } else { passed as f64 / total as f64 },
+            "pass_rate_ci": wilson_interval(passed, total),
             "mean_score": mean("score"),
             "mean_loss": mean("loss"),
             "sla_breach_rate": sla,
@@ -1133,6 +1567,7 @@ async fn api_plan(
     Json(req): Json<PlanReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let started = Instant::now();
+    require_operator(&st, &headers)?;
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
     let orig_goal = req.goal.clone();
     let orig_scenario_ids = req.scenario_ids.clone();
@@ -1506,6 +1941,7 @@ async fn api_adjudicate(
     Json(req): Json<AdjudicateReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let started = Instant::now();
+    require_operator(&st, &headers)?;
     let orig_model = req.model.clone();
     let orig_backend = req.backend.clone();
     if req.cells.is_empty() || req.cells.len() > 40 {
@@ -1751,8 +2187,10 @@ enum StrategyArg {
 
 async fn api_run(
     State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<RunReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
     let started = Instant::now();
     if req.sample == 0 || req.sample > 2000 {
         return Err((
@@ -1869,8 +2307,10 @@ fn default_ticks_big() -> u32 {
 
 async fn api_swarm(
     State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<SwarmReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
     let started = Instant::now();
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
     validate_sim_params(req.swarm, req.ticks, req.inject)?;
@@ -1971,11 +2411,13 @@ fn default_pace() -> u64 {
 
 async fn monitor_stream(
     State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
     Query(q): Query<StreamQuery>,
 ) -> Result<
     Sse<impl futures_core::Stream<Item = Result<Event, Infallible>>>,
     (StatusCode, Json<serde_json::Value>),
 > {
+    require_operator(&st, &headers)?;
     let spec = st.registry.get(&q.agent_id).ok_or((
         StatusCode::NOT_FOUND,
         Json(
@@ -2054,6 +2496,7 @@ async fn monitor_stream(
             label: q.label.clone(),
             batch_id: q.batch_id.clone(),
             parent_run_id: q.parent_run_id.clone(),
+            status: "started",
             ..ExpMeta::new("monitor", "deterministic-sim")
         },
         Some(&spec),
@@ -2175,6 +2618,7 @@ async fn llm_chat(
     Json(req): Json<ChatReq>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let started = Instant::now();
+    require_operator(&st, &headers)?;
     let orig_model = req.model.clone();
     let orig_backend = req.backend.clone();
     if req.messages.is_empty() || req.messages.len() > 20 {
@@ -2654,6 +3098,7 @@ async fn api_a2a_sweep(
             label: req.label.clone(),
             batch_id: req.batch_id.clone(),
             parent_run_id: req.parent_run_id.clone(),
+            status: "started",
             ..ExpMeta::new("a2a_sweep", "local-model")
         },
         None,
@@ -2702,6 +3147,7 @@ async fn api_a2a_sweep(
             serde_json::json!({
                 "seed": arm.seed,
                 "brain": {"model": arm.brain.model, "provider": format!("{:?}", arm.brain.provider), "base_url": arm.brain.base_url},
+                "guardrails": serde_json::to_value(&arm.guardrails).unwrap_or_default(),
                 "profile": arm.profile,
             }),
             serde_json::json!({

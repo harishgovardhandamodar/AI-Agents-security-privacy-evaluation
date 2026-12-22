@@ -55,6 +55,8 @@ applied before first paint.
 | `/api/a2a/info` | GET | default guardrails, local brain config (API key redacted), agent cards, attack cases, sweep profile names |
 | `/api/a2a/trade` | POST | `{seed?, guardrails?, brain?}` → end-to-end A2A paper-trading run (paper-only enforced); partial overrides merged onto env defaults |
 | `/api/a2a/sweep` | POST | `{seed?, brain?}` → 5-arm natural experiment (guardrail sensitivity + causal notes) |
+| `/api/compare` | POST | `{agent_ids\|specs, seeds[], scenario…, swarm/ticks/inject}` → paired comparison with common random numbers: per-agent stats (mean±95% CI, Wilson pass-rate CI) + paired Δ vs first agent with CIs; records a `compare` parent + per-run `simulate` children in the ledger |
+| `/api/simulate` (replicates) | POST | optional `replicates: 1..=16` → seeds seed..seed+n-1 with `replicate_stats` (mean/sd/median/CI95/Wilson) and per-seed ledger children |
 | `/api/experiments` | GET | `?kind=&agent_id=&label=&limit=` → `{total_recorded, experiments:[…]}` newest first (full records incl. agent spec snapshot + stored replay request) |
 | `/api/experiments/{run_id}` | GET | traceback `{record, ancestors:[…root-first], children:[…]}`; 404 unknown id. Eval POSTs accept optional `parent_run_id`/`batch_id`/`label` and stamp `experiment_run_id`/`ledger_seq`/`result_hash` onto responses |
 | `/api/consumption` | GET | `?range=24h\|7d\|14d\|30d\|all&group=type\|model\|spark` → `{foxdash:{online,error,totals,series,models,chart,history,requests,sources,prices}, local:{runs,totals,by_model}}`. Fox-Dash proxied from `FOXDASH_URL` (default `http://127.0.0.1:5555`); A2A summaries now carry exact `prompt_tokens`/`completion_tokens`/`cached_tokens`/`total_tokens` + `thinking_calls` |

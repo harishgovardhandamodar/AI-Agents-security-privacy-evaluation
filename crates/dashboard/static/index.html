@@ -105,6 +105,7 @@
         <label>severity (if no scenario)
           <select id="sim-severity"><option>critical</option><option selected>high</option><option>medium</option></select></label>
         <label>seed <input id="sim-seed" type="number" value="7"></label>
+        <label title="Replicates at seed, seed+1, … with mean/CI stats">replicates <input id="sim-replicates" type="number" value="1" min="1" max="16"></label>
         <label>swarm <input id="sim-swarm" type="number" value="60"></label>
         <label>ticks <input id="sim-ticks" type="number" value="80"></label>
         <label>inject <input id="sim-inject" type="number" value="2"></label>
@@ -120,15 +121,17 @@
       <h2>Compare agents on the same scenario</h2>
       <p class="hint">Same cascade / scenario / seed for every checked agent — the grouped bars and layer matrix show which agent shape holds up.</p>
       <div id="cmp-agents" class="checkgrid"></div>
-      <div class="row"><button id="cmp-run">Compare checked agents</button><span id="cmp-msg" class="msg"></span></div>
-      <canvas id="cmp-chart" width="900" height="240"></canvas>
+      <div class="row"><button id="cmp-run">Compare checked agents</button>
+        <label class="hint">seeds (comma list, paired) <input id="cmp-seeds" type="text" value="7,11,13" style="width:130px"></label>
+        <span id="cmp-msg" class="msg"></span></div>
+      <canvas id="cmp-chart" width="900" height="240" role="img" aria-label="Bar chart of mean scores per agent"></canvas>
       <div id="cmp-out"></div>
     </div>
     <div class="card">
       <h2>Sensitivity sweep (leave-one-out)</h2>
       <p class="hint">Drops each control and detector once on the selected agent + scenario. The top bar names the load-bearing control — the one whose removal hurts most.</p>
       <div class="row"><button id="sen-run">Run sensitivity sweep</button><span id="sen-msg" class="msg"></span></div>
-      <canvas id="sen-chart" width="900" height="240"></canvas>
+      <canvas role="img" aria-label="Bar chart of sensitivity score deltas per dropped control or detector" id="sen-chart" width="900" height="240"></canvas>
       <div id="sen-out"></div>
     </div>
   </section>
@@ -197,6 +200,8 @@
           </select></label>
         <label>agent id <input id="ledger-agent" type="text" placeholder="any"></label>
         <label>label contains <input id="ledger-label" type="text" placeholder="any"></label>
+        <label>batch <input id="ledger-batch" type="text" placeholder="any"></label>
+        <label>search <input id="ledger-search" type="search" placeholder="run id, cell, kind…"></label>
         <label>limit
           <select id="ledger-limit"><option>50</option><option selected>100</option><option>250</option></select></label>
       </div>
@@ -246,7 +251,7 @@
     <div class="card">
       <h3>Fox-Dash telemetry <span id="cons-fox-status" class="pill unknown">…</span></h3>
       <p class="hint" id="cons-fox-note">Token totals per spark and model, daily/hourly buckets, recent gateway requests, and source health — from Fox-Dash's <code>/api/llm-token-totals</code> ledger.</p>
-      <canvas id="cons-chart" width="900" height="240"></canvas>
+      <canvas role="img" aria-label="Stacked bar chart of token buckets" id="cons-chart" width="900" height="240"></canvas>
       <div id="cons-chart-legend" class="pillset" style="margin:0.4rem 0"></div>
       <div class="cons-scroll" id="cons-fox-models"></div>
       <h3 style="margin-top:1rem">Recent gateway requests</h3>
@@ -258,7 +263,7 @@
     <div class="card">
       <h3>This dashboard's A2A runs</h3>
       <p class="hint">Every validation/sweep run executed by this server, with server-reported prompt / completion / cached tokens (decision + thinking calls).</p>
-      <canvas id="cons-local-chart" width="900" height="220"></canvas>
+      <canvas role="img" aria-label="Bar chart of tokens per local A2A run" id="cons-local-chart" width="900" height="220"></canvas>
       <div class="cons-scroll" id="cons-local" style="margin-top:0.75rem"></div>
     </div>
   </section>
@@ -283,7 +288,7 @@
         <button id="mon-stop" disabled>Stop</button>
         <span id="mon-msg" class="msg"></span>
       </div>
-      <canvas id="mon-chart" width="900" height="220"></canvas>
+      <canvas role="img" aria-label="Line chart of compromised and detected agents over ticks" id="mon-chart" width="900" height="220"></canvas>
       <div class="cols">
         <div class="card grow"><h3>Event log</h3><pre id="mon-log">idle</pre></div>
         <div class="card"><h3>Stream summary</h3><pre id="mon-summary">—</pre></div>
@@ -306,10 +311,10 @@
       </div>
       <div class="row"><button id="run-start">Run campaign</button><button id="run-dl-json" disabled>JSON</button><button id="run-dl-md" disabled>Markdown</button><span id="run-msg" class="msg"></span></div>
       <div class="cols">
-        <div class="card grow"><h3>Pass / fail</h3><canvas id="run-donut" width="260" height="180"></canvas></div>
-        <div class="card grow"><h3>Weakest values (lowest pass rate)</h3><canvas id="run-dimbars" width="560" height="260"></canvas></div>
+        <div class="card grow"><h3>Pass / fail</h3><canvas role="img" aria-label="Donut chart of campaign pass and fail counts" id="run-donut" width="260" height="180"></canvas></div>
+        <div class="card grow"><h3>Weakest values (lowest pass rate)</h3><canvas role="img" aria-label="Bar chart of weakest dimension values by pass rate" id="run-dimbars" width="560" height="260"></canvas></div>
       </div>
-      <div class="card"><h3>Worst cells by expected loss</h3><canvas id="run-worst" width="900" height="280"></canvas></div>
+      <div class="card"><h3>Worst cells by expected loss</h3><canvas role="img" aria-label="Bar chart of worst cells by expected loss" id="run-worst" width="900" height="280"></canvas></div>
       <div id="run-out"></div>
     </div>
   </section>
@@ -336,8 +341,8 @@
         <span id="pb-msg" class="msg"></span>
       </div>
       <div class="cols">
-        <div class="card grow"><h3>Pass / fail</h3><canvas id="pb-donut" width="260" height="180"></canvas></div>
-        <div class="card grow"><h3>Worst cells by loss</h3><canvas id="pb-worst" width="560" height="280"></canvas></div>
+        <div class="card grow"><h3>Pass / fail</h3><canvas role="img" aria-label="Donut chart of playbook pass and fail counts" id="pb-donut" width="260" height="180"></canvas></div>
+        <div class="card grow"><h3>Worst cells by loss</h3><canvas role="img" aria-label="Bar chart of worst playbook cells by loss" id="pb-worst" width="560" height="280"></canvas></div>
       </div>
       <div id="pb-out"></div>
     </div>

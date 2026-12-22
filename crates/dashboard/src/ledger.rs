@@ -82,6 +82,112 @@ pub struct ExperimentRecord {
     /// Where the inputs came from: catalog, agent-registry, request-spec, ledger…
     #[serde(default)]
     pub sources: Vec<String>,
+    /// Lifecycle: "started" (parent entries for streams/sweeps) | "completed".
+    #[serde(default = "default_status")]
+    pub status: String,
+    /// Content hash of the catalog snapshot at run time (counts + scenario ids).
+    #[serde(default)]
+    pub catalog_hash: String,
+    /// Engine/code version stamp for replay-drift attribution.
+    #[serde(default)]
+    pub engine_version: String,
+}
+
+fn default_status() -> String {
+    "completed".into()
+}
+
+/// Filter set for ledger queries (all fields optional, AND-combined).
+#[derive(Debug, Clone, Default)]
+pub struct LedgerFilter {
+    pub kind: Option<String>,
+    pub agent_id: Option<String>,
+    pub label: Option<String>,
+    pub batch_id: Option<String>,
+    pub cell_id: Option<String>,
+    pub seed: Option<u64>,
+    pub engine: Option<String>,
+    pub model: Option<String>,
+    pub status: Option<String>,
+    pub since_ms: Option<u128>,
+    pub until_ms: Option<u128>,
+    /// Case-insensitive substring over run_id/kind/agent/cell/label.
+    pub search: Option<String>,
+}
+
+impl LedgerFilter {
+    fn matches(&self, r: &ExperimentRecord) -> bool {
+        if let Some(k) = &self.kind {
+            if &r.kind != k {
+                return false;
+            }
+        }
+        if let Some(a) = &self.agent_id {
+            if r.agent_id.as_deref() != Some(a.as_str()) {
+                return false;
+            }
+        }
+        if let Some(l) = &self.label {
+            if !r.label.as_deref().map(|x| x.contains(l.as_str())).unwrap_or(false) {
+                return false;
+            }
+        }
+        if let Some(b) = &self.batch_id {
+            if r.batch_id.as_deref() != Some(b.as_str()) {
+                return false;
+            }
+        }
+        if let Some(c) = &self.cell_id {
+            if r.cell_id.as_deref() != Some(c.as_str()) {
+                return false;
+            }
+        }
+        if let Some(s) = self.seed {
+            if r.seed != Some(s) {
+                return false;
+            }
+        }
+        if let Some(e) = &self.engine {
+            if &r.engine != e {
+                return false;
+            }
+        }
+        if let Some(m) = &self.model {
+            if r.model.as_deref() != Some(m.as_str()) {
+                return false;
+            }
+        }
+        if let Some(s) = &self.status {
+            if &r.status != s {
+                return false;
+            }
+        }
+        if let Some(since) = self.since_ms {
+            if r.ts_ms < since {
+                return false;
+            }
+        }
+        if let Some(until) = self.until_ms {
+            if r.ts_ms > until {
+                return false;
+            }
+        }
+        if let Some(q) = &self.search {
+            let hay = format!(
+                "{} {} {} {} {}",
+                r.run_id,
+                r.kind,
+                r.agent_id.clone().unwrap_or_default(),
+                r.cell_id.clone().unwrap_or_default(),
+                r.label.clone().unwrap_or_default()
+            )
+            .to_lowercase();
+            if !hay.contains(&q.to_lowercase()) {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 pub struct Ledger {
@@ -107,9 +213,11 @@ impl Ledger {
     }
 
     /// Assign seq/run_id, persist (best effort), and return the stored record.
+    /// Seq derives from the MAX existing seq (not the record count), so a
+    /// skipped corrupt line on reload can never cause a seq collision.
     pub fn append(&self, mut rec: ExperimentRecord) -> ExperimentRecord {
         let mut guard = self.records.lock().unwrap_or_else(|p| p.into_inner());
-        rec.seq = guard.len() as u64 + 1;
+        rec.seq = guard.iter().map(|r| r.seq).max().unwrap_or(0) + 1;
         rec.run_id = format!("led-{}-{}", rec.seq, &rec.input_hash[..6.min(rec.input_hash.len())]);
         self.persist(&rec);
         guard.push(rec.clone());
@@ -125,6 +233,8 @@ impl Ledger {
             Ok(mut f) => {
                 if let Err(e) = writeln!(f, "{}", serde_json::to_string(rec).unwrap_or_default()) {
                     eprintln!("experiment ledger write failed ({}): {e}", self.path.display());
+                } else if let Err(e) = f.sync_all() {
+                    eprintln!("experiment ledger fsync failed ({}): {e}", self.path.display());
                 }
             }
             Err(e) => eprintln!("experiment ledger open failed ({}): {e}", self.path.display()),
@@ -135,8 +245,8 @@ impl Ledger {
         self.records.lock().map(|g| g.len()).unwrap_or(0)
     }
 
-    /// Newest-first list with optional kind / agent / label filters.
-    pub fn list(&self, kind: Option<&str>, agent_id: Option<&str>, label: Option<&str>, limit: usize) -> Vec<ExperimentRecord> {
+    /// Newest-first list matching the filter (at most `limit` records).
+    pub fn list(&self, filter: &LedgerFilter, limit: usize) -> Vec<ExperimentRecord> {
         let guard = match self.records.lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
@@ -144,12 +254,19 @@ impl Ledger {
         guard
             .iter()
             .rev()
-            .filter(|r| kind.map(|k| r.kind == k).unwrap_or(true))
-            .filter(|r| agent_id.map(|a| r.agent_id.as_deref() == Some(a)).unwrap_or(true))
-            .filter(|r| label.map(|l| r.label.as_deref().map(|x| x.contains(l)).unwrap_or(false)).unwrap_or(true))
+            .filter(|r| filter.matches(r))
             .take(limit)
             .cloned()
             .collect()
+    }
+
+    /// Number of records matching the filter (before limit).
+    pub fn count(&self, filter: &LedgerFilter) -> usize {
+        let guard = match self.records.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        guard.iter().filter(|r| filter.matches(r)).count()
     }
 
     pub fn get(&self, run_id: &str) -> Option<ExperimentRecord> {
@@ -223,6 +340,9 @@ mod tests {
             outcome: serde_json::json!({"verdict": "pass"}),
             duration_ms: 3,
             sources: vec!["catalog".into()],
+            status: "completed".into(),
+            catalog_hash: "cat-hash".into(),
+            engine_version: "test".into(),
         }
     }
 

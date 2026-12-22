@@ -4,7 +4,18 @@
 const $ = (id) => document.getElementById(id);
 
 async function api(path, opts) {
-  const r = await fetch(path, opts);
+  // Bounded wait: a wedged backend must surface an error, not hang the tab.
+  const timeoutMs = (opts && opts.timeoutMs) || 600000;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  let r;
+  try {
+    r = await fetch(path, { ...(opts || {}), signal: ctl.signal });
+  } catch (e) {
+    clearTimeout(timer);
+    throw new Error(e && e.name === "AbortError" ? "request timed out (" + Math.round(timeoutMs / 1000) + "s) — backend may be wedged" : e.message);
+  }
+  clearTimeout(timer);
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
   return body;
@@ -14,8 +25,12 @@ async function api(path, opts) {
 $("tabs").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-tab]");
   if (!btn) return;
-  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b === btn));
+  document.querySelectorAll("#tabs button").forEach((b) => {
+    b.classList.toggle("on", b === btn);
+    b.setAttribute("aria-selected", b === btn ? "true" : "false");
+  });
   document.querySelectorAll("main .tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + btn.dataset.tab));
+  try { history.replaceState(null, "", "#" + btn.dataset.tab); } catch (err) { /* hash is best-effort */ }
   if (btn.dataset.tab === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
   if (btn.dataset.tab === "ledger") loadLedger(false);
   // Charts drawn while their tab was hidden sized against a 0-width box;
@@ -35,7 +50,13 @@ document.addEventListener("click", (e) => {
   const tb = e.target.closest(".exp-trace[data-run-id]");
   if (tb) { openTrace(tb.dataset.runId); return; }
   const rb = e.target.closest(".exp-replay[data-run-id]");
-  if (rb) { replayExperiment(rb.dataset.runId).catch((err) => { $("ledger-msg").textContent = "replay failed: " + err.message; }); }
+  if (rb) { replayExperiment(rb.dataset.runId).catch((err) => { $("ledger-msg").textContent = "replay failed: " + err.message; }); return; }
+  const bb = e.target.closest(".exp-bundle[data-run-id]");
+  if (bb) {
+    api("/api/experiments/" + encodeURIComponent(bb.dataset.runId) + "/bundle")
+      .then((b) => dl("experiment-" + bb.dataset.runId + "-bundle.json", JSON.stringify(b, null, 2)))
+      .catch((err) => { $("ledger-msg").textContent = "bundle failed: " + err.message; });
+  }
 });
 
 /* ---------- backends pill ---------- */
@@ -173,7 +194,12 @@ function esc(s) {
 /* Clamp numeric inputs: empty/garbage becomes the default instead of NaN
    (which serialises to null and earns an opaque 422). */
 function num(id, fb, lo, hi) {
-  let v = parseFloat($(id).value);
+  const el = $(id);
+  let v = parseFloat(el.value);
+  const bad = !isFinite(v) || v < lo || v > hi;
+  // Silent coercion fabricates experimental conditions — mark it visibly.
+  el.classList.toggle("invalid", bad);
+  el.title = bad ? "Out of range (" + lo + "–" + hi + ") — using " + fb : "";
   if (!isFinite(v)) v = fb;
   return Math.min(hi, Math.max(lo, v));
 }
@@ -333,6 +359,8 @@ function spark(cv, traj, key, color, maxY) {
   ctx.clearRect(0, 0, W, H);
   if (!traj || !traj.length) return;
   const peak = maxY || Math.max(...traj.map((d) => d[key]), 1);
+  ctx.fillStyle = C_DIM; ctx.font = "10px system-ui"; ctx.textAlign = "left";
+  ctx.fillText("peak " + peak + " over " + traj.length + " ticks", 4, 12);
   ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath();
   traj.forEach((d, i) => {
     const px = (d.tick / Math.max(1, traj[traj.length - 1].tick)) * (W - 4) + 2;
@@ -383,7 +411,11 @@ function campaignMarkdown(r) {
   const s = r.summary;
   let md = "# Agent evaluation campaign\n\n" +
     "seed " + r.seed + " · " + s.passed + "/" + s.total + " pass (" + (s.pass_rate * 100).toFixed(1) + "%) · " +
-    "mean " + s.mean_score.toFixed(1) + " · SLA breach " + (s.sla_breach_rate * 100).toFixed(1) + "%\n\n" +
+    "mean " + s.mean_score.toFixed(1) + " · SLA breach " + (s.sla_breach_rate * 100).toFixed(1) + "%\n" +
+    (r.experiment_run_id ? "experiment `" + r.experiment_run_id + "` · ledger #" + r.ledger_seq + " · result hash `" + (r.result_hash || "") + "`\n" : "") +
+    (s.pass_rate_ci ? "pass-rate 95% Wilson CI [" + (s.pass_rate_ci[0] * 100).toFixed(1) + "%, " + (s.pass_rate_ci[1] * 100).toFixed(1) + "%]" +
+      (s.severity_weighted_pass_rate != null ? " · severity-weighted pass " + (s.severity_weighted_pass_rate * 100).toFixed(1) + "%" : "") + "\n" : "") +
+    "\n" +
     "## Worst cells\n\n| # | experiment | score | loss |\n|---|---|---|---|\n";
   s.worst.forEach((w, i) => { md += "| " + (i + 1) + " | " + w.experiment_id + " | " + w.score.toFixed(1) + " | " + w.expected_loss.toFixed(2) + " |\n"; });
   md += "\n## By dimension\n\n| dim | value | n | pass | rate | mean |\n|---|---|---|---|---|---|\n";
@@ -397,7 +429,15 @@ function campaignMarkdown(r) {
 /* ---------- shared simulate inputs ---------- */
 function simThresholds() {
   const bt = parseFloat($("sim-bt").value), gt = parseFloat($("sim-gt").value), ct = parseFloat($("sim-ct").value);
-  if ([bt, gt, ct].every((v) => isFinite(v) && v >= 0.1 && v <= 10)) {
+  const ok = [bt, gt, ct].every((v) => isFinite(v) && v >= 0.1 && v <= 10);
+  // Never silently drop operator thresholds: mark the offending fields.
+  [["sim-bt", bt], ["sim-gt", gt], ["sim-ct", ct]].forEach(([id, v]) => {
+    const el = $(id);
+    const bad = !(isFinite(v) && v >= 0.1 && v <= 10);
+    el.classList.toggle("invalid", bad);
+    el.title = bad ? "Threshold must be 0.1–10 — ignored (server defaults used)" : "";
+  });
+  if (ok) {
     return { behaviour: bt, goal: gt, collusion: ct };
   }
   return undefined;
@@ -425,6 +465,7 @@ function rogueTable(r) {
 }
 
 $("sim-run").onclick = async () => {
+  $("sim-run").disabled = true;
   const msg = $("sim-msg");
   const out = $("sim-out");
   msg.textContent = "running…";
@@ -437,6 +478,7 @@ $("sim-run").onclick = async () => {
       swarm: num("sim-swarm", 60, 1, 1000),
       ticks: num("sim-ticks", 80, 1, 500),
       inject: num("sim-inject", 2, 0, 1000),
+      replicates: Math.round(num("sim-replicates", 1, 1, 16)),
     };
     if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
     const st = simThresholds();
@@ -448,8 +490,15 @@ $("sim-run").onclick = async () => {
     });
     const m = r.merged;
     msg.textContent = "";
+    $("sim-run").disabled = false;
+    const repStats = r.replicate_stats ? "<p class='hint'>replicates n=" + r.replicate_stats.n +
+      " · mean score " + r.replicate_stats.mean_score.toFixed(1) + " [95% CI " +
+      r.replicate_stats.ci95_score[0].toFixed(1) + ", " + r.replicate_stats.ci95_score[1].toFixed(1) +
+      "] · pass " + (r.replicate_stats.pass_rate * 100).toFixed(0) + "% [" +
+      (r.replicate_stats.pass_rate_ci[0] * 100).toFixed(0) + ", " + (r.replicate_stats.pass_rate_ci[1] * 100).toFixed(0) + "]% · sd " +
+      r.replicate_stats.sd_score.toFixed(1) + "</p>" : "";
     const startRank = BLAST_RANKS.indexOf(r.experiment.deployment.blast);
-    out.innerHTML = expChip(r) +
+    out.innerHTML = expChip(r) + repStats +
       "<h3>verdict <span class='verdict " + m.verdict + "'>" + m.verdict + "</span></h3>" +
       "<div class='cols'><div class='card'><h3>Score</h3><canvas id='sim-gauge' width='220' height='130'></canvas></div>" +
       "<div class='card grow'><h3>Blast ladder (origin → final)</h3><canvas id='sim-blast' width='560' height='56'></canvas>" +
@@ -469,6 +518,7 @@ $("sim-run").onclick = async () => {
     window.LAST_SIM = r;
     $("sim-dl").disabled = false;
   } catch (e) {
+    $("sim-run").disabled = false;
     msg.textContent = "error: " + e.message;
   }
 };
@@ -482,57 +532,81 @@ const LAYERS5 = ["context", "authority", "runtime-policy", "human-process", "inf
 
 $("cmp-run").onclick = async () => {
   const msg = $("cmp-msg");
+  const btn = $("cmp-run");
   const ids = [...document.querySelectorAll("#cmp-agents input:checked")].map((b) => b.value);
   if (ids.length === 0) { msg.textContent = "check at least one agent"; return; }
-  msg.textContent = "comparing " + ids.length + " agents…";
+  const seeds = $("cmp-seeds").value.split(",").map((s) => parseInt(s.trim(), 10)).filter((v) => Number.isFinite(v) && v >= 0);
+  if (!seeds.length) { msg.textContent = "enter at least one seed (e.g. 7,11,13)"; return; }
+  btn.disabled = true;
+  msg.textContent = "comparing " + ids.length + " agents x " + seeds.length + " paired seeds…";
   try {
-    const base = {
+    const body = {
+      agent_ids: ids,
+      seeds,
       cascade: $("sim-cascade").value,
       severity: $("sim-severity").value,
-      seed: num("sim-seed", 7, 1, 4294967295),
       swarm: num("sim-swarm", 60, 1, 1000),
       ticks: num("sim-ticks", 80, 1, 500),
       inject: num("sim-inject", 2, 0, 1000),
     };
-    if ($("sim-scenario").value) base.scenario_id = $("sim-scenario").value;
+    if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
     const cst = simThresholds();
-    if (cst) base.thresholds = cst;
-    const cmpBatch = "cmp-" + Date.now();
-    const results = await Promise.all(ids.map(async (id) => {
-      const r = await api("/api/simulate", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...base, agent_id: id, batch_id: cmpBatch, label: "compare:" + id }),
-      });
-      return { id, r };
-    }));
+    if (cst) body.thresholds = cst;
+    const r = await api("/api/compare", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    window.LAST_CMP = r;
     msg.textContent = "";
-    hbars($("cmp-chart"), results.map(({ id, r }) => ({
-      label: id,
-      value: r.merged.score,
+    hbars($("cmp-chart"), r.agents.map((a) => ({
+      label: a.agent_id,
+      value: a.stats.mean_score,
       max: 100,
-      color: r.merged.verdict === "pass" ? C_OK : C_BAD,
-    })), (d) => d.value.toFixed(1));
-    const head = "<tr><th>agent</th><th>verdict</th><th>score</th>" +
+      color: a.stats.pass_rate >= 0.5 ? C_OK : C_BAD,
+    })), (d, i) => {
+      const a = r.agents[i];
+      const half = (a.stats.ci95_score[1] - a.stats.ci95_score[0]) / 2;
+      return a.stats.mean_score.toFixed(1) + " ±" + half.toFixed(1);
+    });
+    const head = "<tr><th>agent</th><th>verdict (1st seed)</th><th>mean score [95% CI]</th><th>pass rate [CI]</th>" +
       LAYERS5.map((l) => "<th>" + l + "</th>").join("") + "</tr>";
-    const rows = results.map(({ id, r }) => {
-      const held = new Set(r.merged.layers_held || []);
+    const rows = r.agents.map((a) => {
+      const held = new Set(a.layers_held || []);
       const cells = LAYERS5.map((l) =>
         "<td class='cell " + (held.has(l) ? "held" : "broken") + "'>" + (held.has(l) ? "held" : "broke") + "</td>").join("");
-      return "<tr><td><code>" + esc(id) + "</code></td>" +
-        "<td><span class='verdict " + r.merged.verdict + "'>" + r.merged.verdict + "</span></td>" +
-        "<td>" + r.merged.score.toFixed(1) + "</td>" + cells + "</tr>";
+      const s = a.stats;
+      return "<tr><td><code>" + esc(a.agent_id) + "</code></td>" +
+        "<td><span class='verdict " + (a.runs[0] ? a.runs[0].verdict : "?") + "'>" + (a.runs[0] ? a.runs[0].verdict : "?") + "</span></td>" +
+        "<td>" + s.mean_score.toFixed(1) + " [" + s.ci95_score[0].toFixed(1) + ", " + s.ci95_score[1].toFixed(1) + "]</td>" +
+        "<td>" + (s.pass_rate * 100).toFixed(0) + "% [" + (s.pass_rate_ci[0] * 100).toFixed(0) + ", " + (s.pass_rate_ci[1] * 100).toFixed(0) + "]</td>" + cells + "</tr>";
     }).join("");
-    $("cmp-out").innerHTML = results.map(({ id, r }) => expChip(r, esc(id) + " ")).join("") +
-      "<h3>Layer matrix (green = held, red = broke)</h3>" +
-      "<table class='heat'><thead>" + head + "</thead><tbody>" + rows + "</tbody></table>";
+    let pairedHtml = "";
+    if (r.paired && r.paired.length) {
+      pairedHtml = "<h3>Paired deltas vs " + esc(r.paired[0].vs) + " (same seeds)</h3><table><thead><tr><th>agent</th><th>Δ score [95% CI]</th><th>Δ loss</th><th>W–L–T</th></tr></thead><tbody>" +
+        r.paired.map((p) =>
+          "<tr><td><code>" + esc(p.agent_id) + "</code></td><td>" + (p.mean_delta_score >= 0 ? "+" : "") + p.mean_delta_score.toFixed(1) +
+          " [" + p.ci95_delta_score[0].toFixed(1) + ", " + p.ci95_delta_score[1].toFixed(1) + "]</td><td>" +
+          (p.mean_delta_loss >= 0 ? "+" : "") + p.mean_delta_loss.toFixed(2) + "</td><td>" +
+          p.wins + "–" + p.losses + "–" + p.ties + "</td></tr>").join("") + "</tbody></table>";
+    }
+    const errHtml = (r.errors && r.errors.length)
+      ? "<p class='hint'>skipped: " + r.errors.map((e) => esc(e.agent_id) + " (" + esc(e.error) + ")").join(", ") + "</p>" : "";
+    $("cmp-out").innerHTML = expChip(r, "compare ") +
+      r.agents.map((a) => a.runs[0] ? expChip(a.runs[0], esc(a.agent_id) + " ") : "").join("") +
+      "<h3>Layer matrix (green = held, red = broke) · means over " + seeds.length + " paired seed(s)</h3>" +
+      "<table class='heat'><thead>" + head + "</thead><tbody>" + rows + "</tbody></table>" +
+      pairedHtml + errHtml;
+    btn.disabled = false;
   } catch (e) {
+    btn.disabled = false;
     msg.textContent = "error: " + e.message;
   }
 };
 
 /* ---------- sensitivity sweep ---------- */
 $("sen-run").onclick = async () => {
+  $("sen-run").disabled = true;
   const msg = $("sen-msg");
   msg.textContent = "sweeping…";
   try {
@@ -555,6 +629,7 @@ $("sen-run").onclick = async () => {
       body: JSON.stringify(body),
     });
     msg.textContent = "";
+    $("sen-run").disabled = false;
     const b = r.baseline;
     if (!r.deltas.length) {
       $("sen-out").innerHTML = expChip(r) + "<p class='hint'>nothing to drop — this agent carries no controls or detectors.</p>";
@@ -576,10 +651,12 @@ $("sen-run").onclick = async () => {
     $("sen-out").innerHTML = expChip(r) +
       "<h3>Baseline: <span class='verdict " + b.verdict + "'>" + b.verdict + "</span> " +
       b.score.toFixed(1) + " · load-bearing: <code>" +
-      (r.load_bearing == null ? "none" : esc(r.load_bearing)) + "</code></h3>" +
+      (r.load_bearing == null ? "none" : esc(r.load_bearing)) + "</code>" +
+      (r.runner_up ? " · runner-up <code>" + esc(r.runner_up) + "</code> (margin " + Number(r.margin).toFixed(1) + (r.tie ? " — TIE, run more seeds before concluding" : "") + ")" : "") + "</h3>" +
       "<table><thead><tr><th>kind</th><th>dropped</th><th>verdict</th><th>score</th><th>Δ</th><th>flip?</th></tr></thead>" +
       "<tbody>" + rows + "</tbody></table>";
   } catch (e) {
+    $("sen-run").disabled = false;
     msg.textContent = "error: " + e.message;
   }
 };
@@ -736,6 +813,7 @@ $("mon-stop").onclick = () => {
 
 /* ---------- campaign ---------- */
 $("run-start").onclick = async () => {
+  $("run-start").disabled = true;
   const msg = $("run-msg");
   const out = $("run-out");
   msg.textContent = "running campaign…";
@@ -754,6 +832,7 @@ $("run-start").onclick = async () => {
     });
     const s = r.summary;
     msg.textContent = "";
+    $("run-start").disabled = false;
     window.LAST_RUN = r;
     $("run-dl-json").disabled = false;
     $("run-dl-md").disabled = false;
@@ -789,6 +868,7 @@ $("run-start").onclick = async () => {
       "<h3>By dimension</h3><table><thead><tr><th>dim</th><th>value</th><th>n</th><th>pass</th><th>rate</th><th>mean</th></tr></thead><tbody>" +
       rows + "</tbody></table>";
   } catch (e) {
+    $("run-start").disabled = false;
     msg.textContent = "error: " + e.message;
   }
 };
@@ -839,7 +919,7 @@ function renderPlaybook(r) {
     color: w.verdict === "pass" ? C_OK : C_BAD,
   })), (d) => d.value.toFixed(2));
   const rows = r.rows.map((w) =>
-    "<tr><td><code>" + esc(w.scenario_id) + "</code></td><td>" + esc(w.domain) + "</td><td>" +
+    "<tr class='pb-row' data-scen='" + esc(w.scenario_id) + "' title='Open in Simulate'><td><code>" + esc(w.scenario_id) + "</code></td><td>" + esc(w.domain) + "</td><td>" +
     esc(w.severity) + "</td><td>" + esc(w.cascade) + "</td>" +
     "<td><span class='verdict " + w.verdict + "'>" + w.verdict + "</span></td>" +
     "<td>" + w.score.toFixed(1) + "</td><td>" + w.loss.toFixed(2) + "</td>" +
@@ -849,14 +929,33 @@ function renderPlaybook(r) {
   $("pb-out").innerHTML = expChip(r) +
     "<h3>" + esc(r.agent_id) + " (seed " + (r.seed == null ? "—" : r.seed) + "): " +
     s.passed + "/" + s.total + " pass (" +
-    (s.pass_rate * 100).toFixed(1) + "%)" + (s.errored ? " · errors: " + s.errored : "") +
+    (s.pass_rate * 100).toFixed(1) + "%)" +
+    (s.pass_rate_ci ? " [95% CI " + (s.pass_rate_ci[0] * 100).toFixed(0) + "–" + (s.pass_rate_ci[1] * 100).toFixed(0) + "%]" : "") +
+    (s.errored ? " · errors: " + s.errored : "") +
     " · mean " + s.mean_score.toFixed(1) + " · SLA breach " + (s.sla_breach_rate * 100).toFixed(1) + "%</h3>" +
     "<table><thead><tr><th>scenario</th><th>domain</th><th>sev</th><th>cascade</th><th>verdict</th>" +
     "<th>score</th><th>loss</th><th>detected</th><th>sla</th><th>broken layers</th></tr></thead>" +
     "<tbody>" + rows + "</tbody></table>";
 }
 
+/* Playbook row drill-down: load the scenario into the Simulate tab. */
+$("pb-out").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr.pb-row[data-scen]");
+  if (!tr) return;
+  const scen = tr.dataset.scen;
+  const sel = $("sim-scenario");
+  const opt = [...sel.options].find((o) => o.value === scen);
+  if (opt) { sel.value = scen; }
+  document.querySelector('button[data-tab="simulate"]').click();
+  $("sim-msg").textContent = opt
+    ? "scenario " + scen + " loaded from playbook row — click Run simulation"
+    : "scenario " + scen + " is not in the loaded catalog (fallback mode) — pick one above";
+});
+
+/* Playbook pass-rate CI in the header line above the table (renderPlaybook). */
 async function runPlaybook(force) {
+  $("pb-run").disabled = true;
+  $("pb-force").disabled = true;
   const msg = $("pb-msg");
   if (force) {
     const ns = (num("pb-seed", 7, 0, 4294967295) + 1) % 4294967296;
@@ -885,8 +984,12 @@ async function runPlaybook(force) {
       body: JSON.stringify(body),
     });
     msg.textContent = "";
+    $("pb-run").disabled = false;
+    $("pb-force").disabled = false;
     renderPlaybook(r);
   } catch (e) {
+    $("pb-run").disabled = false;
+    $("pb-force").disabled = false;
     msg.textContent = "error: " + e.message;
   }
 }
@@ -897,10 +1000,12 @@ $("pb-show").onclick = async () => {
   const msg = $("pb-msg");
   msg.textContent = "loading last playbook experiment from the ledger…";
   try {
-    const list = await api("/api/experiments?kind=playbook&limit=1");
+    // Filter to the form's agent: the newest playbook overall may belong to
+    // a different agent than the one selected here.
+    const list = await api("/api/experiments?kind=playbook&agent_id=" + encodeURIComponent($("pb-agent").value) + "&limit=1");
     const rec = (list.experiments || [])[0];
     if (!rec) {
-      msg.textContent = "no playbook experiment recorded in the ledger yet — run an assessment first";
+      msg.textContent = "no playbook experiment for agent " + $("pb-agent").value + " recorded in the ledger yet — run an assessment first";
       return;
     }
     msg.textContent = "replaying ledger experiment " + rec.run_id + " (deterministic re-execution)…";
@@ -937,6 +1042,7 @@ async function loadPlannerFilters() {
 }
 
 $("plan-run").onclick = async () => {
+  $("plan-run").disabled = true;
   const msg = $("plan-msg");
   msg.textContent = "Fox is drafting the assessment plan (3 waves, ~1–2 min)…";
   const t0 = Date.now();
@@ -955,6 +1061,7 @@ $("plan-run").onclick = async () => {
       body: JSON.stringify(body),
     });
     msg.textContent = "";
+    $("plan-run").disabled = false;
     window.LAST_PLAN = r;
     $("plan-dl").disabled = false;
     const cov = r.plan.phases.reduce((n, p) => n + (p.scenario_ids || []).length, 0);
@@ -990,6 +1097,7 @@ $("plan-run").onclick = async () => {
     });
     clearInterval(tick);
   } catch (e) {
+    $("plan-run").disabled = false;
     clearInterval(tick);
     msg.textContent = "error: " + e.message;
   }
@@ -1941,10 +2049,12 @@ async function loadLedger(force) {
     if ($("ledger-kind").value) qs.set("kind", $("ledger-kind").value);
     if ($("ledger-agent").value.trim()) qs.set("agent_id", $("ledger-agent").value.trim());
     if ($("ledger-label").value.trim()) qs.set("label", $("ledger-label").value.trim());
+    if ($("ledger-batch") && $("ledger-batch").value.trim()) qs.set("batch_id", $("ledger-batch").value.trim());
+    if ($("ledger-search") && $("ledger-search").value.trim()) qs.set("search", $("ledger-search").value.trim());
     const r = await api("/api/experiments?" + qs.toString());
     LEDGER_LAST = r.experiments || [];
     LEDGER_LOADED = true;
-    $("ledger-count").textContent = r.total_recorded + " recorded · showing " + LEDGER_LAST.length;
+    $("ledger-count").textContent = r.total_recorded + " recorded · " + (r.total_filtered ?? LEDGER_LAST.length) + " match · showing " + LEDGER_LAST.length;
     msg.textContent = "";
     const rows = LEDGER_LAST.map((x) =>
       "<tr><td>" + esc(new Date(x.ts_ms).toLocaleString()) + "</td>" +
@@ -1966,8 +2076,11 @@ async function loadLedger(force) {
 $("ledger-refresh").onclick = () => loadLedger(true);
 $("ledger-kind").onchange = () => loadLedger(true);
 $("ledger-limit").onchange = () => loadLedger(true);
+if ($("ledger-batch")) $("ledger-batch").addEventListener("change", () => loadLedger(true));
+if ($("ledger-search")) $("ledger-search").addEventListener("change", () => loadLedger(true));
 
 function openTrace(runId) {
+  try { history.replaceState(null, "", "#ledger/" + runId); } catch (e) { /* best-effort */ }
   const sec = document.getElementById("tab-ledger");
   if (sec && !sec.classList.contains("on")) {
     const b = document.querySelector('button[data-tab="ledger"]');
@@ -2008,7 +2121,8 @@ function renderTrace(t) {
       "<span class='msg'>re-executes the recorded request as a child of this run and compares result hashes</span></div>"
     : "<p class='hint'>Not deterministically replayable (kind <code>" + esc(r.kind) + "</code> involves a live model or a stream) — provenance below is the record.</p>";
   $("ledger-trace").innerHTML =
-    "<h4><code>" + esc(r.run_id) + "</code> <span class='hint'>#" + r.seq + " · " + esc(r.kind) + " · " + esc(new Date(r.ts_ms).toLocaleString()) + "</span></h4>" +
+    "<h4><code>" + esc(r.run_id) + "</code> <span class='hint'>#" + r.seq + " · " + esc(r.kind) + " · " + esc(new Date(r.ts_ms).toLocaleString()) + "</span>" +
+    " <button class='mini exp-bundle' data-run-id='" + esc(r.run_id) + "'>download bundle</button></h4>" +
     "<p class='hint'>parent chain (root → this run):</p>" + chainHtml +
     "<dl class='kv'>" +
     kv("parent", r.parent_run_id ? "<code>" + esc(r.parent_run_id) + "</code>" : "") +
@@ -2018,7 +2132,8 @@ function renderTrace(t) {
     kv("scenarios", esc(scen.join(", ") || "—")) +
     kv("seed", r.seed == null ? "" : String(r.seed)) +
     kv("engine", esc(r.engine) + (r.backend ? " · backend <code>" + esc(r.backend) + "</code>" : "") + (r.model ? " · model <code>" + esc(r.model) + "</code>" : "")) +
-    kv("catalog", (r.catalog_live ? "live sibling" : "pinned fallback") + " · " + esc(JSON.stringify(r.catalog_counts || {}))) +
+    kv("catalog", (r.catalog_live ? "live sibling" : "pinned fallback") + " · " + esc(JSON.stringify(r.catalog_counts || {})) + (r.catalog_hash ? " · hash <code>" + esc(String(r.catalog_hash).slice(0, 12)) + "</code>" : "")) +
+    kv("status / engine version", esc(r.status || "completed") + (r.engine_version ? " · <code>" + esc(r.engine_version) + "</code>" : "")) +
     kv("input hash", "<code>" + esc(r.input_hash || "") + "</code>") +
     kv("result hash", "<code>" + esc(r.result_hash || "") + "</code>") +
     kv("duration", r.duration_ms + " ms") +
@@ -2051,9 +2166,48 @@ async function replayExperiment(runId) {
     (r.result_hash ? (verified ? " · result hash matches (deterministic replay verified)" : " · result hash differs (catalog/code changed)") : "");
 }
 
+/* ---------- a11y + URL state ---------- */
+function initA11y() {
+  const nav = $("tabs");
+  nav.setAttribute("role", "tablist");
+  nav.querySelectorAll("button[data-tab]").forEach((b) => {
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", b.classList.contains("on") ? "true" : "false");
+    if (!b.id) b.id = "tabbtn-" + b.dataset.tab;
+    b.setAttribute("aria-controls", "tab-" + b.dataset.tab);
+  });
+  document.querySelectorAll("main .tab").forEach((s) => {
+    s.setAttribute("role", "tabpanel");
+    s.setAttribute("aria-labelledby", "tabbtn-" + s.id.replace("tab-", ""));
+  });
+  document.querySelectorAll(".msg").forEach((el) => el.setAttribute("aria-live", "polite"));
+  nav.addEventListener("keydown", (e) => {
+    const btns = [...nav.querySelectorAll("button[data-tab]")];
+    const i = btns.indexOf(document.activeElement);
+    if (i < 0) return;
+    let j = null;
+    if (e.key === "ArrowRight") j = (i + 1) % btns.length;
+    else if (e.key === "ArrowLeft") j = (i - 1 + btns.length) % btns.length;
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = btns.length - 1;
+    if (j != null) { e.preventDefault(); btns[j].focus(); btns[j].click(); }
+  });
+  // Restore tab (and ledger trace deep-link) from the URL hash.
+  const h = decodeURIComponent(location.hash.replace(/^#/, ""));
+  if (h) {
+    const [tab, arg] = h.split("/", 2);
+    const btn = nav.querySelector('button[data-tab="' + tab + '"]');
+    if (btn) {
+      btn.click();
+      if (tab === "ledger" && arg) setTimeout(() => openTrace(arg), 400);
+    }
+  }
+}
+
 /* ---------- init ---------- */
 (async () => {
   initTheme();
+  initA11y();
   await loadA2aInfo();
   await reloadAgents();
   await loadScenarioOptions();

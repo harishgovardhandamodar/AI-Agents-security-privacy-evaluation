@@ -311,7 +311,8 @@
 
   <!-- CONSUMPTION -->
   <section id="tab-consumption" class="tab">
-    <div class="card">
+    <div class="card cons-hero">
+      <p class="eyebrow">Ledger · what did the models cost?</p>
       <h2>Consumption stats</h2>
       <p class="hint">Two sources: <strong>Fox-Dash telemetry</strong> (token ledger + gateway requests from <code>../FoxServicesSparkDash</code>, proxied server-side) and <strong>this dashboard's own A2A runs</strong> (tokens the local model actually reported, recorded by this server). Costs are catalog estimates from Fox-Dash's LiteLLM price list — local models have no per-token bill.</p>
       <div class="formgrid">
@@ -336,25 +337,25 @@
         <span id="cons-updated" class="hint"></span>
       </div>
       <div class="tk-tiles" id="cons-tiles"><p class="hint">Loading consumption…</p></div>
-      <p class="hint" id="cons-story"></p>
+      <p class="hint cons-callout" id="cons-story"></p>
     </div>
 
     <div class="card">
-      <h3>Fox-Dash telemetry <span id="cons-fox-status" class="pill unknown">…</span></h3>
+      <h3 class="cons-h3">Fox-Dash telemetry <span id="cons-fox-status" class="pill unknown">…</span></h3>
       <p class="hint" id="cons-fox-note">Token totals per spark and model, daily/hourly buckets, recent gateway requests, and source health — from Fox-Dash's <code>/api/llm-token-totals</code> ledger.</p>
-      <canvas role="img" aria-label="Stacked bar chart of token buckets" id="cons-chart" width="900" height="240"></canvas>
+      <div class="cons-chartwrap"><canvas role="img" aria-label="Stacked bar chart of token buckets" id="cons-chart" width="900" height="240"></canvas></div>
       <div id="cons-chart-legend" class="pillset" style="margin:0.4rem 0"></div>
       <div class="cons-scroll" id="cons-fox-models"></div>
-      <h3 style="margin-top:1rem">Recent gateway requests</h3>
+      <h3 class="cons-h3" style="margin-top:1rem">Recent gateway requests</h3>
       <div class="cons-scroll" id="cons-requests"><p class="hint">—</p></div>
-      <h3 style="margin-top:1rem">Telemetry sources</h3>
+      <h3 class="cons-h3" style="margin-top:1rem">Telemetry sources</h3>
       <div class="cons-src" id="cons-sources">—</div>
     </div>
 
     <div class="card">
-      <h3>This dashboard's A2A runs</h3>
+      <h3 class="cons-h3">This dashboard's A2A runs</h3>
       <p class="hint">Every validation/sweep run executed by this server, with server-reported prompt / completion / cached tokens (decision + thinking calls).</p>
-      <canvas role="img" aria-label="Bar chart of tokens per local A2A run" id="cons-local-chart" width="900" height="220"></canvas>
+      <div class="cons-chartwrap"><canvas role="img" aria-label="Bar chart of tokens per local A2A run" id="cons-local-chart" width="900" height="220"></canvas></div>
       <div class="cons-scroll" id="cons-local" style="margin-top:0.75rem"></div>
     </div>
   </section>

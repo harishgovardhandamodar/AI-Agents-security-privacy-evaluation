@@ -3308,9 +3308,21 @@ function renderConsumption(r) {
     const cand = ["ts", "timestamp", "time", "at", "model", "modelId", "service", "serviceName", "source", "promptTokens", "completionTokens", "totalTokens", "cachedTokens", "prompt_tokens", "completion_tokens", "status"];
     const cols = cand.filter((c) => reqs[0][c] !== undefined);
     const showCols = cols.length ? cols : Object.keys(reqs[0]).slice(0, 6);
-    $("cons-requests").innerHTML = "<table class='cons-table'><thead><tr>" + showCols.map((c) => "<th>" + esc(c) + "</th>").join("") +
+    const isNumCol = (c) => /token/i.test(c);
+    const cellHtml = (c, v) => {
+      if (c === "status" || c === "state") {
+        const sv = String(v == null ? "" : v).toLowerCase();
+        const ok = /complete|ok|success|200/.test(sv) && !/fail/.test(sv);
+        return "<span class='pill cons-status " + (ok ? "ok" : (sv ? "down" : "unknown")) + "'>" + esc(v) + "</span>";
+      }
+      if ((c === "ts" || c === "timestamp" || c === "time" || c === "at") && Number(v) > 1e11) {
+        return esc(new Date(Number(v)).toLocaleString());
+      }
+      return esc(typeof v === "object" ? JSON.stringify(v) : v);
+    };
+    $("cons-requests").innerHTML = "<table class='cons-table'><thead><tr>" + showCols.map((c) => "<th" + (isNumCol(c) ? " class='num'" : "") + ">" + esc(c) + "</th>").join("") +
       "</tr></thead><tbody>" + reqs.slice(0, 15).map((row) => "<tr>" +
-        showCols.map((c) => "<td>" + esc(typeof row[c] === "object" ? JSON.stringify(row[c]) : row[c]) + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
+        showCols.map((c) => "<td" + (isNumCol(c) ? " class='num'" : "") + ">" + cellHtml(c, row[c]) + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
   } else {
     $("cons-requests").innerHTML = "<p class='hint'>" + (fox.online ? "No gateway requests captured yet." : "Fox-Dash offline.") +
       ((fox.request_gateways || []).length ? " Gateways: " + esc((fox.request_gateways || []).map((g) => g.label || g.host).join(", ")) + "." : "") + "</p>";
@@ -3320,10 +3332,10 @@ function renderConsumption(r) {
   (fox.sources || []).forEach((s) => {
     (s.entries || []).forEach((e) => {
       const bad = !!(e.lastError && e.lastError.message);
-      srcs.push("<span><span class='dot " + (bad ? "bad" : "ok") + "'></span><b>" + esc(e.label || e.key || s.id) + "</b> · " +
-        esc(s.id) + (e.detail ? " · " + esc(e.detail) : "") + (bad ? " · " + esc(e.lastError.message) : "") + "</span>");
+      srcs.push("<span class='cons-chip" + (bad ? " bad" : "") + "'><span class='dot " + (bad ? "bad" : "ok") + "'></span><b>" + esc(e.label || e.key || s.id) + "</b>" +
+        "<span class='cons-chip-detail'>" + esc(s.id) + (e.detail ? " · " + esc(e.detail) : "") + (bad ? " · " + esc(e.lastError.message) : "") + "</span></span>");
     });
-    if (!(s.entries || []).length) srcs.push("<span><b>" + esc(s.id) + "</b> · not configured</span>");
+    if (!(s.entries || []).length) srcs.push("<span class='cons-chip'><b>" + esc(s.id) + "</b><span class='cons-chip-detail'>not configured</span></span>");
   });
   $("cons-sources").innerHTML = srcs.length ? srcs.join("") : (fox.online ? "—" : "Fox-Dash offline.");
 
@@ -3331,8 +3343,8 @@ function renderConsumption(r) {
   consLocalChart($("cons-local-chart"), runs);
   const byModel = (r.local && r.local.by_model) || [];
   $("cons-local").innerHTML = (runs.length || byModel.length)
-    ? (byModel.length ? "<p class='hint' style='margin:0 0 0.4rem'>" + byModel.map((m) =>
-        "<code>" + esc(m.model) + "</code> " + fmtTok(m.total_tokens) + " tok · " + m.calls + " calls").join(" · ") + "</p>" : "") +
+    ? (byModel.length ? "<p style='margin:0 0 0.4rem'>" + byModel.map((m) =>
+        "<span class='cons-modelchip'><code>" + esc(m.model) + "</code> " + fmtTok(m.total_tokens) + " tok · " + m.calls + " calls</span>").join("") + "</p>" : "") +
       "<table class='cons-table'><thead><tr><th>when</th><th>run</th><th>profile</th><th class='num'>calls (dec+think)</th><th class='num'>prompt</th><th class='num'>cached</th><th class='num'>completion</th><th class='num'>total</th><th class='num'>orders F/B</th><th class='num'>cases</th></tr></thead><tbody>" +
       runs.map((x) => "<tr><td>" + esc(new Date(x.ts_ms).toLocaleString()) + "</td><td><code>" + esc(x.run_id) + "</code></td><td>" + esc(x.profile) +
         "</td><td class='num'>" + x.model_calls + "+" + x.thinking_calls + (x.model_failures ? " (" + x.model_failures + " fail)" : "") +

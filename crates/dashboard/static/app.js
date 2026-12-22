@@ -27,7 +27,7 @@ async function api(path, opts) {
    old deep links (#campaign, #a2a, …) still resolve by pane id. */
 const TAB_GROUPS = {
   agents: [["agents", "Agents"], ["model", "Model & backends"]],
-  simulate: [["simulate", "Simulate"], ["patternsims", "Pattern Sims (Multi-Agents & Swarms)"], ["planner", "Planner"], ["a2a", "A2A Paper Trading"]],
+  simulate: [["simulate", "Simulate"], ["patternsim", "Pattern Sim"], ["patternsims", "Pattern Sims (Multi-Agents & Swarms)"], ["planner", "Planner"], ["a2a", "A2A Paper Trading"]],
   monitor: [["monitor", "Monitor & showcase"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
   ledger: [["ledger", "Experiment Ledger"], ["consumption", "Consumption"]],
   research: [["research", "Research"], ["design", "Design docs"]],
@@ -57,7 +57,7 @@ function showPane(pane) {
   if (target === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
   if (target === "ledger") { loadLedger(false); markJourney("verify"); }
   if (target === "research") loadResearchCoverage(false);
-  if (target === "patternsims" && !PS_LOADED) loadPatternSims().catch((e) => { $("ps-msg").textContent = "catalog load failed: " + e.message; });
+  if ((target === "patternsims" || target === "patternsim") && !PS_LOADED) loadPatternSims().catch((e) => { $("ps-msg").textContent = "catalog load failed: " + e.message; });
   requestAnimationFrame(() => redrawAllCharts());
   return true;
 }

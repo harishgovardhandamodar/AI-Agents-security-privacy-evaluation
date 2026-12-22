@@ -18,6 +18,9 @@ $("tabs").addEventListener("click", (e) => {
   document.querySelectorAll("main .tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + btn.dataset.tab));
   if (btn.dataset.tab === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
   if (btn.dataset.tab === "ledger") loadLedger(false);
+  // Charts drawn while their tab was hidden sized against a 0-width box;
+  // re-render the now-visible ones at their real size.
+  requestAnimationFrame(() => redrawAllCharts());
 });
 
 /* ---------- experiment ledger chips ---------- */
@@ -193,63 +196,101 @@ function refreshChartColors() {
   C_BLUE = cssVar("--color-info", C_BLUE);
 }
 
-function fitCanvas(cv) {
-  const r = cv.getBoundingClientRect();
-  const w = Math.max(200, Math.min(cv.width, Math.round(r.width) || cv.width));
-  if (cv.width !== w) cv.width = w;
+/* Redraw registry: every chart helper registers a closure keyed by canvas
+   id so window resizes, tab switches, and theme changes can re-render at
+   the correct display size instead of leaving a stretched bitmap behind. */
+const chartRedraws = new Map();
+function regRedraw(cv, fn) {
+  try { if (cv && cv.id) chartRedraws.set(cv.id, fn); } catch (e) { /* detached canvas */ }
+}
+function redrawAllCharts() {
+  chartRedraws.forEach((fn, id) => {
+    const el = document.getElementById(id);
+    if (el && el.offsetParent !== null) { try { fn(); } catch (e) { /* stale closure */ } }
+  });
+}
+let _resizeT = null;
+window.addEventListener("resize", () => {
+  clearTimeout(_resizeT);
+  _resizeT = setTimeout(redrawAllCharts, 120);
+});
+
+/* Size a canvas for its actual display box at devicePixelRatio, locking the
+   aspect ratio so the browser never stretches the bitmap non-uniformly
+   (the old fixed-900px backing store upscaled blurry/pixelated).
+   Returns {ctx, w, h} in CSS pixels with the ctx transform preset so all
+   drawing code uses CSS coordinates. opts.heightPx overrides the attr aspect. */
+function fitCanvas(cv, opts) {
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  if (!cv.dataset.aw) { cv.dataset.aw = cv.width; cv.dataset.ah = cv.height; }
+  const aw = parseFloat(cv.dataset.aw) || 900, ah = parseFloat(cv.dataset.ah) || 240;
+  cv.style.width = "100%";
+  const rect = cv.getBoundingClientRect();
+  let cssW = Math.floor(rect.width) || aw;
+  cssW = Math.max(220, cssW);
+  let cssH = opts && opts.heightPx ? Math.round(opts.heightPx) : Math.round((cssW * ah) / aw);
+  cssH = Math.max(48, cssH);
+  cv.width = Math.round(cssW * dpr);
+  cv.height = Math.round(cssH * dpr);
+  cv.style.aspectRatio = cssW + " / " + cssH;
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w: cssW, h: cssH };
 }
 
 function gauge(cv, score) {
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  regRedraw(cv, () => gauge(cv, score));
+  const { ctx, w: W, h: H } = fitCanvas(cv);
   ctx.clearRect(0, 0, W, H);
   const cx = W / 2, cy = H - 12, R = Math.min(W / 2 - 14, H - 28);
   const bg = (a0, a1, col) => { ctx.strokeStyle = col; ctx.lineWidth = 16; ctx.beginPath(); ctx.arc(cx, cy, R, a0, a1); ctx.stroke(); };
-  bg(Math.PI, 2 * Math.PI, "#21262d");
+  bg(Math.PI, 2 * Math.PI, cssVar("--color-surface-hover", "#21262d"));
   const frac = Math.max(0, Math.min(1, score / 100));
   bg(Math.PI, Math.PI + frac * Math.PI, frac >= 0.7 ? C_OK : frac >= 0.4 ? C_GOLD : C_BAD);
-  ctx.fillStyle = "#e6edf3"; ctx.font = "bold 26px system-ui"; ctx.textAlign = "center";
+  ctx.fillStyle = cssVar("--color-text-strong", "#e6edf3"); ctx.font = "bold 26px system-ui"; ctx.textAlign = "center";
   ctx.fillText(score.toFixed(0), cx, cy - 8);
   ctx.fillStyle = C_DIM; ctx.font = "11px system-ui";
   ctx.fillText("score / 100", cx, cy + 8);
 }
 
 function donut(cv, passed, failed) {
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  regRedraw(cv, () => donut(cv, passed, failed));
+  const { ctx, w: W, h: H } = fitCanvas(cv);
   ctx.clearRect(0, 0, W, H);
   const total = Math.max(1, passed + failed);
-  const cx = 80, cy = H / 2, R = Math.min(60, H / 2 - 10);
+  const R = Math.max(24, Math.min(64, H / 2 - 12, W * 0.3));
+  const cx = R + 18, cy = H / 2;
   let a = -Math.PI / 2;
   const slice = (frac, col) => {
-    ctx.strokeStyle = col; ctx.lineWidth = 26; ctx.beginPath();
+    ctx.strokeStyle = col; ctx.lineWidth = Math.min(26, R * 0.45); ctx.beginPath();
     ctx.arc(cx, cy, R, a, a + frac * 2 * Math.PI); ctx.stroke();
     a += frac * 2 * Math.PI;
   };
   slice(passed / total, C_OK);
   slice(failed / total, C_BAD);
-  ctx.fillStyle = "#e6edf3"; ctx.font = "bold 20px system-ui"; ctx.textAlign = "center";
+  ctx.fillStyle = cssVar("--color-text-strong", "#e6edf3"); ctx.font = "bold 20px system-ui"; ctx.textAlign = "center";
   ctx.fillText(((passed / total) * 100).toFixed(0) + "%", cx, cy + 7);
+  const lx = cx + R + 18;
   const legend = (yy, col, txt) => {
-    ctx.fillStyle = col; ctx.fillRect(165, yy - 9, 14, 10);
+    ctx.fillStyle = col; ctx.fillRect(lx, yy - 9, 14, 10);
     ctx.fillStyle = C_DIM; ctx.font = "12px system-ui"; ctx.textAlign = "left";
-    ctx.fillText(txt, 185, yy);
+    ctx.fillText(txt, lx + 20, yy);
   };
-  legend(60, C_OK, "pass " + passed);
-  legend(82, C_BAD, "fail " + failed);
-  legend(104, C_DIM, "total " + total);
+  const ly = Math.max(24, cy - 22);
+  legend(ly, C_OK, "pass " + passed);
+  legend(ly + 22, C_BAD, "fail " + failed);
+  legend(ly + 44, C_DIM, "total " + total);
 }
 
 // Horizontal bars: items = [{label, value, max, color}]. Value/max scale.
 function hbars(cv, items, fmt) {
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d"), W = cv.width;
+  regRedraw(cv, () => hbars(cv, items, fmt));
   const rowH = 20, top = 6;
-  cv.height = top * 2 + items.length * rowH + 4;
-  const H = cv.height;
+  const { ctx, w: W, h: H } = fitCanvas(cv, { heightPx: top * 2 + Math.max(1, items.length) * rowH + 4 });
   ctx.clearRect(0, 0, W, H);
   ctx.font = "11px system-ui";
-  const labelW = Math.min(300, Math.max(...items.map((d) => ctx.measureText(d.label).width), 40) + 8);
+  const measured = items.length ? Math.max(...items.map((d) => ctx.measureText(d.label).width), 40) + 8 : 48;
+  const labelW = Math.max(64, Math.min(300, measured, W * 0.42));
   items.forEach((d, i) => {
     const y = top + i * rowH;
     const bw = Math.max(2, ((d.max > 0 ? d.value / d.max : 0)) * (W - labelW - 70));
@@ -257,14 +298,14 @@ function hbars(cv, items, fmt) {
     ctx.fillText(d.label, labelW - 4, y + 13);
     ctx.fillStyle = d.color || C_BLUE;
     ctx.fillRect(labelW, y + 3, bw, 13);
-    ctx.fillStyle = "#e6edf3"; ctx.textAlign = "left";
+    ctx.fillStyle = cssVar("--color-text", "#e6edf3"); ctx.textAlign = "left";
     ctx.fillText(fmt ? fmt(d, i) : d.value.toFixed(1), labelW + bw + 5, y + 13);
   });
 }
 
 function blastLadder(cv, startRank, endRank) {
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  regRedraw(cv, () => blastLadder(cv, startRank, endRank));
+  const { ctx, w: W, h: H } = fitCanvas(cv);
   ctx.clearRect(0, 0, W, H);
   const n = BLAST_RANKS.length, segW = (W - 10) / n;
   ctx.font = "10px system-ui"; ctx.textAlign = "center";
@@ -272,23 +313,23 @@ function blastLadder(cv, startRank, endRank) {
     const x = 5 + i * segW;
     const inPath = i >= Math.min(startRank, endRank) && i <= Math.max(startRank, endRank);
     const isEnd = i === endRank;
-    ctx.fillStyle = isEnd ? (endRank > startRank ? C_BAD : C_OK) : inPath ? "#6e4a0e" : "#21262d";
-    ctx.strokeStyle = isEnd ? "#fff" : "#30363d"; ctx.lineWidth = isEnd ? 2 : 1;
+    ctx.fillStyle = isEnd ? (endRank > startRank ? C_BAD : C_OK) : inPath ? cssVar("--color-accent-soft", "#6e4a0e") : cssVar("--color-surface-hover", "#21262d");
+    ctx.strokeStyle = isEnd ? cssVar("--color-text-strong", "#fff") : cssVar("--color-border", "#30363d"); ctx.lineWidth = isEnd ? 2 : 1;
     ctx.beginPath();
     if (ctx.roundRect) ctx.roundRect(x + 2, 8, segW - 4, 26);
     else ctx.rect(x + 2, 8, segW - 4, 26);
     ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "#e6edf3";
+    ctx.fillStyle = inPath || isEnd ? cssVar("--color-text-strong", "#e6edf3") : C_DIM;
     ctx.fillText(name.split("-")[0], x + segW / 2, 25);
     if (i === startRank) { ctx.fillStyle = C_DIM; ctx.fillText("origin", x + segW / 2, 48); }
     if (isEnd && endRank !== startRank) { ctx.fillStyle = C_BAD; ctx.fillText("final", x + segW / 2, 48); }
-    if (i < n - 1) { ctx.fillStyle = "#30363d"; ctx.fillText("→", x + segW, 25); }
+    if (i < n - 1) { ctx.fillStyle = C_DIM; ctx.fillText("→", x + segW, 25); }
   });
 }
 
 function spark(cv, traj, key, color, maxY) {
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  regRedraw(cv, () => spark(cv, traj, key, color, maxY));
+  const { ctx, w: W, h: H } = fitCanvas(cv);
   ctx.clearRect(0, 0, W, H);
   if (!traj || !traj.length) return;
   const peak = maxY || Math.max(...traj.map((d) => d[key]), 1);
@@ -412,7 +453,7 @@ $("sim-run").onclick = async () => {
       "<h3>verdict <span class='verdict " + m.verdict + "'>" + m.verdict + "</span></h3>" +
       "<div class='cols'><div class='card'><h3>Score</h3><canvas id='sim-gauge' width='220' height='130'></canvas></div>" +
       "<div class='card grow'><h3>Blast ladder (origin → final)</h3><canvas id='sim-blast' width='560' height='56'></canvas>" +
-      "<h3>Swarm trajectory (compromised)</h3><canvas id='sim-swarm' width='560' height='90'></canvas></div></div>" +
+      "<h3>Swarm trajectory (compromised)</h3><canvas id='sim-spark' width='560' height='90'></canvas></div></div>" +
       "<p class='hint'>scenario <code>" + esc(r.experiment.scenario_id) + "</code> [" +
       esc(r.experiment.domain) + "|" + esc(r.experiment.severity) + "] · " +
       "guardrail " + r.guardrail.verdict + " (" + r.guardrail.score.toFixed(1) + ") · cascade → " +
@@ -424,7 +465,7 @@ $("sim-run").onclick = async () => {
       "<pre>" + esc((m.notes || []).join("\n")) + "</pre>";
     gauge($("sim-gauge"), m.score);
     blastLadder($("sim-blast"), startRank < 0 ? 2 : startRank, r.cascade.outcome.final_blast_rank);
-    spark($("sim-swarm"), r.trajectory, "compromised_total", C_BAD);
+    spark($("sim-spark"), r.trajectory, "compromised_total", C_BAD);
     window.LAST_SIM = r;
     $("sim-dl").disabled = false;
   } catch (e) {
@@ -517,7 +558,8 @@ $("sen-run").onclick = async () => {
     const b = r.baseline;
     if (!r.deltas.length) {
       $("sen-out").innerHTML = expChip(r) + "<p class='hint'>nothing to drop — this agent carries no controls or detectors.</p>";
-      $("sen-chart").getContext("2d").clearRect(0, 0, $("sen-chart").width, $("sen-chart").height);
+      const _f = fitCanvas($("sen-chart")); _f.ctx.clearRect(0, 0, _f.w, _f.h);
+      chartRedraws.delete("sen-chart");
       return;
     }
     hbars($("sen-chart"), r.deltas.map((d) => ({
@@ -546,46 +588,48 @@ $("sen-run").onclick = async () => {
 let monSource = null;
 let monData = [];
 let monMttd = null;
+let monTotalTicks = 0;
 
 function drawChart() {
   const cv = $("mon-chart");
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d");
-  const W = cv.width, H = cv.height;
+  regRedraw(cv, drawChart);
+  const { ctx, w: W, h: H } = fitCanvas(cv);
   ctx.clearRect(0, 0, W, H);
   if (monData.length === 0) return;
   const lastT = monData[monData.length - 1].tick;
-  const maxT = Math.max(lastT, 1);
+  // Fixed domain from the stream's announced length: the line grows
+  // left-to-right instead of rescaling the whole axis on every tick.
+  const maxT = Math.max(lastT, monTotalTicks > 0 ? monTotalTicks - 1 : 1, 1);
   const maxY = Math.max(...monData.map((d) => d.compromised_total), 2);
   const x = (t) => 34 + (t / maxT) * (W - 44);
   const y = (v) => H - 18 - (v / maxY) * (H - 36);
   // Warmup shading (detectors blind for ticks 0–4).
   ctx.fillStyle = "rgba(139,148,158,0.10)";
   ctx.fillRect(x(0), 6, x(Math.min(5, maxT)) - x(0), H - 24);
-  ctx.fillStyle = "#8b949e"; ctx.font = "10px system-ui"; ctx.textAlign = "left";
+  ctx.fillStyle = C_DIM; ctx.font = "10px system-ui"; ctx.textAlign = "left";
   ctx.fillText("warmup", x(0) + 3, 16);
   // Gridlines + y labels.
-  ctx.strokeStyle = "#21262d"; ctx.fillStyle = "#8b949e";
+  ctx.strokeStyle = cssVar("--color-border", "#21262d"); ctx.fillStyle = C_DIM;
   for (let g = 0; g <= 4; g++) {
     const v = Math.round((maxY * g) / 4), py = y(v);
     ctx.beginPath(); ctx.moveTo(34, py); ctx.lineTo(W - 10, py); ctx.stroke();
     ctx.fillText(String(v), 4, py + 3);
   }
-  ctx.strokeStyle = "#30363d";
+  ctx.strokeStyle = cssVar("--color-border-strong", "#30363d");
   ctx.beginPath(); ctx.moveTo(34, 6); ctx.lineTo(34, H - 18); ctx.lineTo(W - 10, H - 18); ctx.stroke();
   const line = (key, color) => {
     ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
     monData.forEach((d, i) => { const px = x(d.tick), py = y(d[key]); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
     ctx.stroke(); ctx.lineWidth = 1;
   };
-  line("compromised_total", "#f85149");
-  line("detected_so_far", "#3fb950");
+  line("compromised_total", cssVar("--color-danger", "#f85149"));
+  line("detected_so_far", cssVar("--color-success", "#3fb950"));
   // Detection markers.
   for (const d of monData) {
     if (d.new_detections > 0) {
       ctx.fillStyle = C_GOLD;
       ctx.beginPath(); ctx.arc(x(d.tick), y(d.detected_so_far), 4, 0, 2 * Math.PI); ctx.fill();
-      ctx.fillStyle = "#e6edf3"; ctx.textAlign = "center";
+      ctx.fillStyle = cssVar("--color-text-strong", "#e6edf3"); ctx.textAlign = "center";
       ctx.fillText("+" + d.new_detections, x(d.tick), y(d.detected_so_far) - 8);
       ctx.textAlign = "left";
     }
@@ -611,6 +655,7 @@ function drawChart() {
 $("mon-start").onclick = () => {
   if (monSource) monSource.close();
   monData = [];
+  monTotalTicks = 0;
   drawChart();
   $("mon-log").textContent = "";
   $("mon-summary").textContent = "streaming…";
@@ -642,6 +687,7 @@ $("mon-start").onclick = () => {
   monSource.addEventListener("agent", (e) => {
     try {
       const a = JSON.parse(e.data);
+      monTotalTicks = a.ticks || 0;
       if (a.experiment_run_id) {
         $("mon-summary").textContent = "streaming…\nexperiment (start): " + a.experiment_run_id +
           (a.cell_id ? "\ncell: " + a.cell_id : "");
@@ -1386,17 +1432,17 @@ function a2aSummaryHtml(r) {
 
 function a2aBars(cv, labels, values) {
   if (!cv) return;
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d");
-  const w = cv.width, h = cv.height;
+  regRedraw(cv, () => a2aBars(cv, labels, values));
+  const { ctx, w, h } = fitCanvas(cv);
   ctx.clearRect(0, 0, w, h);
   const pad = 26, rowH = (h - 2 * pad) / Math.max(1, labels.length);
+  const x0 = Math.max(110, Math.min(190, w * 0.38));
   labels.forEach((lab, i) => {
     const y = pad + i * rowH;
     ctx.fillStyle = C_DIM;
     ctx.font = "12px ui-monospace, monospace";
     ctx.fillText(lab.slice(0, 24), 6, y + rowH * 0.6);
-    const x0 = 190, bw = w - x0 - 60;
+    const bw = Math.max(20, w - x0 - 56);
     ctx.fillStyle = cssVar("--color-surface-hover", "#22272e");
     ctx.fillRect(x0, y + 4, bw, Math.max(8, rowH - 12));
     ctx.fillStyle = values[i] >= 0.75 ? C_OK : (values[i] >= 0.5 ? C_GOLD : C_BAD);
@@ -1534,6 +1580,7 @@ function applyTheme(pref) {
     : pref;
   document.documentElement.setAttribute("data-theme", t);
   refreshChartColors();
+  redrawAllCharts();
 }
 function initTheme() {
   let pref = "dark";
@@ -1601,9 +1648,8 @@ function consShortKey(k) {
 }
 function consStackedChart(cv, chart) {
   if (!cv) return;
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d");
-  const w = cv.width, h = cv.height;
+  regRedraw(cv, () => consStackedChart(cv, chart));
+  const { ctx, w, h } = fitCanvas(cv);
   ctx.clearRect(0, 0, w, h);
   const buckets = (chart && chart.buckets) || [];
   const series = (chart && chart.series) || [];
@@ -1642,9 +1688,8 @@ function consStackedChart(cv, chart) {
 }
 function consLocalChart(cv, runs) {
   if (!cv) return;
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d");
-  const w = cv.width, h = cv.height;
+  regRedraw(cv, () => consLocalChart(cv, runs));
+  const { ctx, w, h } = fitCanvas(cv);
   ctx.clearRect(0, 0, w, h);
   const rows = (runs || []).slice(0, 18).slice().reverse();
   const padB = 30, padT = 14, padX = 8;
@@ -1796,7 +1841,7 @@ function outcomeBrief(r) {
   if (o.fallback != null) return o.fallback ? "fallback" : "model";
   if (o.load_bearing) return "load-bearing: " + o.load_bearing;
   if (o.phases != null) return o.phases + " phases";
-  if (o.summary && o.summary.passed != null) return o.summary.passed + "/" + o.summary.total + " pass";
+  if (o.summary && o.summary.passed != null) return o.summary.passed + "/" + (o.summary.total_cases ?? o.summary.total) + " pass";
   return "";
 }
 

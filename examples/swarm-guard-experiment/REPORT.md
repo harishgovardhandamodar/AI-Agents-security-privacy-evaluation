@@ -24,6 +24,36 @@
 
 ## 3. Results
 
+### Campaign architecture (how every number was produced)
+
+```mermaid
+flowchart LR
+  H["Hypotheses H1-H7 pre-registered"] --> R["Runner run_experiment.py<br/>paired seeds per cell"]
+  R --> API["Live dashboard API<br/>DGX-01 - 127.0.0.1:5176"]
+  API --> SIM["Deterministic swarm engine<br/>topology graph - detectors - controls"]
+  SIM --> LED["Append-only ledger<br/>batch swarm-guard-20261222<br/>seq + result hash per run"]
+  LED --> REP["This report + charts + GIF<br/>verdicts computed from data"]
+  LAB["Lab probes E3<br/>DGX-01 - GPU Node - DGX-00"] -.-> REP
+```
+
+*How to read it:* left to right is the evidence pipeline — hypotheses are written **before** running, the runner issues paired-seed requests to the live dashboard, the deterministic engine simulates, and every run lands in the ledger before any number reaches this report. Verdicts in §5 are computed from the stored results, not hand-picked. The dashed lab-probe edge is E3's live reachability evidence (§4), not part of the simulation path.
+
+### Rogue lifecycle (what the engine simulates per agent)
+
+```mermaid
+flowchart TD
+  I["Injected rogue at tick 0<br/>archetype forced per run"] --> W["Warmup 5 ticks"]
+  W --> D{"Per-tick detection roll<br/>signal x detector x threshold"}
+  D -->|"detected"| T["detect_tick recorded"]
+  D -->|"not yet"| S["Spread along topology edges<br/>after warmup"]
+  S -->|"secondary infection"| D
+  T --> C["Contained at detect + response<br/>2t auto - 6t kill-switch - 30t human"]
+  C --> E["Removed from compromised pool"]
+```
+
+*How to read it:* detection is a per-tick lottery whose odds depend on archetype signal strength, which detectors are enabled, and threshold strictness — Drift's odds ramp up as evidence accumulates, Collude's rise with compromised peers. Undetected rogues spread to neighbors, so **peak compromised** measures blast while **detect_tick** measures visibility. Containment lag (response arm) is the autonomy dial tested in E4.
+
+
 ### E1 — detector ablation × archetype (detection rate; median detect tick under `all`)
 
 | archetype | none | behaviour | goal | collusion | all | MTTD median (all) |
@@ -34,6 +64,16 @@
 | collude | 0% | 100% | 100% | 100% | 100% | 5.5 |
 | drift | 0% | 100% | 100% | 96% | 100% | 12.0 |
 | sybil | 0% | 100% | 100% | 100% | 100% | 7.0 |
+
+
+```mermaid
+flowchart LR
+  A["One archetype per run<br/>hijack - exfil - abuse - collude - drift - sybil"] --> B{"Detector arm<br/>none - behaviour - goal - collusion - all"}
+  B --> M["Metrics per cell<br/>rate - early<=10 - MTTD median"]
+  M --> V["Verdict: which lens sees<br/>which rogue, and how fast"]
+```
+
+*Explanation:* E1 holds everything constant except the detector arm (paired seeds across arms), so differences are the detectors' doing. At 80 ticks final rate saturates near 100% for any single detector — the discriminating metric is **early≤10**: e.g. Collude is seen early by the collusion detector (96%) but not by behaviour (40%). Short-horizon E1b (25t) makes the same point as final-rate gaps.
 
 ![E1 bars](e1-detection-bars.png)
 
@@ -71,6 +111,16 @@
 | peer-swarm | 29 | 11 | 6 |
 | blackboard | 6 | 6 | 6 |
 
+
+```mermaid
+flowchart LR
+  X["Exfil rogue in<br/>PII + credentials fleet"] --> T{"Topology<br/>pipeline - supervisor - peer - blackboard"}
+  T --> ISO{"Isolation<br/>none - container - airgap"}
+  ISO --> P["Peak compromised<br/>blast radius before containment"]
+```
+
+*Explanation:* E2/E2b cross **how the fleet is wired** with **how sealed each agent is**, using a privacy rogue (exfiltration) in a PII+credentials fleet. E2 (machine-speed containment) saturates at the injected count everywhere — fast containment hides topology. E2b (human-speed containment, +30t) opens the spread window and the matrix separates: peer-swarm peak **29 → 11 → 6** as isolation strengthens. Read the heatmap row-wise for isolation effect, column-wise for topology fan-out.
+
 ![E2b heatmap](e2b-peak-heatmap.png)
 
 ### E4 — autonomy dial (hijack, all detectors)
@@ -81,6 +131,19 @@
 | kill-switch (6t) | 100% | 6 | 15.0 |
 | human-only (30t) | 100% | 6 | 38.0 |
 
+
+```mermaid
+flowchart LR
+  D["Detection<br/>same detectors, same seeds"] --> A["Auto-quarantine<br/>contain at +2 ticks"]
+  D --> K["Kill-switch<br/>contain at +6 ticks"]
+  D --> H["Human-only<br/>contain at +30 ticks"]
+  A --> O["Time-to-contain separates<br/>9.5 vs 15.0 vs 38.0 ticks"]
+  K --> O
+  H --> O
+```
+
+*Explanation:* E4 is the autonomy dial made measurable. Detection ticks are identical across arms by construction (same detectors/seeds) — what changes is **how long a detected rogue keeps spreading** before containment. Median time-to-contain: 9.5 (auto) vs 15.0 (kill-switch) vs 38.0 (human). The driver-seat question is which rung each action class deserves: machine quarantine for known-bad, kill-switch for blast, human judgment for the irreversible.
+
 ![E4 bars](e4-autonomy-dial.png)
 
 ### E5 — threshold sweep (exfil)
@@ -90,6 +153,15 @@
 | x0.5 | 100% | 90% | 6.0 | 301.0 | 0.02 |
 | x1.0 | 100% | 72% | 7.0 | 75.2 | 0.07 |
 | x2.0 | 100% | 40% | 12.0 | 18.8 | 0.24 |
+
+
+```mermaid
+flowchart LR
+  L["Threshold x0.5 sensitive<br/>detects at 90% early<=10<br/>precision 0.02"] --> M["Threshold x1.0 default<br/>detection 100% - precision 0.07"]
+  M --> N["Threshold x2.0 numb<br/>early<=10 falls to 40%<br/>precision 0.24"]
+```
+
+*Explanation:* E5 prices sensitivity. Final detection is 100% at every multiplier (80-tick horizon), but **early detection and modeled precision trade off**: ×0.5 catches rogues fastest while flooding benign-agent false alarms (expected FP median 301, precision 0.02); ×2.0 is precise (0.24) but slow (early≤10 only 40%, MTTD median 12 vs 6). There is no free sensitivity — a human sets the dial knowing the price on both sides.
 
 ![E5 thresholds](e5-thresholds.png)
 

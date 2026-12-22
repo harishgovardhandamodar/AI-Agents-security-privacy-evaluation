@@ -1,7 +1,10 @@
 # SWARM-GUARD experiment — swarm security/privacy, demonstrable detection
 
 **Start here:** [`REPORT.md`](REPORT.md) — hypotheses (pre-registered), method,
-results, computed verdicts, lab evidence, limitations, reproduction.
+results, computed verdicts, lab evidence, limitations, reproduction. Mermaid
+diagrams with explanations: campaign architecture, rogue lifecycle, E1
+ablation, E2b privacy-blast matrix, E4 autonomy dial, E5 threshold trade-off
+(all verified rendering in headless Chromium, 6/6, zero console errors).
 
 - `run_experiment.py` — directs the whole campaign against the live dashboard
   API (~600 paired-seed runs, ledger batch `swarm-guard-20261222`):

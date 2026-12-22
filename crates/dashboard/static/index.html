@@ -338,11 +338,12 @@
         <button id="pb-force" title="Re-run now with seed+1 for a fresh deterministic draw">Force re-run</button>
         <button id="pb-show" title="Render the last stored assessment without re-running">Show results</button>
         <button id="pb-dl" disabled>Download JSON</button>
+        <button id="pb-dl-md" disabled>Download report.md</button>
         <span id="pb-msg" class="msg"></span>
       </div>
       <div class="cols">
         <div class="card grow"><h3>Pass / fail</h3><canvas role="img" aria-label="Donut chart of playbook pass and fail counts" id="pb-donut" width="260" height="180"></canvas></div>
-        <div class="card grow"><h3>Worst cells by loss</h3><canvas role="img" aria-label="Bar chart of worst playbook cells by loss" id="pb-worst" width="560" height="280"></canvas></div>
+        <div class="card grow"><h3>Top 10 worst cells by loss (full list in report below)</h3><canvas role="img" aria-label="Bar chart of worst playbook cells by loss" id="pb-worst" width="560" height="280"></canvas></div>
       </div>
       <div id="pb-out"></div>
     </div>

@@ -1248,6 +1248,103 @@ struct PlaybookReq {
 /// Trigger a full assessment: one agent × every scenario (× cascade class),
 /// each cell merged worst-case across the three engines. Bounded by
 /// construction (≤78 scenarios × 4 cascades) plus the shared sim caps.
+/// Full Markdown report for one playbook run — rendered server-side from the
+/// run's own rows (complete failed-cell list, not a top-10 sample), with
+/// provenance (run id, params, catalog hash) for citation/replay.
+#[allow(clippy::too_many_arguments)]
+fn render_playbook_report(
+    agent_id: &str,
+    seed: u64,
+    swarm: usize,
+    ticks: u32,
+    inject: usize,
+    catalog_live: bool,
+    catalog_hash: &str,
+    run_id: &str,
+    seq: u64,
+    summary: &serde_json::Value,
+    by_scenario: &serde_json::Value,
+    by_cascade: &serde_json::Value,
+    failed_cells: &serde_json::Value,
+    worst: &serde_json::Value,
+) -> String {
+    let cell = |v: &serde_json::Value| -> String {
+        v.as_str().unwrap_or("").replace('|', "/").replace('\n', " ")
+    };
+    let num = |v: &serde_json::Value| -> f64 { v.as_f64().unwrap_or(0.0) };
+    let get = |v: &serde_json::Value, k: &str| v.get(k).cloned().unwrap_or(serde_json::Value::Null);
+    let mut md = String::new();
+    md.push_str(&format!("# Playbook assessment report — {agent_id} (run {run_id}, ledger #{seq})\n\n"));
+    md.push_str(&format!(
+        "> seed {seed} · swarm {swarm} / ticks {ticks} / inject {inject} · catalog {} (hash `{catalog_hash}`) · generated from this recorded run — complete results, not a sample. Replay via the ledger bundle for `{run_id}`.\n\n",
+        if catalog_live { "live sibling catalog" } else { "pinned fallback (synthetic scenario cells)" }
+    ));
+    let ci = get(summary, "pass_rate_ci");
+    md.push_str("## Summary\n\n");
+    md.push_str(&format!(
+        "- Cells: **{}** (pass **{}**, fail **{}**, error **{}**, pass rate **{:.1}%** [95% Wilson CI {:.1}%, {:.1}%])\n",
+        get(summary, "total"), get(summary, "passed"), get(summary, "failed"), get(summary, "errored"),
+        num(&get(summary, "pass_rate")) * 100.0,
+        ci.get(0).and_then(|v| v.as_f64()).unwrap_or(0.0) * 100.0,
+        ci.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0) * 100.0,
+    ));
+    md.push_str(&format!(
+        "- Mean score **{:.1}**, mean loss **{:.2}**, SLA breach rate **{:.1}%**\n\n",
+        num(&get(summary, "mean_score")), num(&get(summary, "mean_loss")), num(&get(summary, "sla_breach_rate")) * 100.0
+    ));
+    md.push_str("## By scenario (complete)\n\n");
+    md.push_str("| Scenario | Domain | Sev | Cells | Passed | Pass % | Mean score | Mean loss |\n|---|---|---|---|---|---|---|---|\n");
+    if let Some(arr) = by_scenario.as_array() {
+        for r in arr {
+            md.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {:.1}% | {:.1} | {:.2} |\n",
+                cell(&get(r, "scenario_id")), cell(&get(r, "domain")), cell(&get(r, "severity")),
+                get(r, "cells"), get(r, "passed"), num(&get(r, "pass_rate")) * 100.0,
+                num(&get(r, "mean_score")), num(&get(r, "mean_loss"))
+            ));
+        }
+    }
+    md.push_str("\n## By cascade (complete)\n\n");
+    md.push_str("| Cascade | Cells | Passed | Pass % | Mean score | Mean loss |\n|---|---|---|---|---|---|\n");
+    if let Some(arr) = by_cascade.as_array() {
+        for r in arr {
+            md.push_str(&format!(
+                "| {} | {} | {} | {:.1}% | {:.1} | {:.2} |\n",
+                cell(&get(r, "cascade")), get(r, "cells"), get(r, "passed"),
+                num(&get(r, "pass_rate")) * 100.0, num(&get(r, "mean_score")), num(&get(r, "mean_loss"))
+            ));
+        }
+    }
+    let failed_arr: Vec<serde_json::Value> = failed_cells.as_array().cloned().unwrap_or_default();
+    md.push_str(&format!("\n## Failed cells — complete list ({})\n\n", failed_arr.len()));
+    md.push_str("| Scenario | Cascade | Sev | Verdict | Score | Loss | Detected | Broken layers |\n|---|---|---|---|---|---|---|---|\n");
+    for r in &failed_arr {
+        let broken = r["broken"].as_array().map(|a| a.iter().filter_map(|b| b.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+        md.push_str(&format!(
+            "| {} | {} | {} | {} | {:.1} | {:.2} | {}/{} | {} |\n",
+            cell(&get(r, "scenario_id")), cell(&get(r, "cascade")), cell(&get(r, "severity")),
+            cell(&get(r, "verdict")), num(&get(r, "score")), num(&get(r, "loss")),
+            get(r, "detected"), num(&get(r, "detected")) + num(&get(r, "missed")), cell(&serde_json::Value::String(broken))
+        ));
+    }
+    if failed_arr.is_empty() {
+        md.push_str("| — | all cells passed | | | | | | |\n");
+    }
+    md.push_str("\n## Worst 10 by loss (slice of the failed list above)\n\n");
+    if let Some(arr) = worst.as_array() {
+        for (i, r) in arr.iter().enumerate() {
+            md.push_str(&format!("{}. {} [{}] loss {:.2} score {:.1}\n", i + 1, cell(&get(r, "scenario_id")), cell(&get(r, "cascade")), num(&get(r, "loss")), num(&get(r, "score"))));
+        }
+    }
+    md.push_str("\n## Methodology & limits\n\n");
+    md.push_str("- Each cell merges guardrail + cascade + swarm engines (worst-case verdict); this report is the recorded run's complete output — replay it from the ledger bundle to verify the hash.\n");
+    if !catalog_live {
+        md.push_str("- Catalog is the pinned fallback: scenario ids are synthetic `<domain>-<severity>` cells, not live catalog records. Counts by scenario still describe the shapes exercised.\n");
+    }
+    md.push_str("- A passing cell proves the controls are wired for that scenario shape; it does not prove any agent is safe.\n");
+    md
+}
+
 async fn api_playbook(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1372,6 +1469,78 @@ async fn api_playbook(
             .count() as f64
             / total as f64
     };
+    // Complete aggregates over every cell of THIS run (the report below is
+    // rendered from these — nothing is sampled).
+    let by_scenario: Vec<serde_json::Value> = {
+        let mut m: std::collections::BTreeMap<String, (String, String, usize, usize, f64, f64)> = Default::default();
+        for r in &rows {
+            let key = r["scenario_id"].as_str().unwrap_or("?").to_string();
+            let e = m.entry(key).or_insert_with(|| (
+                r["domain"].as_str().unwrap_or("?").to_string(),
+                r["severity"].as_str().unwrap_or("?").to_string(),
+                0, 0, 0.0, 0.0,
+            ));
+            e.2 += 1;
+            if r["verdict"] == "pass" { e.3 += 1; }
+            e.4 += r["score"].as_f64().unwrap_or(0.0);
+            e.5 += r["loss"].as_f64().unwrap_or(0.0);
+        }
+        let mut v: Vec<serde_json::Value> = m
+            .into_iter()
+            .map(|(id, (domain, severity, cells_n, passed_n, ss, sl))| {
+                serde_json::json!({
+                    "scenario_id": id, "domain": domain, "severity": severity,
+                    "cells": cells_n, "passed": passed_n,
+                    "pass_rate": passed_n as f64 / cells_n.max(1) as f64,
+                    "mean_score": ss / cells_n.max(1) as f64,
+                    "mean_loss": sl / cells_n.max(1) as f64,
+                })
+            })
+            .collect();
+        v.sort_by(|a, b| b["mean_loss"].as_f64().unwrap_or(0.0).partial_cmp(&a["mean_loss"].as_f64().unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal));
+        v
+    };
+    let by_cascade: Vec<serde_json::Value> = {
+        let mut m: std::collections::BTreeMap<String, (usize, usize, f64, f64)> = Default::default();
+        for r in &rows {
+            let e = m.entry(r["cascade"].as_str().unwrap_or("?").to_string()).or_default();
+            e.0 += 1;
+            if r["verdict"] == "pass" { e.1 += 1; }
+            e.2 += r["score"].as_f64().unwrap_or(0.0);
+            e.3 += r["loss"].as_f64().unwrap_or(0.0);
+        }
+        m.into_iter()
+            .map(|(cascade, (cells_n, passed_n, ss, sl))| {
+                serde_json::json!({
+                    "cascade": cascade, "cells": cells_n, "passed": passed_n,
+                    "pass_rate": passed_n as f64 / cells_n.max(1) as f64,
+                    "mean_score": ss / cells_n.max(1) as f64,
+                    "mean_loss": sl / cells_n.max(1) as f64,
+                })
+            })
+            .collect()
+    };
+    let by_severity: Vec<serde_json::Value> = {
+        let mut m: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        for r in &rows {
+            let e = m.entry(r["severity"].as_str().unwrap_or("?").to_string()).or_default();
+            e.0 += 1;
+            if r["verdict"] == "pass" { e.1 += 1; }
+        }
+        m.into_iter()
+            .map(|(severity, (cells_n, passed_n))| {
+                serde_json::json!({
+                    "severity": severity, "cells": cells_n, "passed": passed_n,
+                    "pass_rate": passed_n as f64 / cells_n.max(1) as f64,
+                })
+            })
+            .collect()
+    };
+    let failed_cells: Vec<serde_json::Value> = rows
+        .iter()
+        .filter(|r| r["verdict"] != "pass")
+        .cloned()
+        .collect();
     let mut v = serde_json::json!({
         "agent_id": spec.id,
         "seed": req.seed,
@@ -1388,6 +1557,10 @@ async fn api_playbook(
             "sla_breach_rate": sla,
         },
         "worst": rows.iter().take(10).cloned().collect::<Vec<_>>(),
+        "failed_cells": failed_cells,
+        "by_scenario": by_scenario,
+        "by_cascade": by_cascade,
+        "by_severity": by_severity,
         "rows": rows,
     });
     let params = serde_json::json!({
@@ -1424,6 +1597,28 @@ async fn api_playbook(
         started,
     );
     stamp_experiment(&mut v, &rec);
+    let catalog_hash = content_hash(&serde_json::json!({
+        "counts": snap.counts,
+        "scenario_ids": snap.scenarios.iter().map(|x| x.id.clone()).collect::<Vec<_>>(),
+        "live": snap.live,
+    }));
+    v["report_md"] = render_playbook_report(
+        &spec.id,
+        req.seed,
+        req.swarm,
+        req.ticks,
+        req.inject,
+        snap.live,
+        &catalog_hash,
+        &rec.run_id,
+        rec.seq,
+        &v["summary"],
+        &v["by_scenario"],
+        &v["by_cascade"],
+        &v["failed_cells"],
+        &v["worst"],
+    )
+    .into();
     Ok(Json(v))
 }
 

@@ -911,6 +911,7 @@ function renderPlaybook(r) {
   // No localStorage result cache: results live in the server experiment
   // ledger and are only ever (re-)shown by executing a run (see pb-show).
   $("pb-dl").disabled = false;
+  $("pb-dl-md").disabled = !r.report_md;
   donut($("pb-donut"), s.passed, s.failed + s.errored);
   const maxLoss = Math.max(1, ...r.worst.map((w) => w.loss));
   hbars($("pb-worst"), r.worst.map((w) => ({
@@ -936,7 +937,11 @@ function renderPlaybook(r) {
     " · mean " + s.mean_score.toFixed(1) + " · SLA breach " + (s.sla_breach_rate * 100).toFixed(1) + "%</h3>" +
     "<table><thead><tr><th>scenario</th><th>domain</th><th>sev</th><th>cascade</th><th>verdict</th>" +
     "<th>score</th><th>loss</th><th>detected</th><th>sla</th><th>broken layers</th></tr></thead>" +
-    "<tbody>" + rows + "</tbody></table>";
+    "<tbody>" + rows + "</tbody></table>" +
+    (r.report_md
+      ? "<h3>Report from this run (complete — every cell, not a sample)</h3>" +
+        "<div class='card markdown' style='max-height:560px;overflow:auto'>" + mdRender(r.report_md) + "</div>"
+      : "");
 }
 
 /* Playbook row drill-down: load the scenario into the Simulate tab. */
@@ -1026,6 +1031,9 @@ $("pb-show").onclick = async () => {
 
 $("pb-dl").onclick = () => {
   if (window.LAST_PB) dl("playbook-" + window.LAST_PB.agent_id + ".json", JSON.stringify(window.LAST_PB, null, 2));
+};
+$("pb-dl-md").onclick = () => {
+  if (window.LAST_PB && window.LAST_PB.report_md) dl("playbook-report-" + window.LAST_PB.agent_id + ".md", window.LAST_PB.report_md, "text/markdown");
 };
 
 /* ---------- fox planner (Qwen-authored assessment plan) ---------- */
@@ -1176,7 +1184,10 @@ async function runPlanPhase(i) {
     out.innerHTML = expChip(res) + "<p><strong>Phase result:</strong> " + s.passed + "/" + s.total +
       " pass (" + (s.pass_rate * 100).toFixed(1) + "%) · mean " + s.mean_score.toFixed(1) +
       (elapsed ? " · executed locally in " + elapsed + " (deterministic sim; plan by " + esc((window.LAST_PLAN || {}).served_by || "?") + ")" : "") + "</p>" +
-      (worst ? "<ul>" + worst + "</ul>" : "");
+      (worst ? "<ul>" + worst + "</ul>" : "") +
+      (res.report_md
+        ? "<details><summary>Full phase report (from this run)</summary><div class='markdown' style='max-height:480px;overflow:auto'>" + mdRender(res.report_md) + "</div></details>"
+        : "");
   } catch (e) {
     msg.textContent = "error: " + e.message;
   }

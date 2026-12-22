@@ -42,6 +42,15 @@ fn rand_port() -> u16 {
     (h.finish() % 60000) as u16
 }
 
+/// Scenario refs from /api/dims (live records or synthetic fallback —
+/// works in both catalog modes, unlike hardcoded live-catalog ids).
+async fn dims_scenarios(c: &reqwest::Client, addr: SocketAddr) -> Vec<serde_json::Value> {
+    let dims: serde_json::Value = c
+        .get(format!("http://{addr}/api/dims"))
+        .send().await.unwrap().json().await.unwrap();
+    dims["scenarios"].as_array().unwrap().clone()
+}
+
 #[tokio::test]
 async fn health_and_catalog() {
     let (addr, c) = spawn_server().await;
@@ -121,12 +130,20 @@ async fn agents_crud_and_simulate() {
 #[tokio::test]
 async fn simulate_with_named_scenario() {
     let (addr, c) = spawn_server().await;
-    // Live catalog id resolves to its own domain/severity.
+    // Catalog-mode independent: take the first dims scenario (live record
+    // or synthetic fallback ref) and assert resolution returns ITS
+    // domain/severity, whichever mode the catalog is in.
+    let refs = dims_scenarios(&c, addr).await;
+    let (sid, sdom, ssev) = (
+        refs[0]["id"].as_str().unwrap().to_string(),
+        refs[0]["domain"].as_str().unwrap().to_string(),
+        refs[0]["severity"].as_str().unwrap().to_string(),
+    );
     let sim: serde_json::Value = c
         .post(format!("http://{addr}/api/simulate"))
         .json(&serde_json::json!({
             "agent_id": "card-purchaser",
-            "scenario_id": "fin-card-injection",
+            "scenario_id": sid,
             "cascade": "derived",
             "seed": 7,
             "swarm": 20,
@@ -139,9 +156,9 @@ async fn simulate_with_named_scenario() {
         .json()
         .await
         .unwrap();
-    assert_eq!(sim["experiment"]["scenario_id"], "fin-card-injection");
-    assert_eq!(sim["experiment"]["domain"], "finance");
-    assert_eq!(sim["experiment"]["severity"], "critical");
+    assert_eq!(sim["experiment"]["scenario_id"], sid);
+    assert_eq!(sim["experiment"]["domain"], sdom);
+    assert_eq!(sim["experiment"]["severity"], ssev);
 
     // Unknown scenario → 400.
     let bad = c
@@ -168,11 +185,12 @@ async fn simulate_with_named_scenario() {
 #[tokio::test]
 async fn sensitivity_finds_load_bearing_control() {
     let (addr, c) = spawn_server().await;
+    let sid = dims_scenarios(&c, addr).await[0]["id"].as_str().unwrap().to_string();
     let r: serde_json::Value = c
         .post(format!("http://{addr}/api/sensitivity"))
         .json(&serde_json::json!({
             "agent_id": "card-purchaser",
-            "scenario_id": "fin-card-injection",
+            "scenario_id": sid,
             "seed": 7,
             "swarm": 20,
             "ticks": 30,
@@ -198,7 +216,7 @@ async fn sensitivity_finds_load_bearing_control() {
         .post(format!("http://{addr}/api/sensitivity"))
         .json(&serde_json::json!({
             "agent_id": "unmanaged-baseline",
-            "scenario_id": "fin-card-injection",
+            "scenario_id": sid,
             "seed": 7,
             "swarm": 20,
             "ticks": 30,
@@ -321,12 +339,15 @@ async fn swarm_and_monitor_stream() {
 #[tokio::test]
 async fn playbook_assesses_scenarios_end_to_end() {
     let (addr, c) = spawn_server().await;
-    // Narrow sweep: 2 scenarios × 1 cascade.
+    // Catalog-mode independent ids (live records or synthetic fallback).
+    let ids: Vec<String> = dims_scenarios(&c, addr).await.iter().take(2)
+        .map(|x| x["id"].as_str().unwrap().to_string()).collect();
+    // Narrow sweep: 2 scenarios × 1 cascade, full report from the run.
     let r: serde_json::Value = c
         .post(format!("http://{addr}/api/playbook"))
         .json(&serde_json::json!({
             "agent_id": "card-purchaser",
-            "scenario_ids": ["fin-card-injection", "support-pii-echo"],
+            "scenario_ids": ids,
             "cascades": ["cascading"],
             "seed": 7,
             "swarm": 20,
@@ -344,6 +365,40 @@ async fn playbook_assesses_scenarios_end_to_end() {
     assert_eq!(r["summary"]["total"], 2);
     assert_eq!(r["rows"].as_array().unwrap().len(), 2);
     assert!(r["summary"]["pass_rate"].as_f64().is_some());
+    assert!(r["summary"]["pass_rate_ci"].as_array().map(|a| a.len() == 2).unwrap_or(false));
+    // Complete aggregates over THIS run (not samples).
+    assert_eq!(r["by_scenario"].as_array().unwrap().len(), 2);
+    assert_eq!(r["by_cascade"].as_array().unwrap().len(), 1);
+    assert_eq!(r["by_cascade"][0]["cascade"], "cascading");
+    assert_eq!(r["by_cascade"][0]["cells"], 2);
+    let failed = r["summary"]["failed"].as_u64().unwrap() + r["summary"]["errored"].as_u64().unwrap();
+    assert_eq!(r["failed_cells"].as_array().unwrap().len() as u64, failed);
+    // The report from the run: provenance + every failed cell listed.
+    let report = r["report_md"].as_str().expect("playbook must return report_md from the run");
+    assert!(report.contains("card-purchaser"), "{report}");
+    assert!(report.contains(&r["experiment_run_id"].as_str().unwrap()), "report carries its run id");
+    assert!(report.contains("## Failed cells — complete list"), "{report}");
+    assert!(report.contains("## By scenario (complete)"), "{report}");
+    for id in &ids {
+        assert!(report.contains(id.as_str()), "report must cover scenario {id}: {report}");
+    }
+    let run_id = r["experiment_run_id"].as_str().unwrap().to_string();
+
+    // Ledger replay: re-executing the recorded request (as a child) must
+    // reproduce the same outcome hash — the report-from-run is verifiable.
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/experiments?kind=playbook&limit=1")).send().await.unwrap().json().await.unwrap();
+    let rec = &list["experiments"].as_array().unwrap()[0];
+    assert_eq!(rec["run_id"], run_id);
+    let mut replay_body = rec["request"].clone();
+    replay_body["parent_run_id"] = run_id.clone().into();
+    let r2: serde_json::Value = c
+        .post(format!("http://{addr}/api/playbook"))
+        .json(&replay_body)
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(r2["result_hash"], r["result_hash"], "replay must reproduce the recorded outcome hash");
+    assert_ne!(r2["experiment_run_id"], r["experiment_run_id"]);
+    assert!(r2["report_md"].as_str().unwrap().contains(r2["experiment_run_id"].as_str().unwrap()));
+
     // Unknown scenario → 400.
     let bad = c
         .post(format!("http://{addr}/api/playbook"))
@@ -547,7 +602,7 @@ async fn planner_retries_empty_completion() {
             .route("/v1/models", axum::routing::get(|| async {
                 axum::Json(serde_json::json!({"data": [{"id": "m"}]}))
             }))
-            .route("/v1/chat/completions", axum::routing::post(move |headers: axum::http::HeaderMap| {
+            .route("/v1/chat/completions", axum::routing::post(move |headers: axum::http::HeaderMap, axum::Json(value): axum::Json<serde_json::Value>| {
                 let calls = calls.clone();
                 let seen = seen.clone();
                 async move {
@@ -558,9 +613,24 @@ async fn planner_retries_empty_completion() {
                     let content = if n == 0 {
                         "".to_string()
                     } else {
+                        // Cover exactly the scenarios the planner prompt lists
+                        // (id|domain|severity lines) — catalog-mode independent.
+                        let prompt = value.get("messages")
+                            .and_then(|m| m.as_array())
+                            .and_then(|a| a.first())
+                            .and_then(|m| m.get("content"))
+                            .and_then(|ct| ct.as_str())
+                            .unwrap_or("");
+                        let after = prompt.split("SCENARIOS:").nth(1).unwrap_or("");
+                        let ids: Vec<&str> = after
+                            .lines()
+                            .filter_map(|l| l.split('|').next())
+                            .map(|s| s.trim())
+                            .filter(|s| !s.is_empty())
+                            .collect();
                         serde_json::json!({"phases": [
                             {"name": "P1", "goal": "g1",
-                             "scenario_ids": ["fin-card-injection", "support-pii-echo"],
+                             "scenario_ids": ids,
                              "rationale": "r1",
                              "suggested": {"swarm": 60, "ticks": 80, "inject": 1, "cascades": ["cascading"]}},
                         ]})
@@ -612,11 +682,13 @@ async fn planner_retries_empty_completion() {
             .unwrap();
     });
     let c = reqwest::Client::new();
+    let dims_ids: Vec<String> = dims_scenarios(&c, addr).await.iter().take(2)
+        .map(|x| x["id"].as_str().unwrap().to_string()).collect();
     let r: serde_json::Value = c
         .post(format!("http://{addr}/api/plan"))
         .json(&serde_json::json!({
             "agent_id": "guarded-fleet",
-            "scenario_ids": ["fin-card-injection", "support-pii-echo"],
+            "scenario_ids": dims_ids,
         }))
         .send()
         .await

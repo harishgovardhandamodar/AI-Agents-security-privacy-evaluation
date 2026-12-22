@@ -22,6 +22,9 @@ async fn spawn_server() -> (SocketAddr, reqwest::Client) {
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
         ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -441,6 +444,9 @@ async fn planner_uses_model_plan_when_valid() {
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
         ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -594,6 +600,9 @@ async fn planner_retries_empty_completion() {
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
         ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -771,6 +780,9 @@ async fn operator_auth_gates_mutations() {
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
         ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -907,6 +919,9 @@ async fn llm_requests_carry_service_name() {
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
         ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1164,6 +1179,9 @@ async fn consumption_foxdash_online_aggregates_totals_models_and_prices() {
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
         ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1260,6 +1278,9 @@ async fn experiment_ledger_persists_across_restart() {
             consumption: Arc::new(std::sync::Mutex::new(vec![])),
             consumption_store: dir.join("consumption.jsonl"),
             ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
         })
     };
     async fn serve(state: Arc<AppState>) -> SocketAddr {
@@ -1321,6 +1342,9 @@ async fn compute_endpoints_require_operator_token_when_set() {
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
         ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1459,5 +1483,83 @@ async fn research_coverage_radar_offline_and_plan_generation() {
 
     // Bad focus topic is a clean 400.
     let resp = c.post(format!("http://{addr}/api/research/plan")).json(&serde_json::json!({"focus": "nonsense"})).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn radar_ingest_bulk_adds_to_library_and_dedupes() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // Stub arXiv Atom endpoint with two entries.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stub_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { break };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let _ = sock.read(&mut buf).await;
+                let body = r#"<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2504.99999v1</id><title>Bulk Ingest Test Paper on Multi-Agent Security</title><summary>We study multi-agent security and guardrails for LLM agents under cascade failures.</summary><published>2025-04-20T00:00:00Z</published><author><name>Alice Example</name></author><author><name>Bob Sample</name></author></entry><entry><id>http://arxiv.org/abs/2504.88888v1</id><title>Privacy Risks in Swarm Detection</title><summary>Swarm anomaly detection can leak personal data through rogue detection queries.</summary><published>2025-04-21T00:00:00Z</published><author><name>Carol Demo</name></author></entry></feed>"#;
+                let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: application/atom+xml\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body);
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    let dir = std::env::temp_dir().join(format!("dash-ingest-{}-{}", std::process::id(), rand_port()));
+    let _ = std::fs::create_dir_all(&dir);
+    let state = Arc::new(AppState {
+        registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+        http: reqwest::Client::new(),
+        llm: LlmConfig::from_env(),
+        operator_token: None,
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: format!("http://{stub_addr}/api/query"),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, build_router(state)).await.unwrap() });
+    let c = reqwest::Client::new();
+
+    // Bulk ingest: 1 new + duplicate in request + already-tracked embedded id + not-found id.
+    let v: serde_json::Value = c
+        .post(format!("http://{addr}/api/research/ingest"))
+        .json(&serde_json::json!({"arxiv_ids": ["2504.99999", "2504.99999", "2504.16902", "9999.99999"]}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v["ingested"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["ingested"][0]["id"], "radar-2504p99999");
+    let skipped: Vec<&str> = v["skipped"].as_array().unwrap().iter().filter_map(|s| s["arxiv_id"].as_str()).collect();
+    assert!(skipped.contains(&"2504.16902"), "embedded work must dedupe: {v}");
+    assert_eq!(v["errors"].as_array().unwrap().len(), 1, "9999.99999 not in stub feed: {v}");
+    assert!(v["experiment_run_id"].is_string());
+
+    // Library now contains the ingested work; detail renders with intake ground.
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/research")).send().await.unwrap().json().await.unwrap();
+    let work = list["works"].as_array().unwrap().iter().find(|w| w["id"] == "radar-2504p99999").expect("ingested work listed");
+    assert_eq!(work["group"], "Radar intake");
+    assert_eq!(work["coverage_status"], "not-modeled");
+    assert!(work["topics"].as_array().unwrap().iter().any(|t| t == "security"));
+    let doc: serde_json::Value = c.get(format!("http://{addr}/api/research/radar-2504p99999")).send().await.unwrap().json().await.unwrap();
+    assert!(doc["markdown"].as_str().unwrap().contains("Bulk Ingest Test Paper"));
+    assert_eq!(doc["ground"][0]["source"], "Abstract (radar intake)");
+
+    // Second ingest of same id: deduped as already tracked.
+    let v2: serde_json::Value = c
+        .post(format!("http://{addr}/api/research/ingest"))
+        .json(&serde_json::json!({"arxiv_ids": ["2504.99999"]}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v2["ingested"].as_array().unwrap().len(), 0);
+    assert_eq!(v2["skipped"][0]["reason"], "already tracked");
+
+    // Coverage counts the ingested work; persisted file exists.
+    let cov: serde_json::Value = c.get(format!("http://{addr}/api/research/coverage")).send().await.unwrap().json().await.unwrap();
+    assert!(cov["works_total"].as_u64().unwrap() >= 14);
+    assert!(dir.join("research-ingested.jsonl").exists());
+
+    // Empty ingest is a clean 400.
+    let resp = c.post(format!("http://{addr}/api/research/ingest")).json(&serde_json::json!({"arxiv_ids": []})).send().await.unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
 }

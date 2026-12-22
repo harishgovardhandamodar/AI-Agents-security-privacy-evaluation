@@ -1588,12 +1588,55 @@ async function loadRadar() {
     const r = await api("/api/research/radar?hours=" + encodeURIComponent($("radar-hours").value) + "&max=30");
     RES_RADAR = r;
     renderRadar(r);
+    updateRadarIngestCount();
     msg.textContent = r.new_count + " new · " + r.known_count + " already tracked · " + r.papers.length + " total";
   } catch (e) {
     msg.textContent = "error: " + e.message;
   }
 }
 $("radar-refresh").onclick = loadRadar;
+
+function updateRadarIngestCount() {
+  const n = document.querySelectorAll("#radar-list .radar-check:checked:not(:disabled)").length;
+  const b = $("radar-ingest");
+  b.disabled = n === 0;
+  b.textContent = "Ingest selected (" + n + ")";
+}
+document.addEventListener("change", (e) => {
+  if (e.target.classList && e.target.classList.contains("radar-check")) updateRadarIngestCount();
+});
+$("radar-select-all").onclick = () => {
+  document.querySelectorAll("#radar-list .radar-check:not(:disabled)").forEach((c) => { c.checked = true; });
+  updateRadarIngestCount();
+};
+$("radar-clear").onclick = () => {
+  document.querySelectorAll("#radar-list .radar-check").forEach((c) => { if (!c.disabled) c.checked = false; });
+  updateRadarIngestCount();
+};
+$("radar-ingest").onclick = async () => {
+  const ids = [...document.querySelectorAll("#radar-list .radar-check:checked:not(:disabled)")].map((c) => c.dataset.arxiv);
+  if (!ids.length) return;
+  const msg = $("radar-msg");
+  const btn = $("radar-ingest");
+  btn.disabled = true;
+  msg.textContent = "ingesting " + ids.length + " paper(s) from arXiv…";
+  try {
+    const r = await api("/api/research/ingest", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ arxiv_ids: ids }),
+    });
+    msg.textContent = "ingested " + (r.ingested || []).length + " · skipped " + (r.skipped || []).length +
+      " · errors " + (r.errors || []).length + (r.experiment_run_id ? " · ledger " + r.experiment_run_id : "");
+    await loadResearchList();
+    loadResearchCoverage(true);
+    await loadRadar();
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  } finally {
+    updateRadarIngestCount();
+  }
+};
 
 function renderRadar(r) {
   const failed = (r.queries || []).filter((q) => !q.ok);
@@ -1602,6 +1645,7 @@ function renderRadar(r) {
   $("radar-list").innerHTML = errHtml + ((r.papers || []).length
     ? r.papers.map((p) =>
         "<div class='card' style='margin-bottom:0.6rem'><div class='row' style='justify-content:space-between'>" +
+        "<label class='hint'><input type='checkbox' class='radar-check' data-arxiv='" + esc(p.arxiv_id) + "'" + (p.known ? " disabled checked" : "") + "> select</label>" +
         "<a href='" + esc(p.url) + "' target='_blank' rel='noopener'><strong>" + esc(p.title) + "</strong></a>" +
         (p.known ? "<span class='pill ok'>tracked</span>" : "<span class='pill degraded'>NEW</span>") + "</div>" +
         "<p class='hint'>" + esc((p.authors || []).slice(0, 4).join(", ")) + " · " + esc(String(p.published || "").slice(0, 10)) +

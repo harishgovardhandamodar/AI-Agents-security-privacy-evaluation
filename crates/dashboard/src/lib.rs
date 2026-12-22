@@ -16,7 +16,10 @@ pub use agents::{presets, AgentRegistry, AgentSpec};
 pub use backends::{Backend, BackendStatus, LlmConfig};
 pub use ledger::{content_hash, ExperimentRecord, Ledger, LedgerFilter};
 pub use design_docs::{get as get_design_doc, DESIGN_DOCS};
-pub use research::{get as get_research_work, RESEARCH_WORKS};
+pub use research::{
+    append_ingested, get as get_research_work, ingested_markdown, ingested_slug, load_ingested,
+    IngestedWork, RESEARCH_WORKS,
+};
 pub use routes::build_router;
 
 use serde::{Deserialize, Serialize};
@@ -89,9 +92,22 @@ pub struct AppState {
     /// Append-only experiment ledger: every eval execution with full
     /// provenance (see `ledger.rs`). JSONL next to the agent store.
     pub ledger: Arc<Ledger>,
+    /// Radar-ingested research works (JSONL next to the agent store).
+    pub ingested: Arc<Mutex<Vec<IngestedWork>>>,
+    pub research_store: PathBuf,
+    /// arXiv API base for the research radar (`ARXIV_API_BASE` override).
+    pub arxiv_base: String,
 }
 
 impl AppState {
+    /// Persist + register one radar-ingested work.
+    pub fn ingest_work(&self, rec: IngestedWork) {
+        append_ingested(&self.research_store, &rec);
+        if let Ok(mut v) = self.ingested.lock() {
+            v.push(rec);
+        }
+    }
+
     /// Record one finished A2A run (best-effort persistence; memory first).
     pub fn record_consumption(&self, rec: LocalConsumption) {
         append_consumption(&self.consumption_store, &rec);
@@ -119,6 +135,20 @@ impl AppState {
                 Some(p) if !p.as_os_str().is_empty() => p.join("experiments.jsonl"),
                 _ => PathBuf::from("experiments.jsonl"),
             });
+        let research_store = std::env::var("RESEARCH_STORE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| match store.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p.join("research-ingested.jsonl"),
+                _ => PathBuf::from("research-ingested.jsonl"),
+            });
+        let arxiv_base = std::env::var("ARXIV_API_BASE")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "https://export.arxiv.org/api/query".into());
+        let past_ingested = load_ingested(&research_store);
+        if !past_ingested.is_empty() {
+            eprintln!("loaded {} radar-ingested research work(s)", past_ingested.len());
+        }
         let past = load_consumption(&consumption_store);
         if !past.is_empty() {
             eprintln!("loaded {} past A2A consumption record(s)", past.len());
@@ -144,6 +174,9 @@ impl AppState {
             consumption: Arc::new(Mutex::new(past)),
             consumption_store,
             ledger: Arc::new(Ledger::open(experiment_store)),
+            ingested: Arc::new(Mutex::new(past_ingested)),
+            research_store,
+            arxiv_base,
         }
     }
 }

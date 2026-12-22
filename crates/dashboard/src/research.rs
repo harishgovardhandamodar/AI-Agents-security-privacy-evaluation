@@ -345,6 +345,86 @@ pub fn get(id: &str) -> Option<&'static ResearchWork> {
     RESEARCH_WORKS.iter().find(|w| w.id == id)
 }
 
+/// A work ingested at runtime from the live arXiv radar (bulk-select in the
+/// UI → POST /api/research/ingest). Persisted as JSONL next to the agent
+/// store and merged into the library/coverage/plan surfaces; starts life as
+/// an honest stub (abstract-derived fact, not-modeled) until grounded.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct IngestedWork {
+    pub id: String,
+    pub title: String,
+    pub authors: String,
+    pub venue: String,
+    pub year: String,
+    pub url: String,
+    pub group: String,
+    pub summary: String,
+    pub topics: Vec<String>,
+    pub coverage_status: String,
+    pub case_ids: Vec<String>,
+    pub arxiv_id: String,
+    pub published: String,
+    pub abstract_text: String,
+    pub ingested_at_ms: u128,
+}
+
+pub fn ingested_slug(arxiv_id: &str) -> String {
+    format!("radar-{}", arxiv_id.replace('.', "p"))
+}
+
+/// Deterministic stub markdown for an ingested work (no fabricated facts:
+/// the single ground claim is the abstract's first sentence, labeled as such).
+pub fn ingested_markdown(w: &IngestedWork) -> String {
+    let first = w
+        .abstract_text
+        .split(". ")
+        .next()
+        .unwrap_or(&w.abstract_text)
+        .trim()
+        .to_string();
+    format!(
+        "# {}\n\n{} · {} · arXiv:{}\n\n## Abstract\n\n{}\n\n## Intake assessment\n\n- Coverage status: **{}** (radar intake stub — findings not yet mapped to cases/metrics).\n- Topics: {}.\n- Next step: read the full text, extract section-level ground facts, link case_ids, and move coverage_status to partial/implemented.\n\n## Ground information (intake)\n\n| claim | source |\n|---|---|\n| {} | Abstract (radar intake) |\n",
+        w.title,
+        w.authors,
+        w.venue,
+        w.arxiv_id,
+        w.abstract_text,
+        w.coverage_status,
+        w.topics.join(", "),
+        first.replace('|', "/"),
+    )
+}
+
+pub fn load_ingested(path: &std::path::Path) -> Vec<IngestedWork> {
+    let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
+    text.lines()
+        .filter_map(|l| match serde_json::from_str::<IngestedWork>(l) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("research-ingested: skipping corrupt line in {}: {e}", path.display());
+                None
+            }
+        })
+        .collect()
+}
+
+pub fn append_ingested(path: &std::path::Path, rec: &IngestedWork) {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        Ok(mut f) => {
+            if let Err(e) = writeln!(f, "{}", serde_json::to_string(rec).unwrap_or_default()) {
+                eprintln!("research-ingested write failed ({}): {e}", path.display());
+            } else if let Err(e) = f.sync_all() {
+                eprintln!("research-ingested fsync failed ({}): {e}", path.display());
+            }
+        }
+        Err(e) => eprintln!("research-ingested open failed ({}): {e}", path.display()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

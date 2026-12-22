@@ -67,6 +67,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/research/coverage", get(api_research_coverage))
         .route("/api/research/radar", get(api_research_radar))
         .route("/api/research/plan", post(api_research_plan))
+        .route("/api/research/ingest", post(api_research_ingest))
         .route("/vendor/mermaid.min.js", get(vendor_mermaid))
         .with_state(state)
 }
@@ -2836,25 +2837,87 @@ async fn design_get(
 
 // ---- grounded research works ----
 
-async fn research_list() -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "works": crate::research::RESEARCH_WORKS.iter().map(|w| serde_json::json!({
-            "id": w.id, "title": w.title, "authors": w.authors, "venue": w.venue,
-            "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
-            "facts": w.ground.len(),
-            "diagrams": w.markdown.matches("```mermaid").count(),
-            "topics": w.topics,
-            "coverage_status": w.coverage_status,
-            "case_ids": w.case_ids,
-        })).collect::<Vec<_>>(),
-    }))
+/// Uniform view over embedded + radar-ingested works.
+struct WorkLite {
+    id: String,
+    title: String,
+    url: String,
+    group: String,
+    topics: Vec<String>,
+    status: String,
+    case_ids: Vec<String>,
+    facts: usize,
+    diagrams: usize,
+}
+
+fn all_work_lites(st: &AppState) -> Vec<WorkLite> {
+    let mut v: Vec<WorkLite> = crate::research::RESEARCH_WORKS
+        .iter()
+        .map(|w| WorkLite {
+            id: w.id.into(),
+            title: w.title.into(),
+            url: w.url.into(),
+            group: w.group.into(),
+            topics: w.topics.iter().map(|s| s.to_string()).collect(),
+            status: w.coverage_status.into(),
+            case_ids: w.case_ids.iter().map(|s| s.to_string()).collect(),
+            facts: w.ground.len(),
+            diagrams: w.markdown.matches("```mermaid").count(),
+        })
+        .collect();
+    if let Ok(g) = st.ingested.lock() {
+        for w in g.iter() {
+            v.push(WorkLite {
+                id: w.id.clone(),
+                title: w.title.clone(),
+                url: w.url.clone(),
+                group: w.group.clone(),
+                topics: w.topics.clone(),
+                status: w.coverage_status.clone(),
+                case_ids: w.case_ids.clone(),
+                facts: 1,
+                diagrams: 0,
+            });
+        }
+    }
+    v
+}
+
+async fn research_list(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let mut works: Vec<serde_json::Value> = crate::research::RESEARCH_WORKS
+        .iter()
+        .map(|w| {
+            serde_json::json!({
+                "id": w.id, "title": w.title, "authors": w.authors, "venue": w.venue,
+                "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
+                "facts": w.ground.len(),
+                "diagrams": w.markdown.matches("```mermaid").count(),
+                "topics": w.topics,
+                "coverage_status": w.coverage_status,
+                "case_ids": w.case_ids,
+            })
+        })
+        .collect();
+    if let Ok(g) = st.ingested.lock() {
+        for w in g.iter() {
+            works.push(serde_json::json!({
+                "id": w.id, "title": w.title, "authors": w.authors, "venue": w.venue,
+                "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
+                "facts": 1, "diagrams": 0,
+                "topics": w.topics, "coverage_status": w.coverage_status,
+                "case_ids": w.case_ids, "ingested": true, "arxiv_id": w.arxiv_id,
+            }));
+        }
+    }
+    Json(serde_json::json!({ "works": works }))
 }
 
 async fn research_get(
+    State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    match crate::research::get(&id) {
-        Some(w) => Ok(Json(serde_json::json!({
+    if let Some(w) = crate::research::get(&id) {
+        return Ok(Json(serde_json::json!({
             "id": w.id,
             "title": w.title,
             "authors": w.authors,
@@ -2870,14 +2933,26 @@ async fn research_get(
                 "claim": f.claim, "source": f.source,
             })).collect::<Vec<_>>(),
             "markdown": w.markdown,
-        }))),
-        None => Err((
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "unknown research work" })),
-        )),
+        })));
     }
+    if let Ok(g) = st.ingested.lock() {
+        if let Some(w) = g.iter().find(|w| w.id == id) {
+            let first = w.abstract_text.split(". ").next().unwrap_or(&w.abstract_text).trim().to_string();
+            return Ok(Json(serde_json::json!({
+                "id": w.id, "title": w.title, "authors": w.authors, "venue": w.venue,
+                "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
+                "topics": w.topics, "coverage_status": w.coverage_status,
+                "case_ids": w.case_ids, "ingested": true, "arxiv_id": w.arxiv_id,
+                "ground": [{"claim": first, "source": "Abstract (radar intake)"}],
+                "markdown": crate::research::ingested_markdown(w),
+            })));
+        }
+    }
+    Err((
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({ "error": "unknown research work" })),
+    ))
 }
-
 
 /// arXiv id (version-stripped) from a work URL, for radar de-duplication.
 fn arxiv_id_of(url: &str) -> Option<String> {
@@ -2898,11 +2973,51 @@ fn arxiv_id_of(url: &str) -> Option<String> {
     None
 }
 
-fn known_arxiv_ids() -> std::collections::BTreeSet<String> {
-    crate::research::RESEARCH_WORKS
+fn known_arxiv_ids(st: &AppState) -> std::collections::BTreeSet<String> {
+    let mut ids: std::collections::BTreeSet<String> = crate::research::RESEARCH_WORKS
         .iter()
         .filter_map(|w| arxiv_id_of(w.url))
-        .collect()
+        .collect();
+    if let Ok(g) = st.ingested.lock() {
+        for w in g.iter() {
+            ids.insert(w.arxiv_id.clone());
+        }
+    }
+    ids
+}
+
+struct RawEntry {
+    arxiv_id: String,
+    title: String,
+    summary: String,
+    published: String,
+    authors: Vec<String>,
+}
+
+/// Parse arXiv Atom entries (id/title/summary/published/authors).
+fn parse_arxiv_entries(text: &str) -> Vec<RawEntry> {
+    let mut out = Vec::new();
+    for block in text.split("<entry>").skip(1) {
+        let Some(id_url) = xml_tag(block, "id") else { continue };
+        let Some(aid) = arxiv_id_of(&id_url) else { continue };
+        let mut authors = Vec::new();
+        let mut rest = block;
+        while let Some(pos) = rest.find("<author>") {
+            let after = &rest[pos..];
+            if let Some(name) = xml_tag(after, "name") {
+                authors.push(name);
+            }
+            rest = &after[8..];
+        }
+        out.push(RawEntry {
+            arxiv_id: aid,
+            title: xml_tag(block, "title").unwrap_or_default(),
+            summary: xml_tag(block, "summary").unwrap_or_default(),
+            published: xml_tag(block, "published").unwrap_or_default(),
+            authors,
+        });
+    }
+    out
 }
 
 fn xml_decode(s: &str) -> String {
@@ -2991,10 +3106,9 @@ const RADAR_QUERIES: &[&str] = &[
 /// Papers are de-duplicated by arXiv id and annotated with topic tags and
 /// whether the library already tracks them.
 async fn fetch_radar(st: &AppState, hours: u64, max: usize) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
-    let base = std::env::var("ARXIV_API_BASE")
-        .unwrap_or_else(|_| "https://export.arxiv.org/api/query".into());
+    let base = st.arxiv_base.trim_end_matches('/');
     let cutoff = iso_cutoff(hours);
-    let known = known_arxiv_ids();
+    let known = known_arxiv_ids(st);
     let mut by_id: std::collections::BTreeMap<String, serde_json::Value> = Default::default();
     let mut status: Vec<serde_json::Value> = Vec::new();
     for q in RADAR_QUERIES {
@@ -3006,33 +3120,20 @@ async fn fetch_radar(st: &AppState, hours: u64, max: usize) -> (Vec<serde_json::
             Ok(resp) if resp.status().is_success() => match resp.text().await {
                 Ok(text) => {
                     let mut count = 0usize;
-                    for block in text.split("<entry>").skip(1) {
-                        let Some(id_url) = xml_tag(block, "id") else { continue };
-                        let Some(aid) = arxiv_id_of(&id_url) else { continue };
-                        let published = xml_tag(block, "published").unwrap_or_default();
-                        if published < cutoff {
+                    for e in parse_arxiv_entries(&text) {
+                        if e.published < cutoff {
                             continue;
                         }
-                        let title = xml_tag(block, "title").unwrap_or_default();
-                        let summary = xml_tag(block, "summary").unwrap_or_default();
-                        let mut authors = Vec::new();
-                        let mut rest = block;
-                        while let Some(pos) = rest.find("<author>") {
-                            let after = &rest[pos..];
-                            if let Some(name) = xml_tag(after, "name") {
-                                authors.push(name);
-                            }
-                            rest = &after[8..];
-                        }
                         count += 1;
-                        let topics = radar_topics(&title, &summary);
+                        let topics = radar_topics(&e.title, &e.summary);
+                        let aid = e.arxiv_id.clone();
                         by_id.entry(aid.clone()).or_insert_with(|| {
                             serde_json::json!({
                                 "arxiv_id": aid,
-                                "title": title,
-                                "authors": authors,
-                                "summary": summary.chars().take(600).collect::<String>(),
-                                "published": published,
+                                "title": e.title,
+                                "authors": e.authors,
+                                "summary": e.summary.chars().take(600).collect::<String>(),
+                                "published": e.published,
                                 "url": format!("https://arxiv.org/abs/{aid}"),
                                 "topics": topics,
                                 "known": known.contains(&aid),
@@ -3103,45 +3204,41 @@ async fn api_research_coverage(
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     require_operator(&st, &headers)?;
-    let works: Vec<serde_json::Value> = crate::research::RESEARCH_WORKS
+    let lites = all_work_lites(&st);
+    let works: Vec<serde_json::Value> = lites
         .iter()
         .map(|w| {
             serde_json::json!({
                 "id": w.id, "title": w.title, "group": w.group, "url": w.url,
-                "topics": w.topics, "coverage_status": w.coverage_status,
-                "case_ids": w.case_ids, "facts": w.ground.len(),
-                "diagrams": w.markdown.matches("```mermaid").count(),
+                "topics": w.topics, "coverage_status": w.status,
+                "case_ids": w.case_ids, "facts": w.facts,
+                "diagrams": w.diagrams,
             })
         })
         .collect();
     let topics: Vec<serde_json::Value> = crate::research::RESEARCH_TOPICS
         .iter()
         .map(|t| {
-            let ws: Vec<_> = crate::research::RESEARCH_WORKS.iter().filter(|w| w.topics.contains(t)).collect();
-            let implemented = ws.iter().filter(|w| w.coverage_status == "implemented").count();
-            let partial = ws.iter().filter(|w| w.coverage_status == "partial").count();
+            let ws: Vec<_> = lites.iter().filter(|w| w.topics.iter().any(|x| x == *t)).collect();
+            let implemented = ws.iter().filter(|w| w.status == "implemented").count();
+            let partial = ws.iter().filter(|w| w.status == "partial").count();
             let not_modeled = ws.len() - implemented - partial;
             let pct = if ws.is_empty() {
                 0.0
             } else {
-                ws.iter().map(|w| coverage_pct(w.coverage_status)).sum::<f64>() / ws.len() as f64 * 100.0
+                ws.iter().map(|w| coverage_pct(&w.status)).sum::<f64>() / ws.len() as f64 * 100.0
             };
             serde_json::json!({
                 "topic": t, "works": ws.len(), "implemented": implemented,
                 "partial": partial, "not_modeled": not_modeled, "coverage_pct": pct,
-                "gaps": ws.iter().filter(|w| w.coverage_status == "not-modeled").map(|w| w.id).collect::<Vec<_>>(),
+                "gaps": ws.iter().filter(|w| w.status == "not-modeled").map(|w| w.id.clone()).collect::<Vec<_>>(),
             })
         })
         .collect();
-    let overall = if crate::research::RESEARCH_WORKS.is_empty() {
+    let overall = if lites.is_empty() {
         0.0
     } else {
-        crate::research::RESEARCH_WORKS
-            .iter()
-            .map(|w| coverage_pct(w.coverage_status))
-            .sum::<f64>()
-            / crate::research::RESEARCH_WORKS.len() as f64
-            * 100.0
+        lites.iter().map(|w| coverage_pct(&w.status)).sum::<f64>() / lites.len() as f64 * 100.0
     };
     let cases = agent_eval_sim::default_attack_cases();
     let detectors = agent_eval_sim::evaluate_detectors();
@@ -3216,7 +3313,7 @@ async fn api_research_plan(
             ));
         }
     }
-    let focus_match = |topics: &[&str]| focus.as_ref().map_or(true, |f| topics.contains(&f.as_str()));
+    let focus_match = |topics: &[String]| focus.as_ref().map_or(true, |f| topics.iter().any(|t| t == f));
 
     let mut actions: Vec<serde_json::Value> = Vec::new();
     let mut push = |phase: u32, title: String, why: String, evidence: serde_json::Value, effort: &str, impact: &str, steps: Vec<String>, verify: String| {
@@ -3284,19 +3381,20 @@ async fn api_research_plan(
 
     // 3) Not-modeled research works (phase 2: close the biggest literature gaps).
     let mut gap_count = 0usize;
-    for w in crate::research::RESEARCH_WORKS {
-        if w.coverage_status != "not-modeled" || !focus_match(w.topics) {
+    let plan_lites = all_work_lites(&st);
+    for w in &plan_lites {
+        if w.status != "not-modeled" || !focus_match(&w.topics) {
             continue;
         }
         gap_count += 1;
-        let eff = if w.ground.len() > 6 { "L" } else { "M" };
+        let eff = if w.facts > 6 { "L" } else { "M" };
         push(
             2,
             format!("Model findings from: {}", w.title),
-            format!("{} grounded facts ({}) are not represented in any attack case, scenario, or metric yet. Topics: {}.", w.ground.len(), w.id, w.topics.join(", ")),
-            serde_json::json!({"work_id": w.id, "url": w.url, "facts": w.ground.len(), "topics": w.topics}),
+            format!("{} grounded facts ({}) are not represented in any attack case, scenario, or metric yet. Topics: {}.", w.facts, w.id, w.topics.join(", ")),
+            serde_json::json!({"work_id": w.id, "url": w.url, "facts": w.facts, "topics": w.topics}),
             eff,
-            if w.topics.contains(&"security") || w.topics.contains(&"privacy") { "high" } else { "medium" },
+            if w.topics.iter().any(|t| t == "security") || w.topics.iter().any(|t| t == "privacy") { "high" } else { "medium" },
             vec![
                 "Map each ground fact to a testable case/metric or mark explicitly out-of-scope".into(),
                 "Add attack cases / scenarios / detector features with expected-guardrail assertions".into(),
@@ -3307,15 +3405,15 @@ async fn api_research_plan(
     }
 
     // 4) Partial works with no mapped cases (phase 3: cheap traceability wins).
-    for w in crate::research::RESEARCH_WORKS {
-        if w.coverage_status != "partial" || !w.case_ids.is_empty() || !focus_match(w.topics) {
+    for w in &plan_lites {
+        if w.status != "partial" || !w.case_ids.is_empty() || !focus_match(&w.topics) {
             continue;
         }
         push(
             3,
             format!("Trace remaining findings of: {}", w.title),
-            format!("Marked partial but no A2A case ids are linked yet ({} facts, topics {}).", w.ground.len(), w.topics.join(", ")),
-            serde_json::json!({"work_id": w.id, "url": w.url, "facts": w.ground.len()}),
+            format!("Marked partial but no A2A case ids are linked yet ({} facts, topics {}).", w.facts, w.topics.join(", ")),
+            serde_json::json!({"work_id": w.id, "url": w.url, "facts": w.facts}),
             "S",
             "medium",
             vec![
@@ -3383,18 +3481,13 @@ async fn api_research_plan(
     for (i, a) in actions.iter_mut().enumerate() {
         a["id"] = format!("ra-{:02}", i + 1).into();
     }
-    let overall = if crate::research::RESEARCH_WORKS.is_empty() {
+    let overall = if plan_lites.is_empty() {
         0.0
     } else {
-        crate::research::RESEARCH_WORKS
-            .iter()
-            .map(|w| coverage_pct(w.coverage_status))
-            .sum::<f64>()
-            / crate::research::RESEARCH_WORKS.len() as f64
-            * 100.0
+        plan_lites.iter().map(|w| coverage_pct(&w.status)).sum::<f64>() / plan_lites.len() as f64 * 100.0
     };
     let evidence_summary = serde_json::json!({
-        "works": crate::research::RESEARCH_WORKS.len(),
+        "works": plan_lites.len(),
         "not_modeled_focused": gap_count,
         "min_detector_recall": min_recall,
         "ledger_runs": all_runs.len(),
@@ -3449,6 +3542,150 @@ async fn api_research_plan(
         started,
     );
     let mut resp = resp_obj;
+    stamp_experiment(&mut resp, &rec);
+    Ok(Json(resp))
+}
+
+
+#[derive(Debug, Deserialize)]
+struct IngestReq {
+    arxiv_ids: Vec<String>,
+    #[serde(default)]
+    parent_run_id: Option<String>,
+}
+
+/// Bulk-ingest radar papers into the library: fetches each arXiv id
+/// server-side (id_list), de-duplicates against embedded + already-ingested
+/// works, persists stub records (abstract-derived, not-modeled), and records
+/// the batch in the experiment ledger. Ingested works immediately flow into
+/// the library list, coverage matrix, known-set de-duplication, and the
+/// next Plan of Action as literature gaps.
+async fn api_research_ingest(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<IngestReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    if req.arxiv_ids.is_empty() || req.arxiv_ids.len() > 50 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "arxiv_ids must contain 1..=50 ids"})),
+        ));
+    }
+    let known = known_arxiv_ids(&st);
+    let mut seen: std::collections::BTreeSet<String> = Default::default();
+    let mut wanted: Vec<String> = Vec::new();
+    let mut skipped: Vec<serde_json::Value> = Vec::new();
+    for id in &req.arxiv_ids {
+        let id = id.trim().to_string();
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        if known.contains(&id) {
+            skipped.push(serde_json::json!({"arxiv_id": id, "reason": "already tracked"}));
+        } else {
+            wanted.push(id);
+        }
+    }
+
+    let mut ingested_out: Vec<serde_json::Value> = Vec::new();
+    let mut errors: Vec<serde_json::Value> = Vec::new();
+    if !wanted.is_empty() {
+        let url = format!(
+            "{}?id_list={}&max_results={}",
+            st.arxiv_base.trim_end_matches('/'),
+            wanted.iter().map(|i| pct_encode(i)).collect::<Vec<_>>().join(","),
+            wanted.len()
+        );
+        let fetched: Result<Vec<RawEntry>, String> = match st.http.get(&url).timeout(Duration::from_secs(30)).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.text().await {
+                Ok(text) => Ok(parse_arxiv_entries(&text)),
+                Err(e) => Err(e.to_string()),
+            },
+            Ok(resp) => Err(format!("HTTP {}", resp.status())),
+            Err(e) => Err(e.to_string()),
+        };
+        match fetched {
+            Ok(entries) => {
+                let by_id: std::collections::BTreeMap<String, RawEntry> =
+                    entries.into_iter().map(|e| (e.arxiv_id.clone(), e)).collect();
+                for id in &wanted {
+                    match by_id.get(id) {
+                        Some(e) => {
+                            let topics: Vec<String> =
+                                radar_topics(&e.title, &e.summary).iter().map(|t| t.to_string()).collect();
+                            let summary: String = e
+                                .summary
+                                .split(". ")
+                                .next()
+                                .unwrap_or(&e.summary)
+                                .trim()
+                                .chars()
+                                .take(300)
+                                .collect();
+                            let authors = if e.authors.len() > 6 {
+                                format!("{}, et al.", e.authors[..6].join(", "))
+                            } else {
+                                e.authors.join(", ")
+                            };
+                            let rec = crate::IngestedWork {
+                                id: crate::research::ingested_slug(id),
+                                title: e.title.clone(),
+                                authors,
+                                venue: format!("arXiv:{id}"),
+                                year: e.published.chars().take(4).collect(),
+                                url: format!("https://arxiv.org/abs/{id}"),
+                                group: "Radar intake".into(),
+                                summary,
+                                topics,
+                                coverage_status: "not-modeled".into(),
+                                case_ids: vec![],
+                                arxiv_id: id.clone(),
+                                published: e.published.clone(),
+                                abstract_text: e.summary.clone(),
+                                ingested_at_ms: now_ms(),
+                            };
+                            let work_id = rec.id.clone();
+                            st.ingest_work(rec);
+                            ingested_out.push(serde_json::json!({
+                                "id": work_id, "arxiv_id": id, "title": e.title,
+                            }));
+                        }
+                        None => errors.push(serde_json::json!({"arxiv_id": id, "error": "not found on arXiv"})),
+                    }
+                }
+            }
+            Err(e) => {
+                for id in &wanted {
+                    errors.push(serde_json::json!({"arxiv_id": id, "error": e.clone()}));
+                }
+            }
+        }
+    }
+
+    let rec = record_exp(
+        &st,
+        ExpMeta {
+            label: Some("radar-ingest".into()),
+            parent_run_id: req.parent_run_id.clone(),
+            ..ExpMeta::new("research_ingest", "deterministic-sim")
+        },
+        None,
+        serde_json::json!({"arxiv_ids": wanted}),
+        serde_json::json!({"arxiv_ids": req.arxiv_ids, "parent_run_id": req.parent_run_id}),
+        serde_json::json!({
+            "ingested": ingested_out.iter().filter_map(|o| o["arxiv_id"].as_str()).collect::<Vec<_>>(),
+            "skipped": skipped.iter().filter_map(|o| o["arxiv_id"].as_str()).collect::<Vec<_>>(),
+            "errors": errors.len(),
+        }),
+        started,
+    );
+    let mut resp = serde_json::json!({
+        "ingested": ingested_out,
+        "skipped": skipped,
+        "errors": errors,
+    });
     stamp_experiment(&mut resp, &rec);
     Ok(Json(resp))
 }
@@ -3549,6 +3786,9 @@ mod tests {
             consumption: Arc::new(std::sync::Mutex::new(vec![])),
             consumption_store: dir.join("consumption.jsonl"),
             ledger: Arc::new(crate::Ledger::open(dir.join("experiments.jsonl"))),
+            ingested: Arc::new(std::sync::Mutex::new(vec![])),
+            research_store: dir.join("research-ingested.jsonl"),
+            arxiv_base: "http://127.0.0.1:1/api/query".into(),
         };
         let plain = HeaderMap::new();
         assert!(require_operator(&st, &plain).is_err());

@@ -296,3 +296,18 @@ closing the cycle the audits opened:
   Action), detector-quality chart + table, gap drill-downs into the
   library work, plan download (JSON/Markdown) and ledger bundle
   export from the trace panel.
+
+### Bulk ingest of radar papers (follow-up)
+
+Radar cards are bulk-selectable (checkboxes, select-all-new, clear,
+count-gated Ingest button). `POST /api/research/ingest` fetches the
+selected arXiv ids server-side (`id_list`), de-duplicates against the
+embedded library and prior ingests, persists intake stubs
+(`research-ingested.jsonl` next to the agent store; abstract-derived
+ground fact, `not-modeled` status) and records a `research_ingest`
+ledger entry. Ingested works immediately appear in the Library
+("Radar intake" group), the coverage matrix (raising gap counts —
+honestly), the radar known-set, and the next Plan of Action as
+literature-gap actions. Ingest is the intake half of the loop;
+grounding fetched abstracts into section-level facts remains human/
+LLM-assisted work, tracked by the stubs' coverage status.

@@ -3181,6 +3181,27 @@ function consShortKey(k) {
   if (k.includes("T")) return k.slice(8, 13) + "h";
   return k.length >= 10 ? k.slice(5) : k;
 }
+function consGrid(ctx, w, h, padL, padT, padB, max) {
+  ctx.font = "11px ui-monospace, monospace";
+  for (let g = 0; g <= 4; g++) {
+    const v = (max * (4 - g)) / 4;
+    const y = padT + ((h - padT - padB) * g) / 4;
+    ctx.strokeStyle = cssVar("--color-grid", "rgba(255,255,255,0.045)");
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - 8, y); ctx.stroke();
+    ctx.fillStyle = C_DIM; ctx.textAlign = "right";
+    ctx.fillText(fmtTok(Math.round(v)), padL - 6, y + 3);
+  }
+  ctx.strokeStyle = cssVar("--color-border", "rgba(255,255,255,0.18)");
+  ctx.beginPath(); ctx.moveTo(padL, h - padB); ctx.lineTo(w - 8, h - padB); ctx.stroke();
+  ctx.textAlign = "left";
+}
+function consSeg(ctx, x, yTop, bw, bh, color, topRound) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  if (topRound && ctx.roundRect) ctx.roundRect(x, yTop, bw, bh + 6, [6, 6, 0, 0]);
+  else ctx.rect(x, yTop, bw, bh);
+  ctx.fill();
+}
 function consStackedChart(cv, chart) {
   if (!cv) return;
   regRedraw(cv, () => consStackedChart(cv, chart));
@@ -3190,35 +3211,41 @@ function consStackedChart(cv, chart) {
   const series = (chart && chart.series) || [];
   const colors = consSeriesColors();
   const max = Math.max(1, ...buckets.map((b) => b.total || 0));
-  const padB = 22, padT = 14, padX = 8;
-  ctx.strokeStyle = cssVar("--color-grid", "rgba(255,255,255,0.045)");
-  ctx.fillStyle = C_DIM;
-  ctx.font = "11px ui-monospace, monospace";
-  for (let g = 0; g <= 4; g++) {
-    const y = padT + ((h - padT - padB) * g) / 4;
-    ctx.beginPath(); ctx.moveTo(padX, y); ctx.lineTo(w - padX, y); ctx.stroke();
-  }
-  ctx.fillText(fmtTok(max), padX, padT - 3);
+  const padL = 52, padT = 22, padB = 24;
+  const plotW = w - padL - 12, plotH = h - padT - padB;
+  consGrid(ctx, w, h, padL, padT, padB, max);
   if (!buckets.length || max <= 1) {
-    ctx.fillStyle = C_DIM;
-    ctx.fillText("no token buckets in this range", padX + 4, h / 2);
+    ctx.fillStyle = C_DIM; ctx.font = "12px system-ui";
+    ctx.fillText("no token buckets in this range", padL + 4, h / 2);
     return;
   }
-  const bw = (w - padX * 2) / buckets.length;
+  const slot = plotW / buckets.length;
+  const bw = Math.min(56, Math.max(8, slot * 0.62));
+  const labelEvery = Math.max(1, Math.ceil(buckets.length / 12));
   buckets.forEach((b, i) => {
+    const cx = padL + slot * i + slot / 2;
+    const x = cx - bw / 2;
     let y = h - padB;
-    const x = padX + i * bw;
+    // find topmost nonzero segment for the rounded cap
+    let topIdx = -1;
+    series.forEach((s2, si) => { if (((b.values || {})[s2.id] || 0) > 0) topIdx = si; });
     series.forEach((s, si) => {
       const v = (b.values || {})[s.id] || 0;
-      const bh = (v / max) * (h - padT - padB);
-      if (bh > 0.5) {
-        ctx.fillStyle = colors[si % colors.length];
-        ctx.fillRect(x + 1, y - bh, Math.max(1, bw - 2), bh);
-      }
+      const bh = (v / max) * plotH;
+      if (bh > 0.5) consSeg(ctx, x, y - bh, bw, Math.max(1, bh - 1), colors[si % colors.length], si === topIdx);
       y -= bh;
     });
-    ctx.fillStyle = C_DIM;
-    ctx.fillText(consShortKey(b.key), x + 1, h - 7);
+    if ((b.total || 0) > 0) {
+      ctx.fillStyle = cssVar("--color-text", "#e6edf3");
+      ctx.font = "bold 11px system-ui"; ctx.textAlign = "center";
+      ctx.fillText(fmtTok(b.total), cx, h - padB - ((b.total / max) * plotH) - 6);
+      ctx.font = "11px ui-monospace, monospace";
+    }
+    if (i % labelEvery === 0) {
+      ctx.fillStyle = C_DIM; ctx.textAlign = "center";
+      ctx.fillText(consShortKey(b.key), cx, h - 8);
+      ctx.textAlign = "left";
+    }
   });
 }
 function consLocalChart(cv, runs) {
@@ -3227,27 +3254,37 @@ function consLocalChart(cv, runs) {
   const { ctx, w, h } = fitCanvas(cv);
   ctx.clearRect(0, 0, w, h);
   const rows = (runs || []).slice(0, 18).slice().reverse();
-  const padB = 30, padT = 14, padX = 8;
+  const padL = 52, padT = 18, padB = 36;
   const max = Math.max(1, ...rows.map((r) => r.total_tokens || 0));
-  ctx.fillStyle = C_DIM;
-  ctx.font = "11px ui-monospace, monospace";
-  ctx.fillText("max " + fmtTok(max) + " tokens/run · amber=prompt, blue=completion", padX, padT - 3);
+  const plotW = w - padL - 12, plotH = h - padT - padB;
+  consGrid(ctx, w, h, padL, padT, padB, max);
   if (!rows.length) {
-    ctx.fillText("no local A2A runs recorded yet", padX + 4, h / 2);
+    ctx.fillStyle = C_DIM; ctx.font = "12px system-ui";
+    ctx.fillText("no local A2A runs recorded yet", padL + 4, h / 2);
     return;
   }
-  const bw = (w - padX * 2) / rows.length;
+  const slot = plotW / rows.length;
+  const bw = Math.min(96, Math.max(10, slot * 0.55));
   rows.forEach((r, i) => {
-    const x = padX + i * bw;
-    const hp = ((r.prompt_tokens || 0) / max) * (h - padT - padB);
-    const hc = ((r.completion_tokens || 0) / max) * (h - padT - padB);
-    ctx.fillStyle = cssVar("--color-accent", "#f0b03a");
-    ctx.fillRect(x + 1, h - padB - hp, Math.max(1, bw - 3), hp);
-    ctx.fillStyle = cssVar("--color-info", "#6ea8ff");
-    ctx.fillRect(x + 1, h - padB - hp - hc, Math.max(1, bw - 3), hc);
-    ctx.fillStyle = C_DIM;
-    ctx.fillText(String(i + 1), x + 1, h - padB + 12);
-    ctx.fillText(consShortKey(new Date(r.ts_ms).toISOString().slice(0, 10)), x + 1, h - 2);
+    const cx = padL + slot * i + slot / 2;
+    const x = cx - bw / 2;
+    const hp = ((r.prompt_tokens || 0) / max) * plotH;
+    const hc = ((r.completion_tokens || 0) / max) * plotH;
+    const base = h - padB;
+    if (hp > 0.5) consSeg(ctx, x, base - hp, bw, Math.max(1, hp - 1), cssVar("--color-accent", "#f0b03a"), !(hc > 0.5));
+    if (hc > 0.5) consSeg(ctx, x, base - hp - hc, bw, Math.max(1, hc - 1), cssVar("--color-info", "#6ea8ff"), true);
+    const total = r.total_tokens || 0;
+    if (total > 0) {
+      ctx.fillStyle = cssVar("--color-text", "#e6edf3");
+      ctx.font = "bold 11px system-ui"; ctx.textAlign = "center";
+      ctx.fillText(fmtTok(total), cx, base - hp - hc - 6);
+      ctx.font = "11px ui-monospace, monospace";
+    }
+    ctx.fillStyle = C_DIM; ctx.textAlign = "center";
+    ctx.fillText("#" + (i + 1), cx, h - padB + 13);
+    const dt = new Date(r.ts_ms || 0);
+    ctx.fillText(isNaN(dt) ? "" : dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), cx, h - 6);
+    ctx.textAlign = "left";
   });
 }
 

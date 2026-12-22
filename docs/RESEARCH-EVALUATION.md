@@ -493,3 +493,19 @@ parse (token cap), fixed with max_tokens 3200 + one retry carrying a
 strict-JSON reminder + server-side logging of unparseable replies.
 Verified live on GHOST: template=true, 2 valid diagrams, 17 ground
 facts in the detail table, "2/2 diagrams rendered".
+
+### SWARM-GUARD-2: finer/larger guardrail scaling + privacy variants (follow-up)
+
+New `POST /api/swarm/fleet` generalizes the showcase scaling treatment
+(seeded slot assignment, `run_swarm_fleet_full`) to arbitrary specs,
+sizes, coverages and forced archetypes. The v2 campaign
+(`run_scaling2.py`, batch `swarm-guard2-20261223`, ~1,210 runs) sweeps
+4 preset scenarios × fleets {15,60,120,240} × coverage 0–100% by 10pp
+× 5 reps, plus exfil-forced privacy variants (medical supervisor/
+peer, card peer). Findings: all four scenarios reach ≥90% of full
+detection at 90% coverage at swarm 240 (cov90=90% each); monotonicity
+holds within 10pp tolerance (6% violations); size effect at 50% is
+scenario-dependent (medical −27pp at 240, card +13pp); privacy peer
+exfiltration leaks widest (60% detected @50% coverage, peak 34 vs
+supervisor 22; animated demo shows 22 compromised vs 2 detected at
+tick 40). Detailed report `REPORT-2.md` with curves/heatmaps/GIF.

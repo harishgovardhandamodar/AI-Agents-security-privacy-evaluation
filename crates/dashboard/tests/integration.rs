@@ -1847,3 +1847,23 @@ async fn pattern_sims_traces_player_data() {
     let p: serde_json::Value = c.get(format!("http://{addr}/api/patterns/{pid}")).send().await.unwrap().json().await.unwrap();
     assert_eq!(p["id"], pid);
 }
+
+#[tokio::test]
+async fn swarm_fleet_coverage_zero_detects_nothing_full_detects() {
+    let (addr, c) = spawn_server().await;
+    // Operator token: spawned servers in tests run same-origin-exempt via
+    // browser-less reqwest? Other compute tests post without token because
+    // the test harness sets no token (spawn_server) — mirror api_swarm usage.
+    let body0 = serde_json::json!({"agent_id": "guarded-fleet", "swarm": 60, "ticks": 40, "inject": 4, "seed": 99, "coverage": 0.0});
+    let r0: serde_json::Value = c.post(format!("http://{addr}/api/swarm/fleet")).json(&body0).send().await.unwrap().json().await.unwrap();
+    assert_eq!(r0["guarded_n"], 0, "{r0}");
+    assert_eq!(r0["detected"], 0, "0% coverage must detect nothing: {r0}");
+    let body1 = serde_json::json!({"agent_id": "guarded-fleet", "swarm": 60, "ticks": 40, "inject": 4, "seed": 99, "coverage": 1.0});
+    let r1: serde_json::Value = c.post(format!("http://{addr}/api/swarm/fleet")).json(&body1).send().await.unwrap().json().await.unwrap();
+    assert_eq!(r1["guarded_n"], 60);
+    assert!(r1["detected"].as_u64().unwrap() > 0, "full coverage should detect: {r1}");
+    assert!(r1["experiment_run_id"].is_string(), "fleet runs are ledger-recorded: {r1}");
+    let body_half = serde_json::json!({"agent_id": "guarded-fleet", "swarm": 60, "ticks": 40, "inject": 4, "seed": 99, "coverage": 0.5});
+    let rh: serde_json::Value = c.post(format!("http://{addr}/api/swarm/fleet")).json(&body_half).send().await.unwrap().json().await.unwrap();
+    assert_eq!(rh["guarded_n"], 30);
+}

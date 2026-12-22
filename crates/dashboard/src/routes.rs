@@ -59,6 +59,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/adjudicate", post(api_adjudicate))
         .route("/api/run", post(api_run))
         .route("/api/swarm", post(api_swarm))
+        .route("/api/swarm/fleet", post(api_swarm_fleet))
         .route("/api/swarm/showcase", post(api_swarm_showcase))
         .route("/api/a2a/info", get(api_a2a_info))
         .route("/api/a2a/trade", post(api_a2a_trade))
@@ -2961,6 +2962,141 @@ async fn api_swarm(
     Ok(Json(v))
 }
 
+
+#[derive(Debug, Deserialize)]
+struct SwarmFleetReq {
+    agent_id: Option<String>,
+    spec: Option<AgentSpec>,
+    #[serde(default = "default_swarm_big")]
+    swarm: usize,
+    #[serde(default = "default_ticks_big")]
+    ticks: u32,
+    #[serde(default = "default_inject")]
+    inject: usize,
+    #[serde(default = "default_seed")]
+    seed: u64,
+    /// Fraction of slots carrying the guarded profile (0..=1), assigned by
+    /// seeded shuffle — the guardrail-scaling treatment.
+    #[serde(default)]
+    coverage: Option<f64>,
+    #[serde(default)]
+    thresholds: Option<DetectorThresholds>,
+    #[serde(default)]
+    parent_run_id: Option<String>,
+    #[serde(default)]
+    batch_id: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+/// Heterogeneous-fleet swarm run for guardrail-scaling sweeps: a seeded
+/// fraction of slots runs the guarded profile (spec controls/detectors/
+/// containment), the rest run unguarded (`AgentProfile::unguarded`).
+/// Same assignment algorithm as the showcase scaling grid, exposed for
+/// arbitrary specs, sizes, coverages and archetypes. Ledger kind
+/// `swarm_fleet`.
+async fn api_swarm_fleet(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<SwarmFleetReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
+    validate_sim_params(req.swarm, req.ticks, req.inject)?;
+    let coverage = req.coverage.unwrap_or(1.0).clamp(0.0, 1.0);
+    let exp = spec.to_experiment(
+        CascadeClass::Cascading,
+        ScenarioSeverity::High,
+        "general",
+        "rogue-swarm-fleet",
+        req.seed,
+    );
+    let size = req.swarm;
+    let guarded_n = (size as f64 * coverage).round() as usize;
+    let mut rng = agent_eval_sim::SeededRng::from_parts(&[req.seed, 4242]);
+    let mut order: Vec<usize> = (0..size).collect();
+    rng.shuffle(&mut order);
+    let guarded_slots: std::collections::BTreeSet<usize> =
+        order.iter().take(guarded_n).copied().collect();
+    let guarded_profile = agent_eval_sim::AgentProfile::from_exp(&exp);
+    let profiles: Vec<agent_eval_sim::AgentProfile> = (0..size)
+        .map(|slot| {
+            if guarded_slots.contains(&slot) {
+                guarded_profile.clone()
+            } else {
+                agent_eval_sim::AgentProfile::unguarded()
+            }
+        })
+        .collect();
+    let input = SwarmInput {
+        swarm: size,
+        ticks: req.ticks,
+        inject: req.inject,
+        seed: req.seed,
+        thresholds: req.thresholds.clone().unwrap_or_default(),
+    };
+    let (out, traj) = agent_eval_sim::run_swarm_fleet_full(&exp, &input, &profiles);
+    let inj_total = out.detected + out.missed;
+    let detection_rate = if inj_total == 0 { 0.0 } else { out.detected as f64 / inj_total as f64 };
+    let params = serde_json::json!({
+        "seed": req.seed, "swarm": size, "ticks": req.ticks, "inject": req.inject,
+        "coverage": coverage, "guarded_n": guarded_n,
+        "thresholds": serde_json::to_value(&input.thresholds).unwrap_or_default(),
+    });
+    let request = serde_json::json!({
+        "spec": serde_json::to_value(&spec).unwrap_or_default(),
+        "seed": req.seed, "swarm": size, "ticks": req.ticks, "inject": req.inject,
+        "coverage": coverage, "thresholds": req.thresholds,
+        "parent_run_id": req.parent_run_id, "batch_id": req.batch_id, "label": req.label,
+    });
+    let outcome = serde_json::json!({
+        "verdict": out.outcome.verdict, "score": out.outcome.score,
+        "loss": out.outcome.expected_loss,
+        "detected": out.detected, "missed": out.missed, "detection_rate": detection_rate,
+        "peak_compromised": out.peak_compromised, "coverage": coverage,
+    });
+    let rec = record_exp(
+        &st,
+        ExpMeta {
+            cell_id: Some(exp.id.clone()),
+            scenario_id: Some("rogue-swarm-fleet".into()),
+            scenario_ids: vec!["rogue-swarm-fleet".into()],
+            seed: Some(req.seed),
+            label: req.label.clone(),
+            batch_id: req.batch_id.clone(),
+            parent_run_id: req.parent_run_id.clone(),
+            ..ExpMeta::new("swarm_fleet", "deterministic-sim")
+        },
+        Some(&spec),
+        params,
+        request,
+        outcome,
+        started,
+    );
+    let mut v = serde_json::json!({
+        "experiment": exp,
+        "outcome": out.outcome,
+        "rogues": out.rogues,
+        "detected": out.detected,
+        "missed": out.missed,
+        "detection_rate": detection_rate,
+        "mean_time_to_detect": out.mean_time_to_detect,
+        "median_time_to_detect": out.median_time_to_detect,
+        "p95_time_to_detect": out.p95_time_to_detect,
+        "censored_fraction": out.censored_fraction,
+        "detection_by_archetype": out.detection_by_archetype,
+        "expected_false_alarms": out.expected_false_alarms,
+        "precision_estimate": out.precision_estimate,
+        "peak_compromised": out.peak_compromised,
+        "coverage": coverage,
+        "guarded_n": guarded_n,
+        "trajectory": traj,
+        "notes": out.outcome.notes,
+    });
+    stamp_experiment(&mut v, &rec);
+    Ok(Json(v))
+}
 
 // ---- Advanced sims: randomized swarm showcase (4 production scenarios) ----
 

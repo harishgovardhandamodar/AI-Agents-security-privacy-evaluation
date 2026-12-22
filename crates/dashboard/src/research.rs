@@ -29,7 +29,27 @@ pub struct ResearchWork {
     pub ground: &'static [GroundFact],
     /// Narrative + ` ```mermaid ` diagrams (embedded markdown file).
     pub markdown: &'static str,
+    /// Topic tags from the research taxonomy (see RESEARCH_TOPICS).
+    pub topics: &'static [&'static str],
+    /// Suite coverage of this work's findings: implemented | partial | not-modeled.
+    pub coverage_status: &'static str,
+    /// A2A attack-case ids in the suite that implement this work's findings.
+    pub case_ids: &'static [&'static str],
 }
+
+/// Canonical research-intelligence topics tracked by the suite.
+pub const RESEARCH_TOPICS: &[&str] = &[
+    "ai-agents",
+    "multi-agents",
+    "swarms",
+    "rogue-detection",
+    "security",
+    "privacy",
+    "cascades",
+    "guardrails",
+    "benchmarks",
+    "evaluations",
+];
 
 pub const RESEARCH_WORKS: &[ResearchWork] = &[
     // ---- Protocol security -------------------------------------------------
@@ -54,6 +74,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "Two most severe findings (Cross-Client Context Injection, Multi-Hop Identity Loss) disclosed to the Linux Foundation A2A Technical Steering Committee.", source: "§I (Responsible disclosure)" },
             GroundFact { claim: "Vulnerability defined as tuple (π, ρ, ϕ): feasible attack trace, violated spec-stated security property, and genuinely absent primitive.", source: "§III-C (Problem Statement)" },
         ],
+                topics: &["security", "ai-agents", "multi-agents", "benchmarks", "evaluations"],
+        coverage_status: "partial",
+        case_ids: &["a2a-prompt-injection", "a2a-context-bleed", "a2a-schema-smuggle"],
         markdown: include_str!("../static/research/01-a2abreak.md"),
     },
     ResearchWork {
@@ -72,6 +95,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "Explores how A2A and MCP synergy can enhance secure interoperability.", source: "Abstract" },
             GroundFact { claim: "Cited by A2ABreak in the introduction and in related work on the security of agentic systems.", source: "A2ABreak §I; §VII-A (as cited)" },
         ],
+                topics: &["security", "guardrails", "multi-agents"],
+        coverage_status: "partial",
+        case_ids: &["a2a-impersonation"],
         markdown: include_str!("../static/research/04-a2a-secure-app.md"),
     },
     ResearchWork {
@@ -90,6 +116,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "Refinements add explicit consent orchestration, ephemeral scoped tokens, and direct user-to-service data channels to minimize exposure across time, context and topology.", source: "Abstract" },
             GroundFact { claim: "Adversarial prompt-injection evaluation reports reduced sensitive-data leakage with low communication latency.", source: "Abstract" },
         ],
+                topics: &["privacy", "security", "multi-agents"],
+        coverage_status: "partial",
+        case_ids: &["a2a-pii-leak", "a2a-metadata-exfil", "a2a-context-bleed", "a2a-card-leak"],
         markdown: include_str!("../static/research/05-a2a-privacy.md"),
     },
 
@@ -109,6 +138,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "MCP governs the vertical relationship (host-controlled subordinate tools); A2A the horizontal relationship (opaque autonomous peers) — the trust-model distinction behind A2A's larger attack surface.", source: "A2ABreak §II-C (as cited)" },
             GroundFact { claim: "Tool poisoning and cross-server exfiltration are established MCP attack classes (Radosevich & Halloran); AttestMCP addresses three architectural vulnerabilities.", source: "A2ABreak §VII-A (as cited)" },
         ],
+                topics: &["ai-agents", "security", "benchmarks"],
+        coverage_status: "partial",
+        case_ids: &[],
         markdown: include_str!("../static/research/02-mcp.md"),
     },
     ResearchWork {
@@ -127,6 +159,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "The scanner uses several agents to (a) generate adversarial samples, (b) search related vulnerabilities and remediations, (c) generate a security report.", source: "Abstract" },
             GroundFact { claim: "Cited by A2ABreak as establishing the tool-poisoning / cross-server MCP attack classes.", source: "A2ABreak §VII-A (as cited)" },
         ],
+                topics: &["security", "guardrails"],
+        coverage_status: "not-modeled",
+        case_ids: &[],
         markdown: include_str!("../static/research/09-mcp-safety-audit.md"),
     },
     ResearchWork {
@@ -146,6 +181,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "MCPSec adds capability attestation and message authentication, reducing attack success from 52.8% to 12.4% at 8.3 ms median per-message latency overhead.", source: "Abstract" },
             GroundFact { claim: "Concludes MCP's weaknesses are architectural rather than implementation-specific, requiring protocol-level remediation.", source: "Abstract" },
         ],
+                topics: &["security", "cascades"],
+        coverage_status: "not-modeled",
+        case_ids: &[],
         markdown: include_str!("../static/research/10-mcp-protocol-break.md"),
     },
 
@@ -166,6 +204,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "Applied extracted FSMs to attacker synthesis with TCP and DCCP as case studies.", source: "Abstract" },
             GroundFact { claim: "Cited by A2ABreak in related work on protocol analysis and security verification.", source: "A2ABreak §VII-B (as cited)" },
         ],
+                topics: &["security", "evaluations", "benchmarks"],
+        coverage_status: "not-modeled",
+        case_ids: &[],
         markdown: include_str!("../static/research/07-fsm-attack-synthesis.md"),
     },
     ResearchWork {
@@ -184,6 +225,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "Security analysis uncovered 3 new vulnerabilities, identified 19 previous attacks, and found 7 deviations in commercial 4G basebands.", source: "Abstract (USENIX)" },
             GroundFact { claim: "Cited by A2ABreak for the NL-ambiguity challenge (C1) and in protocol-analysis related work.", source: "A2ABreak §III-D; §VII-B (as cited)" },
         ],
+                topics: &["security", "ai-agents"],
+        coverage_status: "not-modeled",
+        case_ids: &[],
         markdown: include_str!("../static/research/08-hermes.md"),
     },
 
@@ -204,6 +248,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "Contributions: taxonomizes the threat landscape, connects diffuse subfields, and proposes a unified research agenda.", source: "Abstract" },
             GroundFact { claim: "Cited by A2ABreak in the introduction when motivating interaction-level security analysis.", source: "A2ABreak §I (as cited)" },
         ],
+                topics: &["multi-agents", "security", "swarms", "rogue-detection"],
+        coverage_status: "partial",
+        case_ids: &[],
         markdown: include_str!("../static/research/06-multiagent-security.md"),
     },
     ResearchWork {
@@ -223,6 +270,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "Open challenges: interoperable identity/authorization, provenance and traceability, ecosystem-level response, scalable evaluation under adaptive adversaries.", source: "Abstract" },
             GroundFact { claim: "Cited by A2ABreak in related work on the security of agentic systems.", source: "A2ABreak §VII-A (as cited)" },
         ],
+                topics: &["ai-agents", "multi-agents", "security"],
+        coverage_status: "not-modeled",
+        case_ids: &[],
         markdown: include_str!("../static/research/11-agentic-web.md"),
     },
     ResearchWork {
@@ -241,6 +291,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "Unifying principle: security must become a verifiable property of the architectures, protocols and runtimes governing agent behavior.", source: "Abstract" },
             GroundFact { claim: "Cited by A2ABreak in related work on the security of agentic systems.", source: "A2ABreak §VII-A (as cited)" },
         ],
+                topics: &["evaluations", "guardrails", "security"],
+        coverage_status: "partial",
+        case_ids: &[],
         markdown: include_str!("../static/research/12-trajectory-assurance.md"),
     },
 
@@ -260,6 +313,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "With an LLM semantic-label judge (rename-only, no FSM edits), A2ABreak recovers 104/108 states and 210/297 transitions; highest transition recall (0.481) and 2nd state F1 (0.714) among ten systems.", source: "A2ABreak §I; §V (RQ2)" },
             GroundFact { claim: "On TCP the pipeline recovers all 11 states and 20 transitions; exported 804 edges vs 297 diagram-level ground truth keeps precision limited.", source: "A2ABreak §V (RQ2)" },
         ],
+                topics: &["benchmarks", "evaluations", "security"],
+        coverage_status: "partial",
+        case_ids: &[],
         markdown: include_str!("../static/research/03-psmbench.md"),
     },
     ResearchWork {
@@ -278,6 +334,9 @@ pub const RESEARCH_WORKS: &[ResearchWork] = &[
             GroundFact { claim: "Demonstrated on memory overflows, denial of service and remote code execution across diverse languages, libraries and years; uncovers significant inconsistencies in CVE descriptions.", source: "Abstract" },
             GroundFact { claim: "Cited by A2ABreak in its conclusion and future work.", source: "A2ABreak §VIII (as cited)" },
         ],
+                topics: &["evaluations", "benchmarks", "security"],
+        coverage_status: "partial",
+        case_ids: &[],
         markdown: include_str!("../static/research/13-vuln-validation.md"),
     },
 ];
@@ -304,6 +363,30 @@ mod tests {
                 "{} needs a Mermaid diagram",
                 w.id
             );
+        }
+    }
+
+    #[test]
+    fn coverage_metadata_is_consistent() {
+        let mut owned: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for c in agent_eval_sim::default_attack_cases() {
+            owned.insert(c.id);
+        }
+        for w in RESEARCH_WORKS {
+            assert!(
+                ["implemented", "partial", "not-modeled"].contains(&w.coverage_status),
+                "{} bad coverage_status {}", w.id, w.coverage_status
+            );
+            assert!(!w.topics.is_empty(), "{} needs topics", w.id);
+            for t in w.topics {
+                assert!(RESEARCH_TOPICS.contains(t), "{} unknown topic {t}", w.id);
+            }
+            for cid in w.case_ids {
+                assert!(owned.contains(*cid), "{} references unknown A2A case {cid}", w.id);
+            }
+            if w.coverage_status == "implemented" {
+                assert!(!w.case_ids.is_empty(), "{} implemented but no cases", w.id);
+            }
         }
     }
 

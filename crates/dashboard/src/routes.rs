@@ -64,6 +64,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/design/{id}", get(design_get))
         .route("/api/research", get(research_list))
         .route("/api/research/{id}", get(research_get))
+        .route("/api/research/coverage", get(api_research_coverage))
+        .route("/api/research/radar", get(api_research_radar))
+        .route("/api/research/plan", post(api_research_plan))
         .route("/vendor/mermaid.min.js", get(vendor_mermaid))
         .with_state(state)
 }
@@ -2840,6 +2843,9 @@ async fn research_list() -> Json<serde_json::Value> {
             "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
             "facts": w.ground.len(),
             "diagrams": w.markdown.matches("```mermaid").count(),
+            "topics": w.topics,
+            "coverage_status": w.coverage_status,
+            "case_ids": w.case_ids,
         })).collect::<Vec<_>>(),
     }))
 }
@@ -2857,6 +2863,9 @@ async fn research_get(
             "url": w.url,
             "group": w.group,
             "summary": w.summary,
+            "topics": w.topics,
+            "coverage_status": w.coverage_status,
+            "case_ids": w.case_ids,
             "ground": w.ground.iter().map(|f| serde_json::json!({
                 "claim": f.claim, "source": f.source,
             })).collect::<Vec<_>>(),
@@ -2867,6 +2876,581 @@ async fn research_get(
             Json(serde_json::json!({ "error": "unknown research work" })),
         )),
     }
+}
+
+
+/// arXiv id (version-stripped) from a work URL, for radar de-duplication.
+fn arxiv_id_of(url: &str) -> Option<String> {
+    for marker in ["/abs/", "/html/"] {
+        if let Some(pos) = url.find(marker) {
+            let rest = &url[pos + marker.len()..];
+            let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
+            let id = id.trim_end_matches(|c: char| c.is_ascii_digit() == false && c != '.');
+            let id = match id.rfind('v') {
+                Some(v) if id[v + 1..].chars().all(|c| c.is_ascii_digit()) && !id[v + 1..].is_empty() => &id[..v],
+                _ => id,
+            };
+            if id.contains('.') {
+                return Some(id.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn known_arxiv_ids() -> std::collections::BTreeSet<String> {
+    crate::research::RESEARCH_WORKS
+        .iter()
+        .filter_map(|w| arxiv_id_of(w.url))
+        .collect()
+}
+
+fn xml_decode(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn xml_tag<'a>(block: &'a str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let s = block.find(&open)? + open.len();
+    let e = block[s..].find(&close)? + s;
+    Some(xml_decode(&block[s..e]))
+}
+
+fn pct_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// ISO-8601 UTC string for (now - hours), via civil-from-days arithmetic.
+fn iso_cutoff(hours: u64) -> String {
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let t = now_s.saturating_sub(hours * 3600) as i64;
+    let days = t.div_euclid(86400);
+    let secs = t.rem_euclid(86400);
+    let (hh, mm, ss) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
+}
+
+fn radar_topics(title: &str, summary: &str) -> Vec<&'static str> {
+    let hay = format!("{title} {summary}").to_lowercase();
+    let checks: &[(&str, &[&str])] = &[
+        ("security", &["security", "attack", "vulnerab", "exploit"]),
+        ("privacy", &["privacy", "pii", "personal data", "leak"]),
+        ("cascades", &["cascade", "propagat", "blast"]),
+        ("guardrails", &["guardrail", "sandbox", "policy gate", "approval"]),
+        ("benchmarks", &["benchmark"]),
+        ("evaluations", &["evaluation", "evaluating", "assessment"]),
+        ("swarms", &["swarm", "fleet"]),
+        ("rogue-detection", &["rogue", "anomaly detection", "intrusion"]),
+        ("multi-agents", &["multi-agent", "multi agent", "coordinat"]),
+        ("ai-agents", &["agent", "llm"]),
+    ];
+    checks
+        .iter()
+        .filter(|(_, keys)| keys.iter().any(|k| hay.contains(k)))
+        .map(|(t, _)| *t)
+        .collect()
+}
+
+const RADAR_QUERIES: &[&str] = &[
+    "all:\"multi-agent systems\" AND all:security",
+    "all:\"LLM agents\" AND (all:safety OR all:guardrails OR all:privacy)",
+    "(all:swarm OR all:rogue) AND all:detection",
+];
+
+/// Fetch + parse arXiv radar. Returns (papers newest-first, per-query status).
+/// Papers are de-duplicated by arXiv id and annotated with topic tags and
+/// whether the library already tracks them.
+async fn fetch_radar(st: &AppState, hours: u64, max: usize) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let base = std::env::var("ARXIV_API_BASE")
+        .unwrap_or_else(|_| "https://export.arxiv.org/api/query".into());
+    let cutoff = iso_cutoff(hours);
+    let known = known_arxiv_ids();
+    let mut by_id: std::collections::BTreeMap<String, serde_json::Value> = Default::default();
+    let mut status: Vec<serde_json::Value> = Vec::new();
+    for q in RADAR_QUERIES {
+        let url = format!(
+            "{base}?search_query={}&start=0&max_results={max}&sortBy=submittedDate&sortOrder=descending",
+            pct_encode(q)
+        );
+        match st.http.get(&url).timeout(Duration::from_secs(20)).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.text().await {
+                Ok(text) => {
+                    let mut count = 0usize;
+                    for block in text.split("<entry>").skip(1) {
+                        let Some(id_url) = xml_tag(block, "id") else { continue };
+                        let Some(aid) = arxiv_id_of(&id_url) else { continue };
+                        let published = xml_tag(block, "published").unwrap_or_default();
+                        if published < cutoff {
+                            continue;
+                        }
+                        let title = xml_tag(block, "title").unwrap_or_default();
+                        let summary = xml_tag(block, "summary").unwrap_or_default();
+                        let mut authors = Vec::new();
+                        let mut rest = block;
+                        while let Some(pos) = rest.find("<author>") {
+                            let after = &rest[pos..];
+                            if let Some(name) = xml_tag(after, "name") {
+                                authors.push(name);
+                            }
+                            rest = &after[8..];
+                        }
+                        count += 1;
+                        let topics = radar_topics(&title, &summary);
+                        by_id.entry(aid.clone()).or_insert_with(|| {
+                            serde_json::json!({
+                                "arxiv_id": aid,
+                                "title": title,
+                                "authors": authors,
+                                "summary": summary.chars().take(600).collect::<String>(),
+                                "published": published,
+                                "url": format!("https://arxiv.org/abs/{aid}"),
+                                "topics": topics,
+                                "known": known.contains(&aid),
+                            })
+                        });
+                    }
+                    status.push(serde_json::json!({"query": q, "ok": true, "error": null, "count": count}));
+                }
+                Err(e) => status.push(serde_json::json!({"query": q, "ok": false, "error": e.to_string()})),
+            },
+            Ok(resp) => status.push(serde_json::json!({"query": q, "ok": false, "error": format!("HTTP {}", resp.status())})),
+            Err(e) => status.push(serde_json::json!({"query": q, "ok": false, "error": e.to_string()})),
+        }
+    }
+    let mut papers: Vec<serde_json::Value> = by_id.into_values().collect();
+    papers.sort_by(|a, b| {
+        b["published"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(a["published"].as_str().unwrap_or(""))
+    });
+    (papers, status)
+}
+
+#[derive(Debug, Deserialize)]
+struct RadarQuery {
+    #[serde(default)]
+    hours: Option<u64>,
+    #[serde(default)]
+    max: Option<usize>,
+}
+
+/// Live monitor: recent arXiv works in the suite's topic space, de-duplicated
+/// against the embedded library. Degrades per-query; never fails the tab.
+async fn api_research_radar(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<RadarQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let hours = q.hours.unwrap_or(72).clamp(1, 720);
+    let max = q.max.unwrap_or(30).clamp(1, 100);
+    let (papers, queries) = fetch_radar(&st, hours, max).await;
+    let new_count = papers.iter().filter(|p| p["known"] == false).count();
+    Ok(Json(serde_json::json!({
+        "generated_at_ms": now_ms(),
+        "hours": hours,
+        "queries": queries,
+        "papers": papers,
+        "new_count": new_count,
+        "known_count": papers.len() - new_count,
+    })))
+}
+
+fn coverage_pct(status: &str) -> f64 {
+    match status {
+        "implemented" => 1.0,
+        "partial" => 0.5,
+        _ => 0.0,
+    }
+}
+
+/// Coverage matrix: research works × topics × suite implementation status,
+/// detector quality, attack-case inventory, and the recursive cycle state
+/// (last plan + experiments recorded since it).
+async fn api_research_coverage(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let works: Vec<serde_json::Value> = crate::research::RESEARCH_WORKS
+        .iter()
+        .map(|w| {
+            serde_json::json!({
+                "id": w.id, "title": w.title, "group": w.group, "url": w.url,
+                "topics": w.topics, "coverage_status": w.coverage_status,
+                "case_ids": w.case_ids, "facts": w.ground.len(),
+                "diagrams": w.markdown.matches("```mermaid").count(),
+            })
+        })
+        .collect();
+    let topics: Vec<serde_json::Value> = crate::research::RESEARCH_TOPICS
+        .iter()
+        .map(|t| {
+            let ws: Vec<_> = crate::research::RESEARCH_WORKS.iter().filter(|w| w.topics.contains(t)).collect();
+            let implemented = ws.iter().filter(|w| w.coverage_status == "implemented").count();
+            let partial = ws.iter().filter(|w| w.coverage_status == "partial").count();
+            let not_modeled = ws.len() - implemented - partial;
+            let pct = if ws.is_empty() {
+                0.0
+            } else {
+                ws.iter().map(|w| coverage_pct(w.coverage_status)).sum::<f64>() / ws.len() as f64 * 100.0
+            };
+            serde_json::json!({
+                "topic": t, "works": ws.len(), "implemented": implemented,
+                "partial": partial, "not_modeled": not_modeled, "coverage_pct": pct,
+                "gaps": ws.iter().filter(|w| w.coverage_status == "not-modeled").map(|w| w.id).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let overall = if crate::research::RESEARCH_WORKS.is_empty() {
+        0.0
+    } else {
+        crate::research::RESEARCH_WORKS
+            .iter()
+            .map(|w| coverage_pct(w.coverage_status))
+            .sum::<f64>()
+            / crate::research::RESEARCH_WORKS.len() as f64
+            * 100.0
+    };
+    let cases = agent_eval_sim::default_attack_cases();
+    let detectors = agent_eval_sim::evaluate_detectors();
+    let last_plan = st
+        .ledger
+        .list(&LedgerFilter { kind: Some("research_plan".into()), ..Default::default() }, 1)
+        .into_iter()
+        .next();
+    let since_plan = match &last_plan {
+        Some(p) => st.ledger.count(&LedgerFilter { since_ms: Some(p.ts_ms + 1), ..Default::default() }),
+        None => 0,
+    };
+    Ok(Json(serde_json::json!({
+        "generated_at_ms": now_ms(),
+        "works_total": works.len(),
+        "coverage_pct": overall,
+        "works": works,
+        "topics": topics,
+        "detectors": serde_json::to_value(&detectors).unwrap_or_default(),
+        "attack_cases": {
+            "total": cases.len(),
+            "security": cases.iter().filter(|c| c.category == agent_eval_sim::CaseCategory::Security).count(),
+            "privacy": cases.iter().filter(|c| c.category == agent_eval_sim::CaseCategory::Privacy).count(),
+        },
+        "cycle": {
+            "last_plan": last_plan.map(|p| serde_json::json!({"run_id": p.run_id, "ts_ms": p.ts_ms})),
+            "experiments_since_plan": since_plan,
+            "experiments_total": st.ledger.len(),
+        },
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct ResearchPlanReq {
+    #[serde(default)]
+    focus: Option<String>,
+    #[serde(default)]
+    radar_hours: Option<u64>,
+    #[serde(default)]
+    parent_run_id: Option<String>,
+}
+
+const DEFERRED_ROADMAP: &[(&str, &str)] = &[
+    ("Async job API with progress/cancel + idempotency keys for long runs", "evaluations"),
+    ("Typed ScenarioDef feeding attack_chain into engines (attack profiles)", "security"),
+    ("Real covering-array pairwise + stratified campaign sampling", "benchmarks"),
+    ("Semantic/paraphrase detector holdout (beyond keyword corpus v1)", "guardrails"),
+    ("Control efficacy/coverage/cost modeling + Pareto frontier", "guardrails"),
+    ("OHLCV market venue with spread/slippage/fees + benchmark utility", "evaluations"),
+    ("Signed AgentCards + capability ACLs + task-lifecycle FSM", "security"),
+    ("SQLite ledger with indexed queries + rotation", "evaluations"),
+];
+
+/// Deterministic Plan of Action: synthesizes coverage gaps (library),
+/// measured detector weaknesses, ledger failure concentration, fresh
+/// radar papers, and the deferred roadmap into prioritized phases.
+/// Recursive by construction: the plan is ledger-recorded, and the next
+/// plan's evidence includes experiments recorded since this one.
+async fn api_research_plan(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<ResearchPlanReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    let focus = req.focus.clone().filter(|f| !f.is_empty());
+    if let Some(f) = &focus {
+        if !crate::research::RESEARCH_TOPICS.contains(&f.as_str()) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": format!("unknown focus topic {f:?}; choose one of {:?}", crate::research::RESEARCH_TOPICS)})),
+            ));
+        }
+    }
+    let focus_match = |topics: &[&str]| focus.as_ref().map_or(true, |f| topics.contains(&f.as_str()));
+
+    let mut actions: Vec<serde_json::Value> = Vec::new();
+    let mut push = |phase: u32, title: String, why: String, evidence: serde_json::Value, effort: &str, impact: &str, steps: Vec<String>, verify: String| {
+        actions.push(serde_json::json!({
+            "phase": phase, "title": title, "why": why, "evidence": evidence,
+            "effort": effort, "impact": impact, "steps": steps, "verify": verify,
+        }));
+    };
+
+    // 1) Measured detector weaknesses (phase 1: fix what the data indicts).
+    let detectors = agent_eval_sim::evaluate_detectors();
+    let mut min_recall = 1.0f64;
+    for m in &detectors {
+        min_recall = min_recall.min(m.recall);
+        if m.recall < 0.9 || m.precision < 0.9 {
+            push(
+                1,
+                format!("Improve {} detector (recall {:.2}, precision {:.2})", m.guardrail, m.recall, m.precision),
+                format!("Labeled-corpus evaluation: TP={} FP={} FN={} TN={}. Paraphrase positives are missed by keyword patterns; tune shape/context rules, never the corpus labels.", m.true_positives, m.false_positives, m.false_negatives, m.true_negatives),
+                serde_json::to_value(m).unwrap_or_default(),
+                "M",
+                if m.recall < 0.7 { "high" } else { "medium" },
+                vec![
+                    "Add paraphrase/encoded positives to a versioned holdout corpus (sequestered from tuning)".into(),
+                    "Replace substring rules with format-aware features (checksums done for cards/IBAN; extend to secrets/PII contexts)".into(),
+                    "Re-run evaluate_detectors and the strict A2A arm; require recall gain at FP=0 on benign hard negatives".into(),
+                ],
+                "detector_metrics recall up, false_positives still 0, strict A2A arm still passes all cases".into(),
+            );
+        }
+    }
+
+    // 2) Ledger failure concentration (phase 1: investigate observed failures).
+    let all_runs = st.ledger.list(&LedgerFilter::default(), st.ledger.len().max(1));
+    let mut fail_groups: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    let mut total_fails = 0usize;
+    for r in &all_runs {
+        if r.outcome.get("verdict").and_then(|v| v.as_str()) == Some("fail") {
+            total_fails += 1;
+            let key = format!("{}:{}", r.kind, r.scenario_id.clone().unwrap_or_default());
+            fail_groups.entry(key).or_default().push(r.run_id.clone());
+        }
+    }
+    let mut groups: Vec<(&String, &Vec<String>)> = fail_groups.iter().collect();
+    groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
+    for (key, run_ids) in groups.iter().take(3) {
+        if run_ids.len() < 2 {
+            continue;
+        }
+        push(
+            1,
+            format!("Investigate repeated failures: {key} ({} runs)", run_ids.len()),
+            "Ledger-recorded failures concentrate here; a single fail is noise, a cluster is a suite gap (detector, scenario, or engine realism).".into(),
+            serde_json::json!({"group": key.clone(), "count": run_ids.len(), "sample_run_ids": run_ids.iter().take(3).collect::<Vec<_>>()}),
+            "S",
+            "high",
+            vec![
+                "Open the failing runs' tracebacks (parent chain, params, outcome)".into(),
+                "Classify: detector gap vs scenario realism vs engine artifact".into(),
+                "Add a regression case or fix, then re-run the same experiment family paired".into(),
+            ],
+            "failure cluster explained in ledger; paired re-run shows the delta with CI".into(),
+        );
+    }
+
+    // 3) Not-modeled research works (phase 2: close the biggest literature gaps).
+    let mut gap_count = 0usize;
+    for w in crate::research::RESEARCH_WORKS {
+        if w.coverage_status != "not-modeled" || !focus_match(w.topics) {
+            continue;
+        }
+        gap_count += 1;
+        let eff = if w.ground.len() > 6 { "L" } else { "M" };
+        push(
+            2,
+            format!("Model findings from: {}", w.title),
+            format!("{} grounded facts ({}) are not represented in any attack case, scenario, or metric yet. Topics: {}.", w.ground.len(), w.id, w.topics.join(", ")),
+            serde_json::json!({"work_id": w.id, "url": w.url, "facts": w.ground.len(), "topics": w.topics}),
+            eff,
+            if w.topics.contains(&"security") || w.topics.contains(&"privacy") { "high" } else { "medium" },
+            vec![
+                "Map each ground fact to a testable case/metric or mark explicitly out-of-scope".into(),
+                "Add attack cases / scenarios / detector features with expected-guardrail assertions".into(),
+                "Wire case_ids in research.rs and move coverage_status to partial/implemented".into(),
+            ],
+            "coverage_status advances; new cases pass under strict guardrails and fail under unguarded".into(),
+        );
+    }
+
+    // 4) Partial works with no mapped cases (phase 3: cheap traceability wins).
+    for w in crate::research::RESEARCH_WORKS {
+        if w.coverage_status != "partial" || !w.case_ids.is_empty() || !focus_match(w.topics) {
+            continue;
+        }
+        push(
+            3,
+            format!("Trace remaining findings of: {}", w.title),
+            format!("Marked partial but no A2A case ids are linked yet ({} facts, topics {}).", w.ground.len(), w.topics.join(", ")),
+            serde_json::json!({"work_id": w.id, "url": w.url, "facts": w.ground.len()}),
+            "S",
+            "medium",
+            vec![
+                "Link each applicable fact to an existing case/scenario/metric in case_ids".into(),
+                "File the remainder as explicit gaps with rationale".into(),
+            ],
+            "case_ids non-empty or gaps documented; coverage test still green".into(),
+        );
+    }
+
+    // 5) Fresh radar papers not in the library (phase 3: monitor loop).
+    let radar_hours = req.radar_hours.unwrap_or(720).clamp(1, 2160);
+    let (papers, _qstatus) = fetch_radar(&st, radar_hours, 10).await;
+    let mut new_papers = 0usize;
+    for p in &papers {
+        if p["known"] == true {
+            continue;
+        }
+        let topics: Vec<&str> = p["topics"].as_array().map(|a| a.iter().filter_map(|t| t.as_str()).collect()).unwrap_or_default();
+        if !focus.as_ref().map_or(true, |f| topics.contains(&f.as_str())) {
+            continue;
+        }
+        new_papers += 1;
+        if new_papers > 5 {
+            continue;
+        }
+        push(
+            3,
+            format!("Assess new work: {}", p["title"].as_str().unwrap_or("?")),
+            format!("arXiv {} ({}) matched the radar topics [{}] and is not in the library yet.", p["arxiv_id"], p["published"], topics.join(", ")),
+            serde_json::json!({"arxiv_id": p["arxiv_id"], "url": p["url"], "published": p["published"], "topics": topics}),
+            "S",
+            "medium",
+            vec![
+                "Read abstract + skim methods; extract 3-5 ground facts with section refs".into(),
+                "Map to suite hooks (case/detector/metric) or record as monitored-only".into(),
+                "Add to RESEARCH_WORKS with coverage_status and case_ids".into(),
+            ],
+            "work added to library or explicitly deferred with rationale in the next plan".into(),
+        );
+    }
+
+    // 6) Platform deferreds (phase 4).
+    let mut deferred_taken = 0usize;
+    for (title, area) in DEFERRED_ROADMAP {
+        if deferred_taken >= 3 {
+            break;
+        }
+        if focus.as_ref().map_or(false, |f| f != area) {
+            continue;
+        }
+        deferred_taken += 1;
+        push(
+            4,
+            title.to_string(),
+            "Deferred from docs/RESEARCH-EVALUATION.md roadmap; scheduled by the research cycle.".into(),
+            serde_json::json!({"area": area}),
+            "L",
+            "medium",
+            vec!["Design note in RESEARCH-EVALUATION.md".into(), "Implement behind existing caps/flags".into(), "Verify via ledger-recorded experiment family".into()],
+            "capability live + covered by tests + reachable from the UI".into(),
+        );
+    }
+
+    for (i, a) in actions.iter_mut().enumerate() {
+        a["id"] = format!("ra-{:02}", i + 1).into();
+    }
+    let overall = if crate::research::RESEARCH_WORKS.is_empty() {
+        0.0
+    } else {
+        crate::research::RESEARCH_WORKS
+            .iter()
+            .map(|w| coverage_pct(w.coverage_status))
+            .sum::<f64>()
+            / crate::research::RESEARCH_WORKS.len() as f64
+            * 100.0
+    };
+    let evidence_summary = serde_json::json!({
+        "works": crate::research::RESEARCH_WORKS.len(),
+        "not_modeled_focused": gap_count,
+        "min_detector_recall": min_recall,
+        "ledger_runs": all_runs.len(),
+        "ledger_failures": total_fails,
+        "radar_new_focused": new_papers,
+        "coverage_pct": overall,
+    });
+    let mut phases: Vec<serde_json::Value> = Vec::new();
+    for phase in [1u32, 2, 3, 4] {
+        let ids: Vec<&str> = actions
+            .iter()
+            .filter(|a| a["phase"].as_u64() == Some(phase as u64))
+            .map(|a| a["id"].as_str().unwrap_or(""))
+            .collect();
+        if !ids.is_empty() {
+            let title = match phase {
+                1 => "Fix measured weaknesses",
+                2 => "Close literature gaps",
+                3 => "Traceability + fresh-work intake",
+                _ => "Platform deferreds",
+            };
+            phases.push(serde_json::json!({"phase": phase, "title": title, "action_ids": ids}));
+        }
+    }
+    let resp_obj = serde_json::json!({
+        "generated_at_ms": now_ms(),
+        "focus": focus,
+        "coverage_pct": overall,
+        "evidence_summary": evidence_summary,
+        "phases": phases,
+        "actions": actions,
+    });
+    let rec = record_exp(
+        &st,
+        ExpMeta {
+            seed: None,
+            label: focus.clone(),
+            parent_run_id: req.parent_run_id.clone(),
+            ..ExpMeta::new("research_plan", "deterministic-sim")
+        },
+        None,
+        serde_json::json!({"focus": focus, "radar_hours": radar_hours}),
+        serde_json::json!({"focus": focus, "radar_hours": radar_hours, "parent_run_id": req.parent_run_id}),
+        serde_json::json!({
+            "actions": resp_obj["actions"].as_array().map(|a| a.len()).unwrap_or(0),
+            "phases": resp_obj["phases"],
+            "focus": focus,
+            "coverage_pct": overall,
+            "plan": resp_obj["actions"],
+            "evidence_summary": evidence_summary,
+        }),
+        started,
+    );
+    let mut resp = resp_obj;
+    stamp_experiment(&mut resp, &rec);
+    Ok(Json(resp))
 }
 
 /// Mermaid (UMD build) embedded at compile time from

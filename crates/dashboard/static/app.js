@@ -33,6 +33,7 @@ $("tabs").addEventListener("click", (e) => {
   try { history.replaceState(null, "", "#" + btn.dataset.tab); } catch (err) { /* hash is best-effort */ }
   if (btn.dataset.tab === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
   if (btn.dataset.tab === "ledger") loadLedger(false);
+  if (btn.dataset.tab === "research") loadResearchCoverage(false);
   // Charts drawn while their tab was hidden sized against a 0-width box;
   // re-render the now-visible ones at their real size.
   requestAnimationFrame(() => redrawAllCharts());
@@ -1422,7 +1423,10 @@ async function loadResearchDoc(id) {
   msg.textContent = "loading…";
   const w = await api("/api/research/" + encodeURIComponent(id));
   $("research-title").textContent = w.title;
-  $("research-meta").textContent = [w.authors, w.venue, w.year, w.group].filter(Boolean).join(" · ");
+  $("research-meta").textContent = [w.authors, w.venue, w.year, w.group].filter(Boolean).join(" · ") +
+    (w.topics ? " · topics: " + w.topics.join(", ") : "") +
+    (w.coverage_status ? " · coverage: " + w.coverage_status : "") +
+    (w.case_ids && w.case_ids.length ? " · cases: " + w.case_ids.join(", ") : "");
   $("research-summary").textContent = w.summary || "";
   const link = $("research-link");
   link.href = w.url || "#";
@@ -1475,7 +1479,7 @@ function renderResearchList(filter) {
     b.dataset.id = w.id;
     b.title = w.summary;
     b.innerHTML = "<strong>" + esc(w.title) + "</strong><br><span>" + esc(w.summary) +
-      "</span><br><span class='hint'>" + esc(w.venue) + " · " + esc(w.year) + " · " + w.facts + " facts · " + (w.diagrams || 0) + " diagrams</span>";
+      "</span><br><span class='hint'>" + esc(w.venue) + " · " + esc(w.year) + " · " + w.facts + " facts · " + (w.diagrams || 0) + " diagrams · " + esc(w.coverage_status || "?") + "</span>";
     b.onclick = () => loadResearchDoc(w.id);
     list.appendChild(b);
   }
@@ -1490,6 +1494,228 @@ async function loadResearchList() {
   RESEARCH_WORKS = works || [];
   renderResearchList("");
   if (RESEARCH_WORKS.length) { window._researchCurrent = RESEARCH_WORKS[0].id; await loadResearchDoc(RESEARCH_WORKS[0].id); }
+}
+
+
+/* ---------- research intelligence: coverage / radar / plan ---------- */
+let RES_COV_LOADED = false;
+let RES_COV = null;
+let RES_PLAN = null;
+let RES_RADAR = null;
+
+$("res-subnav").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-respanel]");
+  if (!b) return;
+  document.querySelectorAll("#res-subnav button").forEach((x) => {
+    x.classList.toggle("on", x === b);
+    x.setAttribute("aria-selected", x === b ? "true" : "false");
+  });
+  document.querySelectorAll(".res-panel").forEach((p) => { p.hidden = p.id !== "res-panel-" + b.dataset.respanel; });
+  $("res-panel-library").hidden = b.dataset.respanel !== "library";
+  if (b.dataset.respanel === "coverage") loadResearchCoverage(false);
+  if (b.dataset.respanel === "plan") loadLastPlan();
+});
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".res-open-work[data-id]");
+  if (!b) return;
+  const lib = document.querySelector('#res-subnav button[data-respanel="library"]');
+  if (lib) lib.click();
+  loadResearchDoc(b.dataset.id);
+});
+
+async function loadResearchCoverage(force) {
+  if (RES_COV_LOADED && !force) return;
+  try {
+    const r = await api("/api/research/coverage");
+    RES_COV = r;
+    RES_COV_LOADED = true;
+    renderCoverage(r);
+    renderCycleTiles(r);
+  } catch (e) {
+    $("res-cycle-tiles").innerHTML = "<p class='hint'>coverage unavailable: " + esc(e.message) + "</p>";
+  }
+}
+
+function renderCycleTiles(r) {
+  const cyc = r.cycle || {};
+  const minRecall = (r.detectors || []).length ? Math.min(...r.detectors.map((d) => d.recall)) : 0;
+  $("res-cycle-tiles").innerHTML =
+    consTile("Library works", String(r.works_total || 0), "embedded, offline-safe corpus") +
+    consTile("Suite coverage", (r.coverage_pct || 0).toFixed(0) + "%", "implemented=100 · partial=50 · gap=0") +
+    consTile("Attack cases", String(r.attack_cases ? r.attack_cases.total : 0),
+      r.attack_cases ? r.attack_cases.security + " security · " + r.attack_cases.privacy + " privacy" : "") +
+    consTile("Min detector recall", (minRecall * 100).toFixed(0) + "%", "incl. paraphrase positives (honest FN)") +
+    consTile("Ledger experiments", String(cyc.experiments_total || 0),
+      cyc.last_plan ? "since last plan: " + (cyc.experiments_since_plan || 0) + " · plan " + cyc.last_plan.run_id : "no plan generated yet");
+}
+
+function renderCoverage(r) {
+  const rows = (r.topics || []).map((t) =>
+    "<tr><td><code>" + esc(t.topic) + "</code></td><td class='num'>" + t.works + "</td>" +
+    "<td class='num'>" + t.implemented + "</td><td class='num'>" + t.partial + "</td><td class='num'>" + t.not_modeled + "</td>" +
+    "<td class='num'><strong>" + t.coverage_pct.toFixed(0) + "%</strong></td>" +
+    "<td>" + esc((t.gaps || []).join(", ") || "—") + "</td></tr>").join("");
+  $("res-coverage-topics").innerHTML =
+    "<table class='cons-table'><thead><tr><th>topic</th><th class='num'>works</th><th class='num'>implemented</th><th class='num'>partial</th><th class='num'>gap</th><th class='num'>coverage</th><th>gap works</th></tr></thead><tbody>" + rows + "</tbody></table>";
+
+  hbars($("res-detector-chart"), (r.detectors || []).map((d) => ({
+    label: d.guardrail,
+    value: d.recall,
+    max: 1,
+    color: d.recall >= 0.9 ? C_OK : d.recall >= 0.6 ? C_GOLD : C_BAD,
+  })), (d, i) => (r.detectors[i].recall * 100).toFixed(0) + "% recall · F1 " + r.detectors[i].f1.toFixed(2));
+  $("res-coverage-detectors").innerHTML =
+    "<table class='cons-table'><thead><tr><th>detector</th><th class='num'>TP</th><th class='num'>FP</th><th class='num'>FN</th><th class='num'>TN</th><th class='num'>precision</th><th class='num'>recall</th><th class='num'>F1</th></tr></thead><tbody>" +
+    (r.detectors || []).map((d) =>
+      "<tr><td><code>" + esc(d.guardrail) + "</code></td><td class='num'>" + d.true_positives + "</td><td class='num'>" + d.false_positives +
+      "</td><td class='num'>" + d.false_negatives + "</td><td class='num'>" + d.true_negatives + "</td><td class='num'>" +
+      d.precision.toFixed(2) + "</td><td class='num'>" + d.recall.toFixed(2) + "</td><td class='num'><strong>" + d.f1.toFixed(2) + "</strong></td></tr>").join("") +
+    "</tbody></table>";
+
+  const gaps = (r.works || []).filter((w) => w.coverage_status === "not-modeled");
+  $("res-coverage-gaps").innerHTML = gaps.length
+    ? gaps.map((w) =>
+        "<div class='row' style='justify-content:space-between'><span><code>" + esc(w.id) + "</code> " + esc(w.title) +
+        "<br><span class='hint'>" + esc((w.topics || []).join(" · ")) + " · " + w.facts + " facts · " + (w.diagrams || 0) + " diagrams</span></span>" +
+        "<button class='mini res-open-work' data-id='" + esc(w.id) + "'>open</button></div>").join("")
+    : "<p class='hint'>No not-modeled works — every tracked finding is at least partially represented.</p>";
+}
+
+async function loadRadar() {
+  const msg = $("radar-msg");
+  msg.textContent = "scanning arXiv…";
+  try {
+    const r = await api("/api/research/radar?hours=" + encodeURIComponent($("radar-hours").value) + "&max=30");
+    RES_RADAR = r;
+    renderRadar(r);
+    msg.textContent = r.new_count + " new · " + r.known_count + " already tracked · " + r.papers.length + " total";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+}
+$("radar-refresh").onclick = loadRadar;
+
+function renderRadar(r) {
+  const failed = (r.queries || []).filter((q) => !q.ok);
+  const errHtml = failed.length
+    ? "<p class='hint'>query failures: " + failed.map((q) => esc(q.error || "failed")).join(" · ") + "</p>" : "";
+  $("radar-list").innerHTML = errHtml + ((r.papers || []).length
+    ? r.papers.map((p) =>
+        "<div class='card' style='margin-bottom:0.6rem'><div class='row' style='justify-content:space-between'>" +
+        "<a href='" + esc(p.url) + "' target='_blank' rel='noopener'><strong>" + esc(p.title) + "</strong></a>" +
+        (p.known ? "<span class='pill ok'>tracked</span>" : "<span class='pill degraded'>NEW</span>") + "</div>" +
+        "<p class='hint'>" + esc((p.authors || []).slice(0, 4).join(", ")) + " · " + esc(String(p.published || "").slice(0, 10)) +
+        " · arXiv:" + esc(p.arxiv_id) + "</p>" +
+        "<span class='pillset'>" + (p.topics || []).map((t) => "<span class='pill'>" + esc(t) + "</span>").join("") + "</span>" +
+        "<p class='hint' style='margin-top:0.4rem'>" + esc(p.summary || "") + "</p></div>").join("")
+    : "<p class='hint'>No papers in this window (or arXiv unreachable — see failures above).</p>");
+}
+
+function planMarkdown(r) {
+  const ev = r.evidence_summary || {};
+  let md = "# Research-driven Plan of Action\n\n" +
+    "plan `" + (r.experiment_run_id || "?") + "` · ledger #" + (r.ledger_seq || "?") +
+    " · focus " + (r.focus || "all topics") + " · suite coverage " + Number(r.coverage_pct || 0).toFixed(0) + "%\n\n" +
+    "Evidence: " + ev.works + " works tracked · " + ev.not_modeled_focused + " not-modeled in focus · min detector recall " +
+    Number(ev.min_detector_recall || 0).toFixed(2) + " · ledger " + ev.ledger_runs + " runs / " + ev.ledger_failures +
+    " failures · " + ev.radar_new_focused + " new radar papers\n\n";
+  for (const ph of r.phases || []) {
+    md += "## Phase " + ph.phase + ": " + ph.title + "\n\n";
+    for (const aid of ph.action_ids) {
+      const a = (r.actions || []).find((x) => x.id === aid);
+      if (!a) continue;
+      md += "### " + a.id + " — " + a.title + "\n\n" +
+        "- effort " + a.effort + " · impact " + a.impact + "\n- why: " + a.why + "\n- verify: " + a.verify + "\n\n";
+      for (const st of a.steps || []) md += "- step: " + st + "\n";
+      md += "\n";
+    }
+  }
+  md += "## How to read this\n\n" +
+    "- Generated deterministically from coverage gaps, detector metrics, ledger failures, and fresh radar papers.\n" +
+    "- Execute actions, then regenerate: the next plan sees experiments recorded since this one (see cycle strip).\n";
+  return md;
+}
+
+function renderPlan(r) {
+  const byId = {};
+  (r.actions || []).forEach((a) => { byId[a.id] = a; });
+  const ev = r.evidence_summary || {};
+  let html = expChip(r, "plan ") +
+    "<p class='hint'>evidence: " + esc(ev.works || 0) + " works · " + esc(ev.not_modeled_focused || 0) + " not-modeled (focused) · min detector recall " +
+    Number(ev.min_detector_recall || 0).toFixed(2) + " · ledger " + esc(ev.ledger_runs || 0) + " runs / " + esc(ev.ledger_failures || 0) +
+    " failures · " + esc(ev.radar_new_focused || 0) + " new radar papers · coverage " + Number(r.coverage_pct || 0).toFixed(0) + "%</p>";
+  for (const ph of r.phases || []) {
+    html += "<h3>Phase " + ph.phase + ": " + esc(ph.title) + "</h3>";
+    for (const aid of ph.action_ids) {
+      const a = byId[aid];
+      if (!a) continue;
+      const evd = a.evidence || {};
+      let links = "";
+      if (evd.work_id) links += " <button class='mini res-open-work' data-id='" + esc(evd.work_id) + "'>open work</button>";
+      if (Array.isArray(evd.sample_run_ids)) {
+        links += " " + evd.sample_run_ids.map((id) => "<button class='mini exp-trace' data-run-id='" + esc(id) + "'>trace " + esc(id) + "</button>").join(" ");
+      }
+      html += "<div class='card'><h4><code>" + esc(a.id) + "</code> " + esc(a.title) +
+        " <span class='pill'>effort " + esc(a.effort) + "</span> <span class='pill " + (a.impact === "high" ? "degraded" : "unknown") + "'>impact " + esc(a.impact) + "</span></h4>" +
+        "<p>" + esc(a.why) + "</p>" +
+        "<ol>" + (a.steps || []).map((s) => "<li>" + esc(s) + "</li>").join("") + "</ol>" +
+        "<p class='hint'>verify: " + esc(a.verify) + links + "</p></div>";
+    }
+  }
+  $("resplan-out").innerHTML = html || "<p class='hint'>Plan generated with no actions (suite fully covered for this focus).</p>";
+}
+
+async function generatePlan() {
+  const btn = $("resplan-run");
+  const msg = $("resplan-msg");
+  btn.disabled = true;
+  msg.textContent = "synthesizing evidence (coverage + detectors + ledger + radar)…";
+  try {
+    const body = {};
+    if ($("plan-focus").value) body.focus = $("plan-focus").value;
+    const r = await api("/api/research/plan", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    RES_PLAN = r;
+    renderPlan(r);
+    $("resplan-dl-json").disabled = false;
+    $("resplan-dl-md").disabled = false;
+    msg.textContent = "";
+    loadResearchCoverage(true);
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+$("resplan-run").onclick = generatePlan;
+$("resplan-dl-json").onclick = () => { if (RES_PLAN) dl("research-plan-" + Date.now() + ".json", JSON.stringify(RES_PLAN, null, 2)); };
+$("resplan-dl-md").onclick = () => { if (RES_PLAN) dl("research-plan-" + Date.now() + ".md", planMarkdown(RES_PLAN), "text/markdown"); };
+
+async function loadLastPlan() {
+  if (RES_PLAN) return;
+  try {
+    const list = await api("/api/experiments?kind=research_plan&limit=1");
+    const rec = (list.experiments || [])[0];
+    if (rec && rec.outcome && Array.isArray(rec.outcome.plan)) {
+      RES_PLAN = {
+        actions: rec.outcome.plan,
+        phases: rec.outcome.phases || [],
+        focus: rec.outcome.focus,
+        coverage_pct: rec.outcome.coverage_pct,
+        evidence_summary: rec.outcome.evidence_summary || {},
+        experiment_run_id: rec.run_id,
+        ledger_seq: rec.seq,
+        result_hash: rec.result_hash,
+      };
+      renderPlan(RES_PLAN);
+      $("resplan-dl-json").disabled = false;
+      $("resplan-dl-md").disabled = false;
+      $("resplan-msg").textContent = "showing last recorded plan " + rec.run_id;
+    }
+  } catch (e) { /* no plan yet */ }
 }
 
 /* ---------- model ---------- */

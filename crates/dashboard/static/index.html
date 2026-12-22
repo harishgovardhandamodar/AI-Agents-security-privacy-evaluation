@@ -373,6 +373,77 @@
 
   <!-- RESEARCH -->
   <section id="tab-research" class="tab">
+    <div class="card">
+      <h2>Research intelligence cycle</h2>
+      <p class="hint">Monitor the literature → map findings onto the suite (coverage) → generate an evidence-based Plan of Action → execute &amp; measure in the ledger → re-plan. The loop is recursive: every plan cites the ledger/detector/coverage evidence that produced it, and the next plan sees what changed since.</p>
+      <div class="tk-tiles" id="res-cycle-tiles" style="margin-bottom:0.4rem"><p class="hint">Loading cycle status…</p></div>
+      <div class="row" id="res-subnav" role="tablist" aria-label="Research views">
+        <button data-respanel="library" class="mini on">Library</button>
+        <button data-respanel="coverage" class="mini">Coverage matrix</button>
+        <button data-respanel="radar" class="mini">Live radar (arXiv)</button>
+        <button data-respanel="plan" class="mini">Plan of Action</button>
+      </div>
+    </div>
+
+    <div id="res-panel-coverage" class="res-panel" hidden>
+      <div class="card">
+        <h3>Coverage matrix — literature × suite</h3>
+        <p class="hint">Each tracked work is mapped to suite capabilities (attack cases, detectors, metrics). “Not-modeled” works are the backlog the Plan of Action attacks first.</p>
+        <div class="cons-scroll" id="res-coverage-topics"></div>
+      </div>
+      <div class="cols">
+        <div class="card grow">
+          <h3>Detector quality (labeled corpus)</h3>
+          <canvas id="res-detector-chart" width="700" height="170" role="img" aria-label="Bar chart of detector recall"></canvas>
+          <div class="cons-scroll" id="res-coverage-detectors"></div>
+        </div>
+        <div class="card grow">
+          <h3>Coverage gaps</h3>
+          <div id="res-coverage-gaps"><p class="hint">—</p></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="res-panel-radar" class="res-panel" hidden>
+      <div class="card">
+        <h3>Live arXiv radar</h3>
+        <p class="hint">Recent papers in multi-agent / LLM-agent security, privacy, swarms, rogue detection, guardrails and benchmarks — de-duplicated against the library. <strong>NEW</strong> = not tracked yet; feed these into a Plan of Action.</p>
+        <div class="formgrid">
+          <label>window
+            <select id="radar-hours"><option value="72">72 h</option><option value="168" selected>7 days</option><option value="720">30 days</option></select></label>
+        </div>
+        <div class="row">
+          <button id="radar-refresh">Scan arXiv</button>
+          <span id="radar-msg" class="msg"></span>
+        </div>
+        <div id="radar-list"><p class="hint">Not scanned yet this session.</p></div>
+      </div>
+    </div>
+
+    <div id="res-panel-plan" class="res-panel" hidden>
+      <div class="card">
+        <h3>Plan of Action — upskill the evaluation suite</h3>
+        <p class="hint">Deterministic synthesis of coverage gaps, detector metrics, ledger failure concentration, fresh radar papers, and the deferred roadmap — prioritized into phases with evidence, effort, and how to verify each step. Generating a plan records it in the experiment ledger; the next plan measures what changed since.</p>
+        <div class="formgrid">
+          <label>focus topic
+            <select id="plan-focus">
+              <option value="">all topics</option>
+              <option>ai-agents</option><option>multi-agents</option><option>swarms</option>
+              <option>rogue-detection</option><option>security</option><option>privacy</option>
+              <option>cascades</option><option>guardrails</option><option>benchmarks</option><option>evaluations</option>
+            </select></label>
+        </div>
+        <div class="row">
+          <button id="resplan-run">Generate plan</button>
+          <button id="resplan-dl-json" disabled>Download JSON</button>
+          <button id="resplan-dl-md" disabled>Download Markdown</button>
+          <span id="resplan-msg" class="msg"></span>
+        </div>
+        <div id="resplan-out"><p class="hint">No plan generated this session yet — the last recorded plan (if any) loads automatically.</p></div>
+      </div>
+    </div>
+
+    <div id="res-panel-library">
     <div class="cols">
       <div class="card" style="min-width:270px;max-width:340px">
         <h2>Research library</h2>
@@ -399,6 +470,7 @@
         <h3>Core concepts &amp; theories</h3>
         <div id="research-doc" class="markdown"></div>
       </div>
+    </div>
     </div>
   </section>
 

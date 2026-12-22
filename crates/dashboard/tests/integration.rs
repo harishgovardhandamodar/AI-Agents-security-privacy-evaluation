@@ -1416,3 +1416,48 @@ async fn ledger_filters_summary_projection_and_bundle() {
     let resp = c.get(format!("http://{addr}/api/experiments/led-424242-nope/bundle")).send().await.unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn research_coverage_radar_offline_and_plan_generation() {
+    let (addr, c) = spawn_server().await;
+    // Coverage matrix shape.
+    let cov: serde_json::Value = c.get(format!("http://{addr}/api/research/coverage")).send().await.unwrap().json().await.unwrap();
+    assert!(cov["works_total"].as_u64().unwrap() >= 13);
+    assert!(cov["coverage_pct"].as_f64().unwrap() > 0.0);
+    assert_eq!(cov["topics"].as_array().unwrap().len(), 10);
+    assert_eq!(cov["detectors"].as_array().unwrap().len(), 3);
+    assert_eq!(cov["attack_cases"]["total"], 14);
+    assert!(cov["works"].as_array().unwrap().iter().all(|w| w["coverage_status"].is_string() && w["topics"].is_array()));
+
+    // Radar with a dead arXiv base must degrade per-query, not fail.
+    std::env::set_var("ARXIV_API_BASE", "http://127.0.0.1:1/api/query");
+    let radar: serde_json::Value = c.get(format!("http://{addr}/api/research/radar?hours=72")).send().await.unwrap().json().await.unwrap();
+    std::env::remove_var("ARXIV_API_BASE");
+    assert_eq!(radar["papers"].as_array().unwrap().len(), 0);
+    assert!(radar["queries"].as_array().unwrap().iter().all(|q| q["ok"] == false));
+
+    // Plan: deterministic synthesis with evidence + ledger recording.
+    std::env::set_var("ARXIV_API_BASE", "http://127.0.0.1:1/api/query");
+    let plan: serde_json::Value = c
+        .post(format!("http://{addr}/api/research/plan"))
+        .json(&serde_json::json!({"focus": "security"}))
+        .send().await.unwrap().json().await.unwrap();
+    std::env::remove_var("ARXIV_API_BASE");
+    let run_id = plan["experiment_run_id"].as_str().expect("plan stamped with ledger id").to_string();
+    let actions = plan["actions"].as_array().unwrap();
+    assert!(!actions.is_empty(), "plan must contain actions: {plan}");
+    assert!(actions.iter().all(|a| a["id"].is_string() && a["title"].is_string() && a["steps"].is_array()));
+    assert!(actions.iter().any(|a| a["phase"] == 2), "not-modeled security works should phase-2: {actions:?}");
+    assert!(plan["evidence_summary"]["works"].as_u64().unwrap() >= 13);
+
+    // Recorded + discoverable by kind; bundle replay hint present.
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/experiments?kind=research_plan")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(list["total_filtered"], 1);
+    let bundle: serde_json::Value = c.get(format!("http://{addr}/api/experiments/{run_id}/bundle")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(bundle["record"]["kind"], "research_plan");
+    assert!(bundle["record"]["outcome"]["plan"].is_array());
+
+    // Bad focus topic is a clean 400.
+    let resp = c.post(format!("http://{addr}/api/research/plan")).json(&serde_json::json!({"focus": "nonsense"})).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
+}

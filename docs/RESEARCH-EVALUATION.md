@@ -267,3 +267,32 @@ Mermaid, exact token accounting, operator-token gating for A2A/agents.
   correctly with zero console errors; A2A real-model run 14/14 with
   funnel schema 1 / content 9 / replay 1 / venue 3 and detector
   recall < 1.0 on paraphrase positives (by design — measured, not hidden).
+
+## Research-intelligence loop (follow-up, same day)
+
+The Research tab is now the suite's research-driven assessment loop,
+closing the cycle the audits opened:
+
+- **Coverage metadata on every work** (`topics`, `coverage_status`,
+  `case_ids` in `research.rs`): implemented/partial/not-modeled per
+  work, with a CI test that every linked A2A case id resolves. Suite
+  coverage today: 31% weighted (0 implemented, 8 partial, 5 gaps) —
+  the matrix makes the backlog explicit instead of implicit.
+- **Live radar** (`GET /api/research/radar`): arXiv scans across
+  multi-agent security, LLM-agent safety/privacy/guardrails, and
+  swarm/rogue detection queries; de-duplicated against library arXiv
+  ids; topic-tagged; per-query failure degradation. First live scan:
+  17 new papers in 7 days.
+- **Plan of Action** (`POST /api/research/plan`): deterministic
+  synthesis — detector weaknesses (measured recall/precision),
+  ledger failure concentration (with trace links), not-modeled
+  literature, unlinked partials, fresh radar intake, deferred
+  roadmap — into 4 phases with evidence, steps, effort/impact, and
+  verification criteria. Recorded in the ledger (`research_plan`);
+  the coverage endpoint's cycle block reports experiments since the
+  last plan, so each re-plan measures the previous one's effect.
+- **GUI**: cycle strip (works/coverage/cases/min-recall/ledger),
+  sub-navigation (Library / Coverage matrix / Live radar / Plan of
+  Action), detector-quality chart + table, gap drill-downs into the
+  library work, plan download (JSON/Markdown) and ledger bundle
+  export from the trace panel.

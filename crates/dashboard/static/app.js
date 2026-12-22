@@ -1081,22 +1081,49 @@ $("plan-dl").onclick = () => {
 let DESIGN_SRC = "";
 let MERMAID_OK = false;
 
+/* Mermaid options follow the active fox-dash theme (was hardcoded "dark",
+   which made diagrams a dark slab in light/white themes). */
+function mermaidOptions() {
+  const t = document.documentElement.getAttribute("data-theme") || "dark";
+  const dark = t === "dark" || t === "oled";
+  return {
+    startOnLoad: false,
+    theme: dark ? "dark" : "default",
+    fontFamily: "system-ui, -apple-system, sans-serif",
+    themeVariables: {
+      background: "transparent",
+      primaryColor: cssVar("--color-surface-elevated", dark ? "#181c22" : "#eceff4"),
+      primaryTextColor: cssVar("--color-text", dark ? "#e9ecf0" : "#12161c"),
+      primaryBorderColor: cssVar("--color-border-strong", dark ? "#343b46" : "#b9c1ce"),
+      secondaryColor: cssVar("--color-surface", dark ? "#12151a" : "#ffffff"),
+      tertiaryColor: cssVar("--color-surface-hover", dark ? "#1f242b" : "#dde1e8"),
+      lineColor: cssVar("--color-accent", dark ? "#f0b03a" : "#e8a21c"),
+      textColor: cssVar("--color-text", dark ? "#e9ecf0" : "#12161c"),
+    },
+  };
+}
+
 async function ensureMermaid() {
-  if (window.mermaid) return true;
-  if (ensureMermaid.tried) return false;
-  ensureMermaid.tried = true;
+  if (!window.mermaid) {
+    if (ensureMermaid.tried) return false;
+    ensureMermaid.tried = true;
+    try {
+      await new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "/vendor/mermaid.min.js";
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    } catch (e) {
+      return false; // diagrams stay code blocks (visible source, not a blank hole)
+    }
+  }
   try {
-    await new Promise((resolve, reject) => {
-      const s = document.createElement("script");
-      s.src = "/vendor/mermaid.min.js";
-      s.onload = resolve;
-      s.onerror = reject;
-      document.head.appendChild(s);
-    });
-    window.mermaid.initialize({ startOnLoad: false, theme: "dark" });
+    window.mermaid.initialize(mermaidOptions());
     return true;
   } catch (e) {
-    return false; // offline/no sibling checkout: diagrams stay code blocks
+    return false;
   }
 }
 
@@ -1171,10 +1198,10 @@ async function activateMermaid(containerSel) {
     const els = document.querySelectorAll(root + " .mermaid-src");
     for (let n = 0; n < els.length; n++) {
       const el = els[n];
-      const src = el.dataset.mermaid
-        .replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
-      const div = document.createElement("div");
-      div.className = "mermaid";
+      // dataset returns the attribute HTML-entity-decoded once, which
+      // exactly undoes flushCode's escaping. (An extra manual
+      // &quot;->" pass double-decoded literal entities in sources.)
+      const src = el.dataset.mermaid || "";
       // Render sequentially with a unique id per diagram. A single
       // mermaid.run({nodes: [...]}) stamps every SVG with the same id and
       // silently drops some diagrams on larger pages (the Research tab has
@@ -1182,15 +1209,48 @@ async function activateMermaid(containerSel) {
       try {
         const id = "dg-" + Date.now().toString(36) + "-" + n + "-" + Math.floor(Math.random() * 1e6);
         const { svg } = await window.mermaid.render(id, src);
+        const div = document.createElement("div");
+        div.className = "mermaid";
+        div.dataset.mermaidSrc = src; // kept for theme-change re-renders
         div.innerHTML = svg;
+        el.replaceWith(div);
       } catch (e) {
-        div.textContent = src; // keep the source if this one fails
+        // Parse/render failure: keep the source visible and flagged instead
+        // of silently swapping in a raw text node that looks like prose.
+        console.warn("[mermaid] render failed, showing source:", (e && e.message) || e);
+        el.classList.add("mermaid-error");
+        el.title = "Diagram failed to render — showing source";
       }
-      el.replaceWith(div);
     }
     MERMAID_OK = true;
     return true;
-  } catch (e) { /* keep code blocks */ return false; }
+  } catch (e) { console.warn("[mermaid] activation failed:", e); return false; }
+}
+
+/* Re-render already-rendered diagrams after a theme change (their SVGs bake
+   the old theme's colors). Serialized with a queue flag so rapid theme
+   toggles cannot interleave renders. */
+let mermaidRerenderBusy = false;
+let mermaidRerenderQueued = false;
+async function rerenderMermaid() {
+  if (mermaidRerenderBusy) { mermaidRerenderQueued = true; return; }
+  if (!window.mermaid) return;
+  mermaidRerenderBusy = true;
+  try {
+    window.mermaid.initialize(mermaidOptions());
+    const divs = document.querySelectorAll("#research-doc .mermaid[data-mermaid-src], #design-doc .mermaid[data-mermaid-src]");
+    let n = 0;
+    for (const div of divs) {
+      try {
+        const id = "dg-re" + Date.now().toString(36) + "-" + (n++);
+        const { svg } = await window.mermaid.render(id, div.dataset.mermaidSrc);
+        div.innerHTML = svg;
+      } catch (e) { console.warn("[mermaid] theme re-render failed, keeping previous:", (e && e.message) || e); }
+    }
+  } finally {
+    mermaidRerenderBusy = false;
+    if (mermaidRerenderQueued) { mermaidRerenderQueued = false; rerenderMermaid(); }
+  }
 }
 
 async function loadDesignDoc(id) {
@@ -1203,6 +1263,11 @@ async function loadDesignDoc(id) {
   document.querySelectorAll("#design-list button").forEach((b) =>
     b.classList.toggle("on", b.dataset.id === id));
   await activateMermaid();
+  const rendered = document.querySelectorAll("#design-doc .mermaid svg").length;
+  const failed = document.querySelectorAll("#design-doc .mermaid-error").length;
+  if (rendered + failed) {
+    $("design-answers").textContent = (d.answers || "") + " · " + rendered + "/" + (rendered + failed) + " diagrams rendered" + (failed ? " (" + failed + " failed — source shown)" : "");
+  }
 }
 
 $("design-source").onclick = async () => {
@@ -1244,6 +1309,9 @@ async function loadDesignList() {
 let RESEARCH_SRC = "";
 
 async function loadResearchDoc(id) {
+  window._researchCurrent = id;
+  const msg = $("research-msg");
+  msg.textContent = "loading…";
   const w = await api("/api/research/" + encodeURIComponent(id));
   $("research-title").textContent = w.title;
   $("research-meta").textContent = [w.authors, w.venue, w.year, w.group].filter(Boolean).join(" · ");
@@ -1259,6 +1327,10 @@ async function loadResearchDoc(id) {
   document.querySelectorAll("#research-list button").forEach((b) =>
     b.classList.toggle("on", b.dataset.id === id));
   await activateMermaid("#research-doc");
+  const rendered = document.querySelectorAll("#research-doc .mermaid svg").length;
+  const failed = document.querySelectorAll("#research-doc .mermaid-error").length;
+  const total = rendered + failed;
+  msg.textContent = total ? rendered + "/" + total + " diagrams rendered" + (failed ? " (" + failed + " failed — source shown)" : "") : "";
 }
 
 $("research-source").onclick = async () => {
@@ -1273,12 +1345,17 @@ $("research-source").onclick = async () => {
   }
 };
 
-async function loadResearchList() {
-  const { works } = await api("/api/research");
+let RESEARCH_WORKS = [];
+function renderResearchList(filter) {
+  const q = (filter || "").toLowerCase();
   const list = $("research-list");
   list.innerHTML = "";
   let lastGroup = "";
-  for (const w of works) {
+  let shown = 0;
+  for (const w of RESEARCH_WORKS) {
+    const hay = (w.title + " " + w.summary + " " + w.authors + " " + w.venue + " " + w.group).toLowerCase();
+    if (q && !hay.includes(q)) continue;
+    shown++;
     if (w.group !== lastGroup) {
       const g = document.createElement("div");
       g.className = "design-group";
@@ -1290,11 +1367,21 @@ async function loadResearchList() {
     b.dataset.id = w.id;
     b.title = w.summary;
     b.innerHTML = "<strong>" + esc(w.title) + "</strong><br><span>" + esc(w.summary) +
-      "</span><br><span class='hint'>" + esc(w.venue) + " · " + esc(w.year) + " · " + w.facts + " facts</span>";
+      "</span><br><span class='hint'>" + esc(w.venue) + " · " + esc(w.year) + " · " + w.facts + " facts · " + (w.diagrams || 0) + " diagrams</span>";
     b.onclick = () => loadResearchDoc(w.id);
     list.appendChild(b);
   }
-  if (works.length) await loadResearchDoc(works[0].id);
+  if (!shown) list.innerHTML = "<p class='hint'>no works match “" + esc(filter || "") + "”</p>";
+  document.querySelectorAll("#research-list button").forEach((b) =>
+    b.classList.toggle("on", b.dataset.id === window._researchCurrent));
+}
+$("research-search").addEventListener("input", (e) => renderResearchList(e.target.value));
+
+async function loadResearchList() {
+  const { works } = await api("/api/research");
+  RESEARCH_WORKS = works || [];
+  renderResearchList("");
+  if (RESEARCH_WORKS.length) { window._researchCurrent = RESEARCH_WORKS[0].id; await loadResearchDoc(RESEARCH_WORKS[0].id); }
 }
 
 /* ---------- model ---------- */
@@ -1581,6 +1668,7 @@ function applyTheme(pref) {
   document.documentElement.setAttribute("data-theme", t);
   refreshChartColors();
   redrawAllCharts();
+  rerenderMermaid();
 }
 function initTheme() {
   let pref = "dark";

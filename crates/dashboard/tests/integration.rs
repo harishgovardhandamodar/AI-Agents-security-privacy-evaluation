@@ -1285,3 +1285,25 @@ async fn experiment_ledger_persists_across_restart() {
     assert_eq!(trace["record"]["seed"], 3);
     assert!(dir.join("experiments.jsonl").exists());
 }
+
+#[tokio::test]
+async fn mermaid_vendor_is_embedded_and_diagram_counts_reported() {
+    let (addr, c) = spawn_server().await;
+    // Embedded vendor build: must serve in every deployment (the old
+    // sibling-checkout lookup 404'd in Docker, killing all diagrams).
+    let resp = c.get(format!("http://{addr}/vendor/mermaid.min.js")).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    assert!(resp.headers()["content-type"].to_str().unwrap().contains("javascript"));
+    let bytes = resp.bytes().await.unwrap();
+    assert!(bytes.len() > 1_000_000, "embedded mermaid build expected, got {} bytes", bytes.len());
+    let head = String::from_utf8_lossy(&bytes[..200.min(bytes.len())]);
+    assert!(head.contains("mermaid"), "unexpected vendor payload: {head}");
+
+    // List endpoints report per-work/doc diagram counts for the UI.
+    let works: serde_json::Value = c.get(format!("http://{addr}/api/research")).send().await.unwrap().json().await.unwrap();
+    let total: usize = works["works"].as_array().unwrap().iter().map(|w| w["diagrams"].as_u64().unwrap_or(0) as usize).sum();
+    assert!(total >= 40, "expected >=40 research diagrams, counted {total}");
+    let docs: serde_json::Value = c.get(format!("http://{addr}/api/design")).send().await.unwrap().json().await.unwrap();
+    let dtotal: usize = docs["docs"].as_array().unwrap().iter().map(|d| d["diagrams"].as_u64().unwrap_or(0) as usize).sum();
+    assert!(dtotal >= 10, "expected >=10 design diagrams, counted {dtotal}");
+}

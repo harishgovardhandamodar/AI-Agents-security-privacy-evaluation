@@ -2367,6 +2367,7 @@ async fn design_list() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "docs": crate::design_docs::DESIGN_DOCS.iter().map(|d| serde_json::json!({
             "id": d.id, "title": d.title, "group": d.group, "answers": d.answers,
+            "diagrams": d.markdown.matches("```mermaid").count(),
         })).collect::<Vec<_>>(),
     }))
 }
@@ -2394,6 +2395,7 @@ async fn research_list() -> Json<serde_json::Value> {
             "id": w.id, "title": w.title, "authors": w.authors, "venue": w.venue,
             "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
             "facts": w.ground.len(),
+            "diagrams": w.markdown.matches("```mermaid").count(),
         })).collect::<Vec<_>>(),
     }))
 }
@@ -2423,27 +2425,24 @@ async fn research_get(
     }
 }
 
-/// Vendored Mermaid, served from the sibling checkout when present (same
-/// offline-first posture as the sibling, which vendors it under
-/// `js/vendor/`). Absent ⇒ the UI degrades diagrams to code blocks.
+/// Mermaid (UMD build) embedded at compile time from
+/// `static/vendor/mermaid.min.js`, so Research/Design diagrams render in
+/// every deployment — the previous sibling-checkout lookup 404'd in Docker
+/// (and on hosts whose sibling layout differs), silently degrading every
+/// flowchart to a code block. `MERMAID_PATH` still overrides for dev.
 async fn vendor_mermaid(
-) -> Result<([(&'static str, &'static str); 1], Vec<u8>), (StatusCode, Json<serde_json::Value>)> {
-    let path = std::env::var("MERMAID_PATH").unwrap_or_else(|_| {
-        // crates/dashboard → repo root (up 2) → WorkBook (up 3) → sibling.
-        format!(
-            "{}/AI-Agents-Patterns/js/vendor/mermaid.min.js",
-            env!("CARGO_MANIFEST_DIR").to_owned() + "/../../.."
-        )
-    });
-    match std::fs::read(&path) {
-        Ok(bytes) => Ok(([("content-type", "application/javascript")], bytes)),
-        Err(_) => Err((
-            StatusCode::NOT_FOUND,
-            Json(
-                serde_json::json!({ "error": "mermaid not vendored here; diagrams render as code" }),
-            ),
-        )),
+) -> Result<([(&'static str, &'static str); 2], Vec<u8>), (StatusCode, Json<serde_json::Value>)> {
+    let headers = [
+        ("content-type", "application/javascript"),
+        ("cache-control", "public, max-age=86400"),
+    ];
+    if let Ok(path) = std::env::var("MERMAID_PATH") {
+        if let Ok(bytes) = std::fs::read(&path) {
+            return Ok((headers, bytes));
+        }
     }
+    const EMBEDDED: &[u8] = include_bytes!("../static/vendor/mermaid.min.js");
+    Ok((headers, EMBEDDED.to_vec()))
 }
 
 // ---- A2A multi-agent paper-trading validation (local model brain) ----

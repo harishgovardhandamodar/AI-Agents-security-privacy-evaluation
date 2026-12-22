@@ -372,11 +372,13 @@
       <div class="card" style="min-width:270px;max-width:340px">
         <h2>Research library</h2>
         <p class="hint">Grounded papers behind the threat model. Each entry carries section-level facts and Mermaid diagrams of its core concepts.</p>
+        <input id="research-search" type="search" placeholder="Filter works…" aria-label="Filter research works" style="width:100%;box-sizing:border-box;margin-bottom:0.5rem">
         <div id="research-list"></div>
       </div>
       <div class="card grow">
         <div class="row" style="justify-content:space-between">
           <h2 id="research-title">—</h2>
+          <span class="hint" id="research-msg"></span>
           <button id="research-source" class="mini">view source</button>
         </div>
         <p class="hint" id="research-meta"></p>

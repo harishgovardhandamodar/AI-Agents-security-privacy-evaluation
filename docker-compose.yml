@@ -12,6 +12,9 @@
 # host loopback to use it as the agent brain. The container remains non-root,
 # read-only-rootfs, and drops all Linux capabilities.
 #
+# ./data must be writable by the container uid (1000): if Docker creates it as
+# root-owned, agents.json + consumption.jsonl silently stop persisting.
+#
 # Security when exposing on LAN/Tailscale: set OPERATOR_TOKEN in .env (a long
 # random secret). Same-origin browser traffic from the UI still works; scripts
 # must send `x-operator-token: <token>` for agent mutations and A2A runs.
@@ -43,6 +46,8 @@ services:
       A2A_BRAIN_URL: "${A2A_BRAIN_URL:-http://127.0.0.1:18434/v1}"
       A2A_BRAIN_MODEL: "${A2A_BRAIN_MODEL:-Qwen4-35B-A3B-UD-IQ4_XS}"
       A2A_BRAIN_CAPTURE_THINKING: "${A2A_BRAIN_CAPTURE_THINKING:-true}"
+      # Consumption tab: Fox-Dash (../FoxServicesSparkDash) telemetry, host loopback.
+      FOXDASH_URL: "${FOXDASH_URL:-http://127.0.0.1:5555}"
       # Read-only mount of the local runtime API key (path only; never committed).
       QWEN4_API_KEY_FILE: "/run/secrets/qwen4_api_key"
       # --- Dashboard LLM proxy backends ---

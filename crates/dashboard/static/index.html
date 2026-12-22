@@ -1,37 +1,74 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+  // Apply the saved theme before first paint (mirrors ../FoxServicesSparkDash index.html).
+  try {
+    var t = localStorage.getItem("foxdash-theme");
+    var resolved = t;
+    if (t === "auto") {
+      resolved = !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    if (resolved === "white" || resolved === "light" || resolved === "dark" || resolved === "oled") {
+      document.documentElement.setAttribute("data-theme", resolved);
+    }
+  } catch (e) {}
+</script>
+<meta name="theme-color" content="#0a0c0f">
 <title>Agent Eval — Security / Privacy Dashboard</title>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<header class="topbar">
-  <div>
-    <h1>Agent Eval <span class="sub">security / privacy dashboard</span></h1>
-    <p class="hint">Deterministic local simulation. Grounded in <code>../AI-Agents-Patterns</code>. A passing synthetic run proves the <em>controls are wired</em>, not that any agent is safe.</p>
-  </div>
-  <div class="backends">
-    <span id="backend-pill" class="pill unknown">backends: …</span>
-    <button id="backend-refresh" title="Re-probe model backends">↻</button>
-  </div>
-</header>
+<div class="app-shell">
+  <aside class="app-side">
+    <div class="brand">
+      <span class="brand__mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
+      Agent Eval <span class="brand__dash">security / privacy</span>
+    </div>
+    <div>
+      <div class="rail-label">Evaluate</div>
+      <nav class="tabs rail-list" id="tabs">
+        <button data-tab="agents" class="rail-item on">Agents</button>
+        <button data-tab="simulate" class="rail-item">Simulate</button>
+        <button data-tab="a2a" class="rail-item">A2A Paper Trading</button>
+        <button data-tab="consumption" class="rail-item">Consumption</button>
+        <button data-tab="monitor" class="rail-item">Monitor</button>
+        <button data-tab="campaign" class="rail-item">Campaign</button>
+        <button data-tab="playbook" class="rail-item">Playbook</button>
+        <button data-tab="planner" class="rail-item">Planner</button>
+        <button data-tab="research" class="rail-item">Research</button>
+        <button data-tab="design" class="rail-item">Design</button>
+        <button data-tab="model" class="rail-item">Model</button>
+      </nav>
+    </div>
+    <div class="rail-foot">
+      <label>theme
+        <select id="theme-select">
+          <option value="dark">dark</option>
+          <option value="light">light</option>
+          <option value="white">white</option>
+          <option value="oled">oled</option>
+          <option value="auto">auto (system)</option>
+        </select>
+      </label>
+    </div>
+  </aside>
 
-<nav class="tabs" id="tabs">
-  <button data-tab="agents" class="on">Agents</button>
-  <button data-tab="simulate">Simulate</button>
-  <button data-tab="a2a">A2A Paper Trading</button>
-  <button data-tab="monitor">Monitor</button>
-  <button data-tab="campaign">Campaign</button>
-  <button data-tab="playbook">Playbook</button>
-  <button data-tab="planner">Planner</button>
-  <button data-tab="research">Research</button>
-  <button data-tab="design">Design</button>
-  <button data-tab="model">Model</button>
-</nav>
+  <div class="app-main">
+    <header class="topbar">
+      <div>
+        <h1>Agent Eval <span class="sub">security / privacy dashboard</span></h1>
+        <p class="hint">Deterministic local simulation. Grounded in <code>../AI-Agents-Patterns</code>. A passing synthetic run proves the <em>controls are wired</em>, not that any agent is safe.</p>
+      </div>
+      <div class="backends">
+        <span id="backend-pill" class="pill unknown">backends: …</span>
+        <button id="backend-refresh" title="Re-probe model backends">↻</button>
+      </div>
+    </header>
 
-<main>
+<main class="app-content">
   <!-- AGENTS -->
   <section id="tab-agents" class="tab on">
     <div class="cols">
@@ -138,6 +175,55 @@
     <div class="card">
       <h2>Validation result &amp; agent/guardrail effectiveness</h2>
       <div id="a2a-out"><p class="hint">Run a validation or the sweep to see case verdicts, load-bearing guardrails, and model thinking traces.</p></div>
+    </div>
+  </section>
+
+  <!-- CONSUMPTION -->
+  <section id="tab-consumption" class="tab">
+    <div class="card">
+      <h2>Consumption stats</h2>
+      <p class="hint">Two sources: <strong>Fox-Dash telemetry</strong> (token ledger + gateway requests from <code>../FoxServicesSparkDash</code>, proxied server-side) and <strong>this dashboard's own A2A runs</strong> (tokens the local model actually reported, recorded by this server). Costs are catalog estimates from Fox-Dash's LiteLLM price list — local models have no per-token bill.</p>
+      <div class="formgrid">
+        <label>range
+          <select id="cons-range">
+            <option value="24h">Last 24 h</option>
+            <option value="7d" selected>7 d</option>
+            <option value="14d">14 d</option>
+            <option value="30d">30 d</option>
+            <option value="all">All time</option>
+          </select></label>
+        <label>chart group by
+          <select id="cons-group">
+            <option value="type" selected>token type</option>
+            <option value="model">model</option>
+            <option value="spark">spark / source</option>
+          </select></label>
+      </div>
+      <div class="row">
+        <button id="cons-refresh">Refresh</button>
+        <span id="cons-msg" class="msg"></span>
+        <span id="cons-updated" class="hint"></span>
+      </div>
+      <div class="tk-tiles" id="cons-tiles"><p class="hint">Loading consumption…</p></div>
+    </div>
+
+    <div class="card">
+      <h3>Fox-Dash telemetry <span id="cons-fox-status" class="pill unknown">…</span></h3>
+      <p class="hint" id="cons-fox-note">Token totals per spark and model, daily/hourly buckets, recent gateway requests, and source health — from Fox-Dash's <code>/api/llm-token-totals</code> ledger.</p>
+      <canvas id="cons-chart" width="900" height="240"></canvas>
+      <div id="cons-chart-legend" class="pillset" style="margin:0.4rem 0"></div>
+      <div class="cons-scroll" id="cons-fox-models"></div>
+      <h3 style="margin-top:1rem">Recent gateway requests</h3>
+      <div class="cons-scroll" id="cons-requests"><p class="hint">—</p></div>
+      <h3 style="margin-top:1rem">Telemetry sources</h3>
+      <div class="cons-src" id="cons-sources">—</div>
+    </div>
+
+    <div class="card">
+      <h3>This dashboard's A2A runs</h3>
+      <p class="hint">Every validation/sweep run executed by this server, with server-reported prompt / completion / cached tokens (decision + thinking calls).</p>
+      <canvas id="cons-local-chart" width="900" height="220"></canvas>
+      <div class="cons-scroll" id="cons-local" style="margin-top:0.75rem"></div>
     </div>
   </section>
 
@@ -318,8 +404,10 @@
 </main>
 
 <footer>
-  <span>agent-eval dashboard · deterministic · offline-first · axiom → fox-services failover</span>
+  <span>agent-eval dashboard · deterministic · offline-first · axiom → fox-services failover · theme like fox-dash</span>
 </footer>
+  </div>
+</div>
 
 <script src="/app.js"></script>
 </body>

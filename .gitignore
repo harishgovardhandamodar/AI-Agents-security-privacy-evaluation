@@ -6,6 +6,7 @@ logs/
 /data/
 /agents.json
 .env
+consumption.jsonl
 
 # graft/trail's local graph cache — regenerable, not committed (run `trail build`).
 graft/

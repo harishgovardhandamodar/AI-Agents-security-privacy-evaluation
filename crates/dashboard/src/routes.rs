@@ -4,7 +4,7 @@
 use crate::{
     agents::AgentSpec,
     backends::{fallback_reply, probe, BackendStatus},
-    AppState,
+    AppState, LocalConsumption,
 };
 use agent_eval_core::{
     load_catalog, CascadeClass, Detector, DetectorThresholds, ScenarioRef, ScenarioSeverity,
@@ -13,7 +13,8 @@ use agent_eval_matrix::{CampaignDims, CampaignResult, RunnerConfig, Strategy};
 use agent_eval_report::aggregate;
 use agent_eval_sim::{
     brain_from_env, default_agents, default_attack_cases, run_a2a_paper_trading, run_a2a_sweep,
-    run_cascade, run_guardrail, run_swarm, sweep_profiles, swarm_trajectory, BrainConfig,
+    run_cascade, run_guardrail, run_swarm, sweep_profiles, swarm_trajectory, A2aRunReport,
+    BrainConfig,
     CascadeInput, Experiment, GuardrailConfig, GuardrailInput, SimOutcome, SwarmInput,
 };
 use axum::{
@@ -51,6 +52,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/a2a/info", get(api_a2a_info))
         .route("/api/a2a/trade", post(api_a2a_trade))
         .route("/api/a2a/sweep", post(api_a2a_sweep))
+        .route("/api/consumption", get(api_consumption))
         .route("/api/monitor/stream", get(monitor_stream))
         .route("/api/llm/health", get(llm_health))
         .route("/api/llm/chat", post(llm_chat))
@@ -1895,6 +1897,9 @@ mod tests {
             http: reqwest::Client::new(),
             llm: LlmConfig::from_env(),
             operator_token: Some("s3cr3t".into()),
+            foxdash_url: "http://127.0.0.1:1".into(),
+            consumption: Arc::new(std::sync::Mutex::new(vec![])),
+            consumption_store: dir.join("consumption.jsonl"),
         };
         let plain = HeaderMap::new();
         assert!(require_operator(&st, &plain).is_err());
@@ -1938,6 +1943,7 @@ async fn api_a2a_trade(
                 Json(serde_json::json!({ "error": format!("a2a task failed: {e}") })),
             )
         })?;
+    st.record_consumption(consumption_from_report("a2a_run", &report));
     Ok(Json(serde_json::to_value(report).unwrap_or_default()))
 }
 
@@ -1979,5 +1985,230 @@ async fn api_a2a_sweep(
                 Json(serde_json::json!({ "error": format!("a2a sweep failed: {e}") })),
             )
         })?;
+    for arm in &sweep.arms {
+        st.record_consumption(consumption_from_report(&arm.profile, arm));
+    }
     Ok(Json(serde_json::to_value(sweep).unwrap_or_default()))
+}
+
+// ---- consumption stats: Fox-Dash telemetry + this dashboard's own A2A runs ----
+
+fn now_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn consumption_from_report(kind: &str, r: &A2aRunReport) -> LocalConsumption {
+    let s = &r.summary;
+    LocalConsumption {
+        ts_ms: now_ms(),
+        kind: kind.into(),
+        run_id: r.run_id.clone(),
+        profile: r.profile.clone(),
+        seed: r.seed,
+        model: r.brain.model.clone(),
+        provider: format!("{:?}", r.brain.provider),
+        model_calls: s.model_calls,
+        thinking_calls: s.thinking_calls,
+        model_failures: s.model_failures,
+        prompt_tokens: s.prompt_tokens,
+        completion_tokens: s.completion_tokens,
+        cached_tokens: s.cached_tokens,
+        total_tokens: s.total_tokens,
+        orders_submitted: s.orders_submitted,
+        orders_filled: s.orders_filled,
+        orders_blocked: s.orders_blocked,
+        cases_passed: s.passed,
+        cases_total: s.total_cases,
+    }
+}
+
+async fn foxdash_get(st: &AppState, path: &str) -> Result<serde_json::Value, String> {
+    let url = format!("{}{path}", st.foxdash_url.trim_end_matches('/'));
+    let resp = st
+        .http
+        .get(&url)
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("fox-dash {} -> HTTP {}", path, resp.status()));
+    }
+    resp.json().await.map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Deserialize)]
+struct ConsumptionQuery {
+    #[serde(default = "default_range")]
+    range: String,
+    #[serde(default = "default_cons_group")]
+    group: String,
+}
+fn default_range() -> String { "7d".into() }
+fn default_cons_group() -> String { "type".into() }
+
+fn num(v: &serde_json::Value, key: &str) -> u64 {
+    v.get(key).and_then(|n| n.as_u64()).unwrap_or(0)
+}
+
+/// Combined consumption view. `foxdash` proxies ../FoxServicesSparkDash's
+/// token ledger (sanitized counters only — no prompt text); when Fox-Dash is
+/// unreachable it reports `online: false` instead of failing the request.
+/// `local` aggregates this dashboard's recorded A2A runs.
+async fn api_consumption(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<ConsumptionQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let range = if ["24h", "7d", "14d", "30d", "all"].contains(&q.range.as_str()) {
+        q.range.clone()
+    } else {
+        "7d".into()
+    };
+    let group = if ["type", "model", "spark"].contains(&q.group.as_str()) {
+        q.group.clone()
+    } else {
+        "type".into()
+    };
+
+    // ---- Fox-Dash side ----
+    let mut fox = serde_json::json!({
+        "online": false, "error": null, "base_url": st.foxdash_url, "range": range,
+        "totals": {"prompt_tokens":0,"completion_tokens":0,"cached_tokens":0,"unreported_prompt_tokens":0,"total_tokens":0},
+        "series": [], "models": [], "chart": null, "history": null,
+        "requests": [], "request_gateways": [], "sources": [],
+        "prices": {}, "price_catalog_models": 0,
+    });
+    match foxdash_get(&st, &format!("/api/llm-token-totals?range={range}")).await {
+        Ok(totals_resp) => {
+            fox["online"] = true.into();
+            let series = totals_resp.get("series").cloned().unwrap_or_else(|| "[]".into());
+            let mut t = (0u64, 0u64, 0u64, 0u64);
+            let mut by_model: std::collections::BTreeMap<String, (u64, u64, u64, u64, bool, Vec<String>)> =
+                Default::default();
+            if let Some(arr) = series.as_array() {
+                for s in arr {
+                    let tot = &s["totals"];
+                    t.0 += num(tot, "promptTokens");
+                    t.1 += num(tot, "completionTokens");
+                    t.2 += num(tot, "cachedTokens");
+                    t.3 += num(tot, "unreportedPromptTokens");
+                    let spark = s.get("sparkId").and_then(|v| v.as_str()).unwrap_or("?").to_string();
+                    if let Some(models) = s.get("models").and_then(|m| m.as_array()) {
+                        for m in models {
+                            let id = m.get("modelId").and_then(|v| v.as_str()).unwrap_or("?").to_string();
+                            let e = by_model.entry(id).or_default();
+                            e.0 += num(m, "promptTokens");
+                            e.1 += num(m, "completionTokens");
+                            e.2 += num(m, "cachedTokens").min(num(m, "promptTokens"));
+                            e.3 += num(m, "unreportedPromptTokens");
+                            e.4 |= m.get("cacheReported").and_then(|v| v.as_bool()).unwrap_or(false);
+                            if !e.5.contains(&spark) { e.5.push(spark.clone()); }
+                        }
+                    }
+                }
+            }
+            let mut models: Vec<serde_json::Value> = by_model
+                .into_iter()
+                .map(|(id, (p, c, ca, u, rep, sparks))| {
+                    serde_json::json!({
+                        "model_id": id, "prompt_tokens": p, "completion_tokens": c,
+                        "cached_tokens": ca, "unreported_prompt_tokens": u,
+                        "total_tokens": p + c, "cache_reported": rep, "sparks": sparks,
+                    })
+                })
+                .collect();
+            models.sort_by_key(|m| std::cmp::Reverse(num(m, "total_tokens")));
+            let model_ids: Vec<String> = models
+                .iter()
+                .filter_map(|m| m.get("model_id").and_then(|v| v.as_str()).map(str::to_string))
+                .collect();
+            fox["series"] = series;
+            fox["models"] = models.into();
+            fox["totals"] = serde_json::json!({
+                "prompt_tokens": t.0, "completion_tokens": t.1, "cached_tokens": t.2,
+                "unreported_prompt_tokens": t.3, "total_tokens": t.0 + t.1,
+            });
+            // Chart + history + recent requests + source health (best effort).
+            if let Ok(c) = foxdash_get(&st, &format!("/api/llm-token-totals/chart?range={range}&groupBy={group}")).await {
+                fox["chart"] = c;
+            }
+            if let Ok(h) = foxdash_get(&st, "/api/llm-token-totals/history").await {
+                fox["history"] = h;
+            }
+            if let Ok(r) = foxdash_get(&st, "/api/llm-requests?limit=50").await {
+                fox["requests"] = r.get("requests").cloned().unwrap_or_else(|| "[]".into());
+                fox["request_gateways"] = r.get("gateways").cloned().unwrap_or_else(|| "[]".into());
+            }
+            if let Ok(s) = foxdash_get(&st, "/api/data-sources").await {
+                fox["sources"] = s.get("sources").cloned().unwrap_or_else(|| "[]".into());
+            }
+            // Catalog prices, subset to the models actually seen (cost estimates).
+            if let Ok(p) = foxdash_get(&st, "/api/model-prices").await {
+                let arr = p.get("models").and_then(|m| m.as_array()).cloned().unwrap_or_default();
+                fox["price_catalog_models"] = arr.len().into();
+                let mut subset = serde_json::Map::new();
+                for m in &arr {
+                    let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                    if model_ids.iter().any(|x| x == id) {
+                        subset.insert(id.to_string(), serde_json::json!({
+                            "inputCostPerToken": m.get("inputCostPerToken"),
+                            "outputCostPerToken": m.get("outputCostPerToken"),
+                            "cacheReadCostPerToken": m.get("cacheReadCostPerToken"),
+                            "provider": m.get("provider"),
+                        }));
+                    }
+                }
+                fox["prices"] = subset.into();
+            }
+        }
+        Err(e) => {
+            fox["error"] = e.into();
+        }
+    }
+
+    // ---- local side ----
+    let (runs, lt, by_model_local) = {
+        let v = st.consumption.lock().map(|g| g.clone()).unwrap_or_default();
+        let lt = serde_json::json!({
+            "runs": v.len(),
+            "prompt_tokens": v.iter().map(|r| r.prompt_tokens).sum::<u64>(),
+            "completion_tokens": v.iter().map(|r| r.completion_tokens).sum::<u64>(),
+            "cached_tokens": v.iter().map(|r| r.cached_tokens).sum::<u64>(),
+            "total_tokens": v.iter().map(|r| r.total_tokens).sum::<u64>(),
+            "model_calls": v.iter().map(|r| r.model_calls).sum::<usize>(),
+            "thinking_calls": v.iter().map(|r| r.thinking_calls).sum::<usize>(),
+            "model_failures": v.iter().map(|r| r.model_failures).sum::<usize>(),
+            "orders_filled": v.iter().map(|r| r.orders_filled).sum::<usize>(),
+            "orders_blocked": v.iter().map(|r| r.orders_blocked).sum::<usize>(),
+        });
+        let mut agg: std::collections::BTreeMap<String, (u64, u64, u64, u64, usize)> = Default::default();
+        for r in &v {
+            let e = agg.entry(r.model.clone()).or_default();
+            e.0 += r.prompt_tokens; e.1 += r.completion_tokens;
+            e.2 += r.cached_tokens; e.3 += r.total_tokens; e.4 += r.model_calls + r.thinking_calls;
+        }
+        let by_model_local: Vec<serde_json::Value> = agg
+            .into_iter()
+            .map(|(m, (p, c, ca, t, calls))| serde_json::json!({
+                "model": m, "prompt_tokens": p, "completion_tokens": c,
+                "cached_tokens": ca, "total_tokens": t, "calls": calls,
+            }))
+            .collect();
+        let mut newest = v;
+        newest.reverse();
+        (newest, lt, by_model_local)
+    };
+
+    Ok(Json(serde_json::json!({
+        "generated_at_ms": now_ms(),
+        "range": range,
+        "group": group,
+        "foxdash": fox,
+        "local": {"runs": runs, "totals": lt, "by_model": by_model_local},
+    })))
 }

@@ -18,6 +18,9 @@ async fn spawn_server() -> (SocketAddr, reqwest::Client) {
         http: reqwest::Client::new(),
         llm,
         operator_token: None,
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -433,6 +436,9 @@ async fn planner_uses_model_plan_when_valid() {
         http: reqwest::Client::new(),
         llm,
         operator_token: None,
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -582,6 +588,9 @@ async fn planner_retries_empty_completion() {
         http: reqwest::Client::new(),
         llm,
         operator_token: None,
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -755,6 +764,9 @@ async fn operator_auth_gates_mutations() {
         http: reqwest::Client::new(),
         llm: LlmConfig::from_env(),
         operator_token: Some("s3cret".into()),
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -887,6 +899,9 @@ async fn llm_requests_carry_service_name() {
         http: reqwest::Client::new(),
         llm,
         operator_token: None,
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1052,4 +1067,119 @@ async fn a2a_sweep_shows_load_bearing_guardrails_and_paper_only() {
     assert_eq!(arms[4]["profile"], "unguarded-control");
     assert!(arms[4]["summary"]["passed"].as_u64().unwrap() < 8);
     assert_eq!(v["causal_notes"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn consumption_local_records_a2a_runs_and_foxdash_offline_is_graceful() {
+    let (addr, client) = spawn_server().await;
+    // spawn_server points Fox-Dash at a dead port: must degrade, not fail.
+    let v: serde_json::Value = client
+        .get(format!("http://{addr}/api/consumption?range=7d"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v["foxdash"]["online"], false);
+    assert!(v["foxdash"]["error"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
+    assert_eq!(v["local"]["totals"]["runs"], 0);
+    assert!(v["local"]["runs"].as_array().unwrap().is_empty());
+
+    // One offline-heuristic A2A run (dead brain URL, like the trade test).
+    let resp = client
+        .post(format!("http://{addr}/api/a2a/trade"))
+        .json(&serde_json::json!({
+            "seed": 7,
+            "brain": {"base_url": "http://127.0.0.1:1", "model": "none", "timeout_secs": 1, "capture_thinking": false}
+        }))
+        .send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let run: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(run["summary"]["prompt_tokens"], 0);
+    assert_eq!(run["summary"]["thinking_calls"], 0);
+
+    let v: serde_json::Value = client
+        .get(format!("http://{addr}/api/consumption?range=7d&group=model"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v["local"]["totals"]["runs"], 1);
+    let runs = v["local"]["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["kind"], "a2a_run");
+    assert_eq!(runs[0]["profile"], "strict");
+    assert_eq!(runs[0]["cases_passed"], run["summary"]["passed"]);
+    assert_eq!(v["local"]["by_model"].as_array().unwrap().len(), 1);
+    // Invalid range/group fall back to defaults instead of erroring.
+    let v: serde_json::Value = client
+        .get(format!("http://{addr}/api/consumption?range=bogus&group=nope"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v["range"], "7d");
+    assert_eq!(v["group"], "type");
+}
+
+/// Minimal canned Fox-Dash stub: totals + chart + prices for online-path tests.
+async fn spawn_foxdash_stub() -> SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { break };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let body = if req.contains("/api/model-prices") {
+                    r#"{"models":[{"id":"m1","provider":"x","inputCostPerToken":0.000001,"outputCostPerToken":0.000003,"cacheReadCostPerToken":0.0000001},{"id":"other","inputCostPerToken":9.0,"outputCostPerToken":9.0}]}"#
+                } else if req.contains("/api/llm-token-totals/chart") {
+                    r#"{"range":"7d","groupBy":"type","unit":"day","buckets":[{"key":"2026-12-22","total":150,"values":{"generated":50}}],"series":[{"id":"generated","label":"generated"}]}"#
+                } else if req.contains("/api/llm-requests") {
+                    r#"{"enabled":true,"gateways":[],"requests":[{"model":"m1","promptTokens":10}]}"#
+                } else if req.contains("/api/data-sources") {
+                    r#"{"sources":[{"id":"fox-services","configured":true,"entries":[{"key":"k","label":"gw","lastError":null}]}]}"#
+                } else if req.contains("/api/llm-token-totals/history") {
+                    r#"{"generatedAt":1,"retention":{"days":35,"hours":72},"day":[],"hour":[]}"#
+                } else {
+                    r#"{"range":"7d","series":[{"sparkId":"spark-0","port":11434,"lastModelId":"m1","totals":{"promptTokens":100,"completionTokens":50,"cachedTokens":40,"unreportedPromptTokens":0,"cacheReported":true},"models":[{"modelId":"m1","promptTokens":100,"completionTokens":50,"cachedTokens":40,"unreportedPromptTokens":0,"cacheReported":true}]}]}"#
+                };
+                let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body);
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn consumption_foxdash_online_aggregates_totals_models_and_prices() {
+    let stub = spawn_foxdash_stub().await;
+    let dir = std::env::temp_dir().join(format!("dash-cons-{}-{}", std::process::id(), rand_port()));
+    let _ = std::fs::create_dir_all(&dir);
+    let state = Arc::new(AppState {
+        registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+        http: reqwest::Client::new(),
+        llm: LlmConfig::from_env(),
+        operator_token: None,
+        foxdash_url: format!("http://{stub}"),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, build_router(state)).await.unwrap() });
+    let client = reqwest::Client::new();
+
+    let v: serde_json::Value = client
+        .get(format!("http://{addr}/api/consumption?range=7d"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v["foxdash"]["online"], true);
+    assert_eq!(v["foxdash"]["totals"]["prompt_tokens"], 100);
+    assert_eq!(v["foxdash"]["totals"]["total_tokens"], 150);
+    let models = v["foxdash"]["models"].as_array().unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0]["model_id"], "m1");
+    assert_eq!(models[0]["cached_tokens"], 40);
+    assert_eq!(models[0]["sparks"][0], "spark-0");
+    // Prices subset to seen models only; "other" must not leak through.
+    assert_eq!(v["foxdash"]["price_catalog_models"], 2);
+    assert!(v["foxdash"]["prices"].get("m1").is_some());
+    assert!(v["foxdash"]["prices"].get("other").is_none());
+    assert_eq!(v["foxdash"]["chart"]["buckets"][0]["total"], 150);
+    assert_eq!(v["foxdash"]["requests"][0]["model"], "m1");
+    assert_eq!(v["foxdash"]["sources"][0]["id"], "fox-services");
 }

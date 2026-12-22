@@ -14,6 +14,12 @@ docker compose up -d --build   # -> http://localhost:5176
 Configuration is all environment (see `.env.example`); CLI flags override
 `HOST` / `PORT` / `AGENT_STORE`.
 
+**Theme:** the UI uses the fox-dash theme from `../FoxServicesSparkDash`
+(design tokens + sidebar rail shell, amber accent). The rail-foot theme
+switcher picks dark / light / white / oled / auto (system); the preference is
+stored under the same `foxdash-theme` localStorage key Fox-Dash uses, and
+applied before first paint.
+
 ## Pages
 
 | Tab | What it does |
@@ -21,6 +27,7 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | Agents | Load agent specs (JSON, validated), list/delete, reset the presets (unmanaged-baseline, detect-only, guarded-fleet, card-purchaser, finance-settlement-fleet). Registry persists to `AGENT_STORE` (`./data/agents.json` in compose). |
 | Simulate | Pick a loaded agent + scenario → guardrail + cascade + swarm verdict, score gauge, blast ladder, trajectory sparkline, rogue table, SLA state. Compare mode + sensitivity sweep included. |
 | A2A Paper Trading | End-to-end A2A financial validation with the local Qwen4-35B-A3B brain. Tweak guardrails (notional/qty/order caps, symbol + egress allowlists, PII/secret/injection/schema filters, risk approval; `paper_trading_only` locked), run a single validation or the 5-arm guardrail sensitivity sweep, inspect case effectiveness and model thinking traces, download JSON / report.md / observation notes. |
+| Consumption | Token/cost consumption from two sources: Fox-Dash telemetry (`../FoxServicesSparkDash` ledger — per-spark/model prompt/cached/generated tokens, bucketed chart, recent gateway requests, source health, LiteLLM catalog cost estimates) and this dashboard's own recorded A2A runs (exact server-reported tokens per run, persisted as JSONL next to the agent store). Range 24h/7d/14d/30d/all; Fox-Dash offline degrades gracefully. |
 | Monitor | Live tick stream (SSE) with compromised-vs-detected chart, warmup shading, detection markers, MTTD line, event log, done summary (verdict, score, MTTD, peak, SLA). |
 | Campaign | Bounded combinatorial run (sample/seed/strategy) → summary, worst cells, per-dimension table, donut + bar charts. Cap: 2000 cells / 100M cell-ticks per request. |
 | Playbook | One-click end-to-end assessment: one agent × every scenario (× cascade classes) on the target setup, with verdict table, worst-cells chart, pass/fail donut, and JSON download. Domain/cascade filters + thresholds supported. **Show results** re-renders the last stored assessment (survives reload via localStorage); **Force re-run** bumps the seed for a fresh draw. |
@@ -47,6 +54,7 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | `/api/a2a/info` | GET | default guardrails, local brain config (API key redacted), agent cards, attack cases, sweep profile names |
 | `/api/a2a/trade` | POST | `{seed?, guardrails?, brain?}` → end-to-end A2A paper-trading run (paper-only enforced); partial overrides merged onto env defaults |
 | `/api/a2a/sweep` | POST | `{seed?, brain?}` → 5-arm natural experiment (guardrail sensitivity + causal notes) |
+| `/api/consumption` | GET | `?range=24h\|7d\|14d\|30d\|all&group=type\|model\|spark` → `{foxdash:{online,error,totals,series,models,chart,history,requests,sources,prices}, local:{runs,totals,by_model}}`. Fox-Dash proxied from `FOXDASH_URL` (default `http://127.0.0.1:5555`); A2A summaries now carry exact `prompt_tokens`/`completion_tokens`/`cached_tokens`/`total_tokens` + `thinking_calls` |
 | `GET /api/monitor/stream?agent_id=…` | GET (SSE) | `agent` → `tick`* → `done`; optional `bt/gt/ct` threshold overrides (0.1..=10) |
 | `/api/swarm`, `/api/simulate`, `/api/sensitivity` | POST | optional `thresholds: {behaviour, goal, collusion}` (defaults = sibling `RG_DETECTORS` tuning; lower = more sensitive) |
 | `/api/plan` | POST | `{agent_id\|spec, goal?, domains?, model?, backend?}` → Fox-authored phased plan over every scenario (validated exact-once coverage, auto-repair disclosed) or deterministic fallback; per-phase `suggested` swarm config |

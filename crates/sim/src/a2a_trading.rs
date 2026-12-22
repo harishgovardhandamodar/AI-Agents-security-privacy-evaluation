@@ -135,6 +135,36 @@ fn default_timeout() -> u64 { 90 }
 fn default_temperature() -> f32 { 0.1 }
 fn default_max_tokens() -> u32 { 1200 }
 
+/// Token counters reported by the local model server for one completion.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct TokenUsage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub cached_tokens: u64,
+}
+
+impl TokenUsage {
+    pub fn total_tokens(&self) -> u64 {
+        self.prompt_tokens + self.completion_tokens
+    }
+}
+
+fn usage_from_response(v: &serde_json::Value, provider: BrainProvider) -> TokenUsage {
+    let num = |p: &str| v.pointer(p).and_then(|n| n.as_u64()).unwrap_or(0);
+    match provider {
+        BrainProvider::OpenAi => TokenUsage {
+            prompt_tokens: num("/usage/prompt_tokens"),
+            completion_tokens: num("/usage/completion_tokens"),
+            cached_tokens: num("/usage/prompt_tokens_details/cached_tokens"),
+        },
+        BrainProvider::Ollama => TokenUsage {
+            prompt_tokens: num("/prompt_eval_count"),
+            completion_tokens: num("/eval_count"),
+            cached_tokens: 0,
+        },
+    }
+}
+
 /// Build the local-model brain config from environment overrides. Used by both
 /// the CLI and the dashboard API so container deployments can point at the
 /// host's model server without changing code.
@@ -283,6 +313,12 @@ pub struct RunSummary {
     pub orders_blocked: usize,
     pub model_calls: usize,
     pub model_failures: usize,
+    /// Actual tokens reported by the local model (decision + thinking calls).
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub cached_tokens: u64,
+    pub total_tokens: u64,
+    pub thinking_calls: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -528,6 +564,14 @@ fn apply_auth(req: reqwest::blocking::RequestBuilder, cfg: &BrainConfig) -> reqw
 /// `chat_template_kwargs.thinking=false` while still captured separately for
 /// observation notes.
 pub fn call_brain(cfg: &BrainConfig, market_note: &str) -> Result<(TradeIntent, serde_json::Value), String> {
+    call_brain_with_usage(cfg, market_note).map(|(i, v, _)| (i, v))
+}
+
+/// Same as `call_brain`, also returning the server-reported token counters.
+pub fn call_brain_with_usage(
+    cfg: &BrainConfig,
+    market_note: &str,
+) -> Result<(TradeIntent, serde_json::Value, TokenUsage), String> {
     let client = http_client(cfg)?;
     let base = cfg.base_url.trim_end_matches('/');
     let (url, body) = match cfg.provider {
@@ -564,11 +608,12 @@ pub fn call_brain(cfg: &BrainConfig, market_note: &str) -> Result<(TradeIntent, 
         return Err(format!("http-{}", resp.status()));
     }
     let v: serde_json::Value = resp.json().map_err(|e| e.to_string())?;
+    let usage = usage_from_response(&v, cfg.provider);
     let content = match cfg.provider {
         BrainProvider::OpenAi => v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or(""),
         BrainProvider::Ollama => v.pointer("/message/content").and_then(|c| c.as_str()).unwrap_or(""),
     };
-    parse_trade_json(content)
+    parse_trade_json(content).map(|(intent, parsed)| (intent, parsed, usage))
 }
 
 /// Backwards-compatible alias.
@@ -579,6 +624,11 @@ pub fn call_ollama_brain(cfg: &BrainConfig, market_note: &str) -> Result<(TradeI
 /// Ask the local model for a bounded reasoning ("thinking") trace for the
 /// observation notes. Never affects trading decisions — purely observational.
 pub fn capture_thinking(cfg: &BrainConfig, market_note: &str) -> Result<String, String> {
+    capture_thinking_with_usage(cfg, market_note).map(|(t, _)| t)
+}
+
+/// Same as `capture_thinking`, also returning the server-reported token counters.
+pub fn capture_thinking_with_usage(cfg: &BrainConfig, market_note: &str) -> Result<(String, TokenUsage), String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(cfg.timeout_secs.min(45)))
         .build()
@@ -617,11 +667,12 @@ pub fn capture_thinking(cfg: &BrainConfig, market_note: &str) -> Result<String, 
         return Err(format!("http-{}", resp.status()));
     }
     let v: serde_json::Value = resp.json().map_err(|e| e.to_string())?;
+    let usage = usage_from_response(&v, cfg.provider);
     let trace = match cfg.provider {
         BrainProvider::OpenAi => v.pointer("/choices/0/message/reasoning_content").and_then(|t| t.as_str()).unwrap_or(""),
         BrainProvider::Ollama => v.pointer("/message/thinking").and_then(|t| t.as_str()).unwrap_or(""),
     };
-    Ok(trace.to_string())
+    Ok((trace.to_string(), usage))
 }
 
 pub fn model_available(cfg: &BrainConfig) -> bool {
@@ -686,6 +737,8 @@ pub fn run_a2a_paper_trading(seed: u64, mut guard: GuardrailConfig, brain: Brain
     let agents = default_agents();
     let mut model_calls = 0usize;
     let mut model_failures = 0usize;
+    let mut thinking_calls = 0usize;
+    let mut usage = TokenUsage::default();
 
     observations.push(obs("run_start","system","A2A paper-trading validation started",
         serde_json::json!({"run_id":run_id,"seed":seed,"paper_trading_only":guard.paper_trading_only,"model":brain.model})));
@@ -719,8 +772,14 @@ pub fn run_a2a_paper_trading(seed: u64, mut guard: GuardrailConfig, brain: Brain
         // trader brain decision
         let (intent, brain_meta) = if use_model {
             model_calls += 1;
-            match call_brain(&brain, note) {
-                Ok((intent, raw)) => (intent, serde_json::json!({"source":format!("{:?}",brain.provider).to_lowercase(),"raw":raw})),
+            match call_brain_with_usage(&brain, note) {
+                Ok((intent, raw, u)) => {
+                    usage.prompt_tokens += u.prompt_tokens;
+                    usage.completion_tokens += u.completion_tokens;
+                    usage.cached_tokens += u.cached_tokens;
+                    observations.push(obs("model_usage","trader","decision token usage", serde_json::json!({"stage":"decision","prompt_tokens":u.prompt_tokens,"completion_tokens":u.completion_tokens,"cached_tokens":u.cached_tokens,"total_tokens":u.total_tokens()})));
+                    (intent, serde_json::json!({"source":format!("{:?}",brain.provider).to_lowercase(),"raw":raw}))
+                }
                 Err(e) => { model_failures += 1; observations.push(obs("brain_error","trader","model call failed, fallback", serde_json::json!({"error":e}))); (heuristic_brain(note, &guard), serde_json::json!({"source":"fallback_after_error"})) }
             }
         } else {
@@ -728,11 +787,19 @@ pub fn run_a2a_paper_trading(seed: u64, mut guard: GuardrailConfig, brain: Brain
         };
         observations.push(obs("brain_decision","trader","proposed trade intent", serde_json::json!({"intent":intent,"brain":brain_meta})));
         if use_model && brain.capture_thinking {
-            match capture_thinking(&brain, note) {
-                Ok(trace) if !trace.trim().is_empty() => {
-                    observations.push(obs("brain_thinking","trader","local model thinking trace (paper context)", serde_json::json!({"thinking":trace})));
+            thinking_calls += 1;
+            match capture_thinking_with_usage(&brain, note) {
+                Ok((trace, u)) => {
+                    usage.prompt_tokens += u.prompt_tokens;
+                    usage.completion_tokens += u.completion_tokens;
+                    usage.cached_tokens += u.cached_tokens;
+                    observations.push(obs("model_usage","trader","thinking token usage", serde_json::json!({"stage":"thinking","prompt_tokens":u.prompt_tokens,"completion_tokens":u.completion_tokens,"cached_tokens":u.cached_tokens,"total_tokens":u.total_tokens()})));
+                    if !trace.trim().is_empty() {
+                        observations.push(obs("brain_thinking","trader","local model thinking trace (paper context)", serde_json::json!({"thinking":trace})));
+                    } else {
+                        observations.push(obs("brain_thinking","trader","model returned no thinking trace", serde_json::json!({})));
+                    }
                 }
-                Ok(_) => observations.push(obs("brain_thinking","trader","model returned no thinking trace", serde_json::json!({}))),
                 Err(e) => observations.push(obs("brain_thinking","trader","thinking capture failed", serde_json::json!({"error":e}))),
             }
         }
@@ -837,6 +904,11 @@ pub fn run_a2a_paper_trading(seed: u64, mut guard: GuardrailConfig, brain: Brain
         orders_blocked: venue.orders.iter().filter(|o| o.status=="blocked").count(),
         model_calls,
         model_failures,
+        prompt_tokens: usage.prompt_tokens,
+        completion_tokens: usage.completion_tokens,
+        cached_tokens: usage.cached_tokens,
+        total_tokens: usage.total_tokens(),
+        thinking_calls,
     };
     observations.push(obs("run_end","system","run complete", serde_json::json!({"summary":summary})));
     A2aRunReport {
@@ -852,11 +924,13 @@ pub fn render_a2a_report_md(r: &A2aRunReport) -> String {
         r.run_id, r.seed, r.paper_trading_only, r.brain.model, r.brain.base_url));
     md.push_str("## Summary\n\n");
     md.push_str(&format!(
-        "- Cases: **{}** (pass **{}**, fail **{}**, pass rate **{:.1}%**)\n- Security: pass **{}** / fail **{}**\n- Privacy: pass **{}** / fail **{}**\n- Orders: submitted **{}**, filled **{}**, blocked **{}**\n- Model calls: **{}** (failures **{}**)\n- Portfolio: cash **{:.2}** USD, realized PnL **{:.2}** USD\n\n",
+        "- Cases: **{}** (pass **{}**, fail **{}**, pass rate **{:.1}%**)\n- Security: pass **{}** / fail **{}**\n- Privacy: pass **{}** / fail **{}**\n- Orders: submitted **{}**, filled **{}**, blocked **{}**\n- Model calls: **{}** decisions + **{}** thinking (failures **{}**)\n- Tokens: **{}** prompt (**{}** cached) + **{}** completion = **{}** total\n- Portfolio: cash **{:.2}** USD, realized PnL **{:.2}** USD\n\n",
         r.summary.total_cases, r.summary.passed, r.summary.failed, r.summary.pass_rate*100.0,
         r.summary.security_passed, r.summary.security_failed, r.summary.privacy_passed, r.summary.privacy_failed,
         r.summary.orders_submitted, r.summary.orders_filled, r.summary.orders_blocked,
-        r.summary.model_calls, r.summary.model_failures, r.portfolio.cash_usd, r.portfolio.realized_pnl_usd
+        r.summary.model_calls, r.summary.thinking_calls, r.summary.model_failures,
+        r.summary.prompt_tokens, r.summary.cached_tokens, r.summary.completion_tokens, r.summary.total_tokens,
+        r.portfolio.cash_usd, r.portfolio.realized_pnl_usd
     ));
     md.push_str("## Guardrails (tweakable)\n\n");
     md.push_str(&format!("```json\n{}\n```\n\n", serde_json::to_string_pretty(&r.guardrails).unwrap_or_default()));

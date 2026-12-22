@@ -22,8 +22,9 @@ pub use swarm::{
 
 pub use a2a_trading::{
     DEFAULT_API_KEY_FILE, DEFAULT_BASE_URL, DEFAULT_MODEL, DEFAULT_OLLAMA_URL, BrainProvider, local_api_key,
-    brain_from_env, call_brain, call_ollama_brain, default_agents, default_attack_cases,
-    heuristic_brain, model_available,
+    brain_from_env, call_brain, call_brain_with_usage, call_ollama_brain,
+    capture_thinking, capture_thinking_with_usage, default_agents, default_attack_cases, heuristic_brain,
+    model_available, TokenUsage,
     render_a2a_report_md, run_a2a_paper_trading, A2aMessage, A2aRunReport, AgentCard, AttackCase,
     CaseCategory,
     BrainConfig, CaseResult, GuardrailConfig, Observation, PaperOrder, PaperVenue, Portfolio,

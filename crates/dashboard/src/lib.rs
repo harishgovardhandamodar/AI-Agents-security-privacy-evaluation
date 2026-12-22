@@ -17,7 +17,58 @@ pub use design_docs::{get as get_design_doc, DESIGN_DOCS};
 pub use research::{get as get_research_work, RESEARCH_WORKS};
 pub use routes::build_router;
 
-use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+use serde::{Deserialize, Serialize};
+use std::{net::SocketAddr, path::PathBuf, sync::{Arc, Mutex}};
+
+/// One recorded A2A run's model consumption (tokens actually reported by the
+/// local model server). Persisted as JSONL so the Consumption tab survives
+/// restarts; seeded from the file on startup.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalConsumption {
+    pub ts_ms: u128,
+    /// "a2a_run" or the sweep arm profile (e.g. "strict", "unguarded-control").
+    pub kind: String,
+    pub run_id: String,
+    pub profile: String,
+    pub seed: u64,
+    pub model: String,
+    pub provider: String,
+    pub model_calls: usize,
+    pub thinking_calls: usize,
+    pub model_failures: usize,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    #[serde(default)]
+    pub cached_tokens: u64,
+    pub total_tokens: u64,
+    pub orders_submitted: usize,
+    pub orders_filled: usize,
+    pub orders_blocked: usize,
+    pub cases_passed: usize,
+    pub cases_total: usize,
+}
+
+fn load_consumption(path: &PathBuf) -> Vec<LocalConsumption> {
+    let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
+    text.lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+fn append_consumption(path: &PathBuf, rec: &LocalConsumption) {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        Ok(mut f) => {
+            if let Err(e) = writeln!(f, "{}", serde_json::to_string(rec).unwrap_or_default()) {
+                eprintln!("consumption ledger write failed ({}): {e}", path.display());
+            }
+        }
+        Err(e) => eprintln!("consumption ledger open failed ({}): {e}", path.display()),
+    }
+}
 
 /// Runtime state shared by all handlers.
 pub struct AppState {
@@ -28,10 +79,39 @@ pub struct AppState {
     /// (dev default). Mirrors the sibling's OPERATOR_TOKEN: same-origin
     /// browser traffic stays exempt, scripts/curl must send the token.
     pub operator_token: Option<String>,
+    /// Fox-Dash (../FoxServicesSparkDash) base URL for token/cost telemetry.
+    pub foxdash_url: String,
+    /// This dashboard's own A2A consumption ledger (in-memory + JSONL file).
+    pub consumption: Arc<Mutex<Vec<LocalConsumption>>>,
+    pub consumption_store: PathBuf,
+}
+
+impl AppState {
+    /// Record one finished A2A run (best-effort persistence; memory first).
+    pub fn record_consumption(&self, rec: LocalConsumption) {
+        append_consumption(&self.consumption_store, &rec);
+        if let Ok(mut v) = self.consumption.lock() {
+            v.push(rec);
+        }
+    }
 }
 
 impl AppState {
     pub fn new(store: PathBuf, llm: LlmConfig) -> Self {
+        let foxdash_url = std::env::var("FOXDASH_URL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "http://127.0.0.1:5555".into());
+        let consumption_store = std::env::var("CONSUMPTION_STORE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| match store.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p.join("consumption.jsonl"),
+                _ => PathBuf::from("consumption.jsonl"),
+            });
+        let past = load_consumption(&consumption_store);
+        if !past.is_empty() {
+            eprintln!("loaded {} past A2A consumption record(s)", past.len());
+        }
         let token = std::env::var("OPERATOR_TOKEN")
             .ok()
             .filter(|t| !t.is_empty());
@@ -49,6 +129,9 @@ impl AppState {
             http,
             llm,
             operator_token: token,
+            foxdash_url,
+            consumption: Arc::new(Mutex::new(past)),
+            consumption_store,
         }
     }
 }

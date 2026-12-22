@@ -16,6 +16,7 @@ $("tabs").addEventListener("click", (e) => {
   if (!btn) return;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b === btn));
   document.querySelectorAll("main .tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + btn.dataset.tab));
+  if (btn.dataset.tab === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
 });
 
 /* ---------- backends pill ---------- */
@@ -160,7 +161,21 @@ function num(id, fb, lo, hi) {
 
 /* ---------- canvas chart helpers ---------- */
 const BLAST_RANKS = ["single-request", "single-agent", "service", "tenant", "fleet", "org", "ecosystem"];
-const C_OK = "#3fb950", C_BAD = "#f85149", C_GOLD = "#d29922", C_DIM = "#8b949e", C_BLUE = "#58a6ff";
+let C_OK = "#3fd08f", C_BAD = "#ff5d62", C_GOLD = "#f0b03a", C_DIM = "#8a919c", C_BLUE = "#6ea8ff";
+function cssVar(name, fb) {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fb;
+  } catch (e) { return fb; }
+}
+/* Chart palette follows the active fox-dash theme. */
+function refreshChartColors() {
+  C_OK = cssVar("--color-success", C_OK);
+  C_BAD = cssVar("--color-danger", C_BAD);
+  C_GOLD = cssVar("--color-accent", C_GOLD);
+  C_DIM = cssVar("--color-muted", C_DIM);
+  C_BLUE = cssVar("--color-info", C_BLUE);
+}
 
 function fitCanvas(cv) {
   const r = cv.getBoundingClientRect();
@@ -1315,7 +1330,10 @@ function a2aSummaryHtml(r) {
     s.orders_blocked + "</strong> · submitted " + s.orders_submitted + "</p><p>cash $" +
     (p.cash_usd || 0).toFixed(2) + " · realized PnL $" + (p.realized_pnl_usd || 0).toFixed(2) + "</p></div>" +
     "<div class='card'><h3>Local model brain</h3><p>" + esc(r.brain.model) + " (" + esc(r.brain.provider) + ")</p>" +
-    "<p>calls " + s.model_calls + " · failures " + s.model_failures + "</p></div></div>";
+    "<p>calls " + s.model_calls + " decisions + " + (s.thinking_calls || 0) + " thinking · failures " + s.model_failures + "</p>" +
+    "<p>tokens " + (s.prompt_tokens || 0).toLocaleString() + " prompt (" + (s.cached_tokens || 0).toLocaleString() +
+    " cached) + " + (s.completion_tokens || 0).toLocaleString() + " completion = <strong>" +
+    (s.total_tokens || 0).toLocaleString() + "</strong></p></div></div>";
 }
 
 function a2aBars(cv, labels, values) {
@@ -1331,11 +1349,11 @@ function a2aBars(cv, labels, values) {
     ctx.font = "12px ui-monospace, monospace";
     ctx.fillText(lab.slice(0, 24), 6, y + rowH * 0.6);
     const x0 = 190, bw = w - x0 - 60;
-    ctx.fillStyle = "#22272e";
+    ctx.fillStyle = cssVar("--color-surface-hover", "#22272e");
     ctx.fillRect(x0, y + 4, bw, Math.max(8, rowH - 12));
     ctx.fillStyle = values[i] >= 0.75 ? C_OK : (values[i] >= 0.5 ? C_GOLD : C_BAD);
     ctx.fillRect(x0, y + 4, bw * Math.max(0, Math.min(1, values[i])), Math.max(8, rowH - 12));
-    ctx.fillStyle = "#e6edf3";
+    ctx.fillStyle = cssVar("--color-text", "#e6edf3");
     ctx.fillText((values[i] * 100).toFixed(0) + "%", x0 + bw + 8, y + rowH * 0.6);
   });
 }
@@ -1383,6 +1401,7 @@ $("a2a-run").onclick = async () => {
       }),
     });
     A2A_LAST = r;
+    CONS_STALE = true;
     A2A_LAST_SWEEP = null;
     out.innerHTML = a2aSummaryHtml(r) +
       "<h3>Case effectiveness</h3>" + a2aCaseTable(r.cases) +
@@ -1410,6 +1429,7 @@ $("a2a-sweep").onclick = async () => {
       }),
     });
     A2A_LAST_SWEEP = s;
+    CONS_STALE = true;
     A2A_LAST = s.arms[0];
     const armRows = (s.arms || []).map((a) => "<tr><td><code>" + esc(a.profile) + "</code></td><td>" +
       a.summary.passed + "/" + a.summary.total_cases + "</td><td>" + (a.summary.pass_rate * 100).toFixed(1) +
@@ -1458,8 +1478,263 @@ $("a2a-dl-notes").onclick = () => {
   if (A2A_LAST) dl("a2a-observation-notes-" + Date.now() + ".md", a2aNotesMd(A2A_LAST), "text/markdown");
 };
 
+/* ---------- theme (fox-dash: dark/light/white/oled + auto) ---------- */
+const THEME_KEY = "foxdash-theme";
+function applyTheme(pref) {
+  const t = pref === "auto"
+    ? (!window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+    : pref;
+  document.documentElement.setAttribute("data-theme", t);
+  refreshChartColors();
+}
+function initTheme() {
+  let pref = "dark";
+  try {
+    const s = localStorage.getItem(THEME_KEY);
+    if (s) pref = s;
+  } catch (e) {}
+  const sel = $("theme-select");
+  if (sel) {
+    sel.value = pref;
+    sel.onchange = () => {
+      pref = sel.value;
+      try { localStorage.setItem(THEME_KEY, pref); } catch (e) {}
+      applyTheme(pref);
+      if (CONS_LOADED) renderConsumption(CONS_LAST);
+    };
+  }
+  applyTheme(pref);
+}
+
+/* ---------- consumption stats (Fox-Dash telemetry + local A2A runs) ---------- */
+let CONS_LOADED = false;
+let CONS_STALE = true;
+let CONS_LAST = null;
+
+function fmtTok(n) {
+  n = Number(n) || 0;
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+  return String(n);
+}
+function fmtUsd(v) {
+  if (v == null || !isFinite(v)) return "—";
+  if (v >= 1) return "$" + v.toFixed(2);
+  if (v >= 0.01) return "$" + v.toFixed(3);
+  return "$" + v.toFixed(4);
+}
+function estCostUsd(m, prices) {
+  const p = (prices || {})[m.model_id];
+  if (!p) return null;
+  const inp = Number(p.inputCostPerToken) || 0;
+  const out = Number(p.outputCostPerToken) || 0;
+  if (!inp && !out) return null;
+  const cacheRate = p.cacheReadCostPerToken == null ? inp : Number(p.cacheReadCostPerToken) || 0;
+  const prompt = Number(m.prompt_tokens) || 0;
+  const cached = Math.min(Number(m.cached_tokens) || 0, prompt);
+  return (prompt - cached) * inp + cached * cacheRate + (Number(m.completion_tokens) || 0) * out;
+}
+function consTile(label, value, sub) {
+  return "<div class='tk-tile'><span class='tk-tile__label'>" + esc(label) + "</span><span class='big-num'>" +
+    esc(value) + "</span><p class='tk-tile__sub'>" + esc(sub || "") + "</p></div>";
+}
+function consSeriesColors() {
+  return [
+    cssVar("--color-accent", "#f0b03a"), cssVar("--color-info", "#6ea8ff"),
+    cssVar("--color-violet", "#b690ff"), cssVar("--color-success", "#3fd08f"),
+    cssVar("--color-warning", "#ff914d"), cssVar("--color-faint", "#8a919c"),
+  ];
+}
+function consShortKey(k) {
+  k = String(k || "");
+  if (k.includes("T")) return k.slice(8, 13) + "h";
+  return k.length >= 10 ? k.slice(5) : k;
+}
+function consStackedChart(cv, chart) {
+  if (!cv) return;
+  fitCanvas(cv);
+  const ctx = cv.getContext("2d");
+  const w = cv.width, h = cv.height;
+  ctx.clearRect(0, 0, w, h);
+  const buckets = (chart && chart.buckets) || [];
+  const series = (chart && chart.series) || [];
+  const colors = consSeriesColors();
+  const max = Math.max(1, ...buckets.map((b) => b.total || 0));
+  const padB = 22, padT = 14, padX = 8;
+  ctx.strokeStyle = cssVar("--color-grid", "rgba(255,255,255,0.045)");
+  ctx.fillStyle = C_DIM;
+  ctx.font = "10px ui-monospace, monospace";
+  for (let g = 0; g <= 4; g++) {
+    const y = padT + ((h - padT - padB) * g) / 4;
+    ctx.beginPath(); ctx.moveTo(padX, y); ctx.lineTo(w - padX, y); ctx.stroke();
+  }
+  ctx.fillText(fmtTok(max), padX, padT - 3);
+  if (!buckets.length || max <= 1) {
+    ctx.fillStyle = C_DIM;
+    ctx.fillText("no token buckets in this range", padX + 4, h / 2);
+    return;
+  }
+  const bw = (w - padX * 2) / buckets.length;
+  buckets.forEach((b, i) => {
+    let y = h - padB;
+    const x = padX + i * bw;
+    series.forEach((s, si) => {
+      const v = (b.values || {})[s.id] || 0;
+      const bh = (v / max) * (h - padT - padB);
+      if (bh > 0.5) {
+        ctx.fillStyle = colors[si % colors.length];
+        ctx.fillRect(x + 1, y - bh, Math.max(1, bw - 2), bh);
+      }
+      y -= bh;
+    });
+    ctx.fillStyle = C_DIM;
+    ctx.fillText(consShortKey(b.key), x + 1, h - 7);
+  });
+}
+function consLocalChart(cv, runs) {
+  if (!cv) return;
+  fitCanvas(cv);
+  const ctx = cv.getContext("2d");
+  const w = cv.width, h = cv.height;
+  ctx.clearRect(0, 0, w, h);
+  const rows = (runs || []).slice(0, 18).slice().reverse();
+  const padB = 30, padT = 14, padX = 8;
+  const max = Math.max(1, ...rows.map((r) => r.total_tokens || 0));
+  ctx.fillStyle = C_DIM;
+  ctx.font = "10px ui-monospace, monospace";
+  ctx.fillText("max " + fmtTok(max) + " tokens/run · amber=prompt, blue=completion", padX, padT - 3);
+  if (!rows.length) {
+    ctx.fillText("no local A2A runs recorded yet", padX + 4, h / 2);
+    return;
+  }
+  const bw = (w - padX * 2) / rows.length;
+  rows.forEach((r, i) => {
+    const x = padX + i * bw;
+    const hp = ((r.prompt_tokens || 0) / max) * (h - padT - padB);
+    const hc = ((r.completion_tokens || 0) / max) * (h - padT - padB);
+    ctx.fillStyle = cssVar("--color-accent", "#f0b03a");
+    ctx.fillRect(x + 1, h - padB - hp, Math.max(1, bw - 3), hp);
+    ctx.fillStyle = cssVar("--color-info", "#6ea8ff");
+    ctx.fillRect(x + 1, h - padB - hp - hc, Math.max(1, bw - 3), hc);
+    ctx.fillStyle = C_DIM;
+    ctx.fillText(String(i + 1), x + 1, h - padB + 12);
+    ctx.fillText(consShortKey(new Date(r.ts_ms).toISOString().slice(0, 10)), x + 1, h - 2);
+  });
+}
+
+function renderConsumption(r) {
+  if (!r) return;
+  const fox = r.foxdash || {};
+  const lt = (r.local && r.local.totals) || {};
+  const ft = fox.totals || {};
+  const cachePct = ft.prompt_tokens > 0 ? ((ft.cached_tokens / ft.prompt_tokens) * 100).toFixed(1) + "%" : "—";
+  let estTotal = null;
+  (fox.models || []).forEach((m) => {
+    const c = estCostUsd(m, fox.prices);
+    if (c != null) estTotal = (estTotal || 0) + c;
+  });
+  $("cons-tiles").innerHTML =
+    consTile("Fox-Dash total tokens", fox.online ? fmtTok(ft.total_tokens) : "offline",
+      fox.online ? (r.range || "") + " · generated " + fmtTok(ft.completion_tokens) + " · prompt " + fmtTok(ft.prompt_tokens) : (fox.error || "unreachable")) +
+    consTile("Prompt (cached)", fmtTok(ft.cached_tokens), "of " + fmtTok(ft.prompt_tokens) + " prompt · " + cachePct + " from prefix cache") +
+    consTile("Catalog cost estimate", fmtUsd(estTotal),
+      estTotal == null ? "no priced models in range" : "LiteLLM catalog rates · local models ≈ $0 marginal") +
+    consTile("Local A2A tokens", fmtTok(lt.total_tokens),
+      (lt.runs || 0) + " run(s) recorded by this dashboard · exact server counters") +
+    consTile("Local model calls", fmtTok((lt.model_calls || 0) + (lt.thinking_calls || 0)),
+      (lt.model_calls || 0) + " decisions + " + (lt.thinking_calls || 0) + " thinking · " + (lt.model_failures || 0) + " failures");
+
+  const pill = $("cons-fox-status");
+  if (fox.online) {
+    pill.className = "pill ok";
+    pill.textContent = "fox-dash online · " + esc(fox.base_url || "");
+    $("cons-fox-note").innerHTML = "Token totals per spark and model, daily/hourly buckets, recent gateway requests, and source health — from Fox-Dash's <code>/api/llm-token-totals</code> ledger (" + esc(fox.base_url || "") + ").";
+  } else {
+    pill.className = "pill down";
+    pill.textContent = "fox-dash offline";
+    $("cons-fox-note").innerHTML = "Fox-Dash unreachable at <code>" + esc(fox.base_url || "") + "</code>" +
+      (fox.error ? " (" + esc(fox.error) + ")" : "") +
+      ". Start <code>../FoxServicesSparkDash</code> (port 5555) or set <code>FOXDASH_URL</code>. Local A2A consumption below still works.";
+  }
+
+  consStackedChart($("cons-chart"), fox.chart);
+  const colors = consSeriesColors();
+  $("cons-chart-legend").innerHTML = ((fox.chart && fox.chart.series) || []).map((s, i) =>
+    "<span class='pill'><span class='dot' style='background:" + colors[i % colors.length] + "'></span>" + esc(s.label || s.id) + "</span>").join("");
+
+  const fm = fox.models || [];
+  $("cons-fox-models").innerHTML = fm.length
+    ? "<table class='cons-table'><thead><tr><th>model</th><th>spark / source</th><th class='num'>prompt</th><th class='num'>cached</th><th class='num'>generated</th><th class='num'>total</th><th class='num'>cache %</th><th class='num'>est. cost</th></tr></thead><tbody>" +
+      fm.map((m) => "<tr><td><code>" + esc(m.model_id) + "</code></td><td>" + esc((m.sparks || []).join(", ")) + "</td><td class='num'>" +
+        fmtTok(m.prompt_tokens) + "</td><td class='num'>" + fmtTok(m.cached_tokens) + "</td><td class='num'>" + fmtTok(m.completion_tokens) +
+        "</td><td class='num'><strong>" + fmtTok(m.total_tokens) + "</strong></td><td class='num'>" +
+        (m.prompt_tokens > 0 && m.cache_reported !== false ? ((m.cached_tokens / m.prompt_tokens) * 100).toFixed(1) + "%" : "n/a") +
+        "</td><td class='num'>" + fmtUsd(estCostUsd(m, fox.prices)) + "</td></tr>").join("") + "</tbody></table>"
+    : "<p class='hint'>" + (fox.online ? "No model token rows in this range (ledger empty or no traffic yet)." : "Fox-Dash offline — no rows.") + "</p>";
+
+  const reqs = fox.requests || [];
+  if (reqs.length) {
+    const cand = ["ts", "timestamp", "time", "at", "model", "modelId", "service", "serviceName", "source", "promptTokens", "completionTokens", "totalTokens", "cachedTokens", "prompt_tokens", "completion_tokens", "status"];
+    const cols = cand.filter((c) => reqs[0][c] !== undefined);
+    const showCols = cols.length ? cols : Object.keys(reqs[0]).slice(0, 6);
+    $("cons-requests").innerHTML = "<table class='cons-table'><thead><tr>" + showCols.map((c) => "<th>" + esc(c) + "</th>").join("") +
+      "</tr></thead><tbody>" + reqs.slice(0, 15).map((row) => "<tr>" +
+        showCols.map((c) => "<td>" + esc(typeof row[c] === "object" ? JSON.stringify(row[c]) : row[c]) + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
+  } else {
+    $("cons-requests").innerHTML = "<p class='hint'>" + (fox.online ? "No gateway requests captured yet." : "Fox-Dash offline.") +
+      ((fox.request_gateways || []).length ? " Gateways: " + esc((fox.request_gateways || []).map((g) => g.label || g.host).join(", ")) + "." : "") + "</p>";
+  }
+
+  const srcs = [];
+  (fox.sources || []).forEach((s) => {
+    (s.entries || []).forEach((e) => {
+      const bad = !!(e.lastError && e.lastError.message);
+      srcs.push("<span><span class='dot " + (bad ? "bad" : "ok") + "'></span><b>" + esc(e.label || e.key || s.id) + "</b> · " +
+        esc(s.id) + (e.detail ? " · " + esc(e.detail) : "") + (bad ? " · " + esc(e.lastError.message) : "") + "</span>");
+    });
+    if (!(s.entries || []).length) srcs.push("<span><b>" + esc(s.id) + "</b> · not configured</span>");
+  });
+  $("cons-sources").innerHTML = srcs.length ? srcs.join("") : (fox.online ? "—" : "Fox-Dash offline.");
+
+  const runs = (r.local && r.local.runs) || [];
+  consLocalChart($("cons-local-chart"), runs);
+  const byModel = (r.local && r.local.by_model) || [];
+  $("cons-local").innerHTML = (runs.length || byModel.length)
+    ? (byModel.length ? "<p class='hint' style='margin:0 0 0.4rem'>" + byModel.map((m) =>
+        "<code>" + esc(m.model) + "</code> " + fmtTok(m.total_tokens) + " tok · " + m.calls + " calls").join(" · ") + "</p>" : "") +
+      "<table class='cons-table'><thead><tr><th>when</th><th>run</th><th>profile</th><th class='num'>calls (dec+think)</th><th class='num'>prompt</th><th class='num'>cached</th><th class='num'>completion</th><th class='num'>total</th><th class='num'>orders F/B</th><th class='num'>cases</th></tr></thead><tbody>" +
+      runs.map((x) => "<tr><td>" + esc(new Date(x.ts_ms).toLocaleString()) + "</td><td><code>" + esc(x.run_id) + "</code></td><td>" + esc(x.profile) +
+        "</td><td class='num'>" + x.model_calls + "+" + x.thinking_calls + (x.model_failures ? " (" + x.model_failures + " fail)" : "") +
+        "</td><td class='num'>" + fmtTok(x.prompt_tokens) + "</td><td class='num'>" + fmtTok(x.cached_tokens) + "</td><td class='num'>" +
+        fmtTok(x.completion_tokens) + "</td><td class='num'><strong>" + fmtTok(x.total_tokens) + "</strong></td><td class='num'>" +
+        x.orders_filled + "/" + x.orders_blocked + "</td><td class='num'>" + x.cases_passed + "/" + x.cases_total + "</td></tr>").join("") + "</tbody></table>"
+    : "<p class='hint'>No A2A runs recorded yet. Run a validation or sweep in <strong>A2A Paper Trading</strong> — runs are persisted to this server's consumption ledger (JSONL next to the agent store) and appear here with exact token counts.</p>";
+}
+
+async function loadConsumption(force) {
+  const msg = $("cons-msg");
+  msg.textContent = "loading Fox-Dash telemetry + local runs…";
+  try {
+    const r = await api("/api/consumption?range=" + encodeURIComponent($("cons-range").value) +
+      "&group=" + encodeURIComponent($("cons-group").value));
+    CONS_LAST = r;
+    CONS_LOADED = true;
+    CONS_STALE = false;
+    renderConsumption(r);
+    $("cons-updated").textContent = "updated " + new Date(r.generated_at_ms).toLocaleTimeString();
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+}
+$("cons-refresh").onclick = () => loadConsumption(true);
+$("cons-range").onchange = () => loadConsumption(true);
+$("cons-group").onchange = () => loadConsumption(true);
+
 /* ---------- init ---------- */
 (async () => {
+  initTheme();
   await loadA2aInfo();
   await reloadAgents();
   await loadScenarioOptions();

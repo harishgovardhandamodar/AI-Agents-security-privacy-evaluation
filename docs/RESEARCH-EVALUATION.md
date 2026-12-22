@@ -403,3 +403,20 @@ run (led-117): H1 violated at 2 noisy cells, H2 supported
 (trading-desk saturates at 75% coverage), H3 violated (17pp max
 deviation from linear slot-mixture — placement effects matter),
 H4 not supported at full-coverage saturation, H5 mixed.
+
+### SWARM-GUARD campaign (follow-up)
+
+`examples/swarm-guard-experiment/` directs a paired-seed, ledger-recorded
+campaign on the live dashboard: detector ablation × 6 archetypes at 80t
+(final rates saturate ~100% — early≤10 discriminates: collude behaviour-only
+40% vs collusion-only 96%) and at 25t (collude 75% behaviour vs 100% all;
+drift lags everywhere), privacy-exfiltration blast across 4 topologies ×
+3 isolations under machine containment (saturates at inject) vs human-speed
+containment (peer-swarm peak 29 → 11 → 6 none→container→airgap), an
+autonomy-dial arm (time-to-contain 9.5 vs 38.0 ticks auto vs human), a
+threshold sweep (×0.5 precision 0.02 vs ×2.0 precision 0.24), and a
+confirmatory scaling replication (seed 777001). Detailed report with
+pre-registered hypotheses, computed verdicts (incl. H1-rate and H4
+not-supported), lab probes, and an animated detection GIF (peer-swarm
+exfiltration trajectory, peak 17) in `REPORT.md`; runner is
+`run_experiment.py` (~600 runs, batch `swarm-guard-20261222`).

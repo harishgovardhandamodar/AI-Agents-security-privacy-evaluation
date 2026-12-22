@@ -114,7 +114,7 @@
 | DGX-01 · fox-services gateway | local LLM gateway (:8210, /v1 passthrough) | `http://127.0.0.1:8210/v1/models` | 200 | 8 ms | 1 models |
 | DGX-01 · llama-server brain | local Qwen4-35B inference for the A2A brain | `http://127.0.0.1:18434/v1/models` | 200 | 0 ms | 1 models |
 | DGX-01 · Ollama | local qwen3.8:27b inference (showcase upstream) | `http://127.0.0.1:11434/api/tags` | 200 | 1 ms | 1 models |
-| GPU Node · axiom | tailnet GPU inference gateway (primary LLM backend) | `http://100.101.3.115:8210/v1/models` | 200 | 53 ms | 23 models |
+| GPU Node · axiom | tailnet GPU inference gateway (primary LLM backend) | `http://XXX.XXX.XXX.XXX:8210/v1/models` | 200 | 53 ms | 23 models |
 | DGX-00 · Fox-Dash telemetry | token ledger + spark monitoring collector | `http://127.0.0.1:5555/api/data-sources` | 200 | 1 ms | 3 telemetry sources |
 
 Ledger evidence (E3 children):

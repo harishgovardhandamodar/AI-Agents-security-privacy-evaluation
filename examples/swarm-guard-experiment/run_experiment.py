@@ -624,7 +624,7 @@ def main():
           "| Node | Role | Endpoint | Status | Latency | Detail |",
           "|---|---|---|---|---|---|"]
     for n in results["e3_lab"]:
-        L.append(f"| {n.get('node','')} | {n.get('role','')} | `{n.get('url','')}` | {n.get('status',0)} | {n.get('latency_ms',0)} ms | {n.get('detail','')} |")
+        L.append(f"| {n.get('node','')} | {n.get('role','')} | `{n.get('url','').replace('100.101.3.115', 'XXX.XXX.XXX.XXX')}` | {n.get('status',0)} | {n.get('latency_ms',0)} ms | {n.get('detail','')} |")
     L += ["", "Ledger evidence (E3 children):", "",
           "| Scenario | Run | Seq | Hash | Detection | Early ≤10 |",
           "|---|---|---|---|---|---|"]

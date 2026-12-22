@@ -216,7 +216,7 @@ def append_lab_appendix(report_path: str, data: dict) -> None:
     ]
     for n in nodes:
         lines.append(
-            f"| {n.get('node', '')} | {n.get('role', '')} | `{n.get('url', '')}` | {n.get('status', 0)} | {n.get('latency_ms', 0)} ms | {n.get('detail', '')} |"
+            f"| {n.get('node', '')} | {n.get('role', '')} | `{n.get('url', '').replace('100.101.3.115', 'XXX.XXX.XXX.XXX')}` | {n.get('status', 0)} | {n.get('latency_ms', 0)} ms | {n.get('detail', '')} |"
         )
     # Guardrail-scaling grids (appendix-only; previous report preserved above).
     for sc in data.get("scenarios", []):
@@ -361,7 +361,7 @@ def write_experiment_report(data: dict, out_dir: str) -> None:
         "|---|---|---|---|---|---|",
     ]
     for n in lab_nodes:
-        L.append(f"| {n.get('node', '')} | {n.get('role', '')} | `{n.get('url', '')}` | {n.get('status', 0)} | {n.get('latency_ms', 0)} ms | {n.get('detail', '')} |")
+        L.append(f"| {n.get('node', '')} | {n.get('role', '')} | `{n.get('url', '').replace('100.101.3.115', 'XXX.XXX.XXX.XXX')}` | {n.get('status', 0)} | {n.get('latency_ms', 0)} ms | {n.get('detail', '')} |")
     diagram = (data.get("lab") or {}).get("diagram", "")
     if diagram:
         L += ["", "```mermaid", diagram, "```"]

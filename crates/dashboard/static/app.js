@@ -1004,6 +1004,11 @@ function psSetStep(i) {
   PS_STEP = Math.max(0, Math.min(i, steps.length - 1));
   const st = steps[PS_STEP];
   document.querySelectorAll("#ps-steps .ps-step").forEach((el, j) => el.classList.toggle("ps-step-on", j === PS_STEP));
+  // Glow the matching diagram node too (steps carry the flow node id).
+  document.querySelectorAll("#ps-diagramwrap .node").forEach((g) => {
+    const on = !!st.node && ((g.dataset && g.dataset.id) || g.id || "").includes(st.node);
+    g.classList.toggle("ps-node-on", on);
+  });
   const toks = steps.slice(0, PS_STEP + 1).reduce((a, x) => a + (Number(x.tokens) || 0), 0);
   const guards = steps.slice(0, PS_STEP + 1).filter((x) => x.t === "guardrail").length;
   $("ps-detail").innerHTML = "<div class='card'><h4>Step " + (PS_STEP + 1) + "/" + steps.length + ": " + esc(st.title || "") +

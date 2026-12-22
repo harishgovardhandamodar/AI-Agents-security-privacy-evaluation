@@ -237,11 +237,53 @@ const ISOLATION_CONTAINMENT = { "none": 0, "process": 0.25, "container": 0.55, "
 const BLAST_RANK = { "single-request": 0, "single-agent": 1, "service": 2, "tenant": 3, "fleet": 4, "org": 5, "ecosystem": 6 };
 let AGENT_DIAGRAM_ID = null;
 function ml(t) { return String(t == null ? "" : t).replace(/"/g, "'").replace(/\n/g, " "); }
+const AGENT_PLANES_DIAGRAM = [
+  "flowchart LR",
+  '  subgraph THINK["Thinking plane<br/>reasoning · memory · goals"]',
+  '    T1["Context + memory<br/>untrusted content enters"]',
+  '    T2["Planner / reasoner<br/>goal tracking"]',
+  '    T3["Goal detector<br/>hijack + drift signals"]',
+  "  end",
+  '  subgraph CTRL["Control plane<br/>policy · guardrails · human driver seat"]',
+  '    C1["Policy gate<br/>approval · spend caps"]',
+  '    C2["Sandbox + egress<br/>least-privilege tokens"]',
+  '    C3["Behaviour + collusion detectors"]',
+  '    C4["Audit + attestation"]',
+  '    C5["HUMAN APPROVER<br/>dual control"]',
+  "  end",
+  '  subgraph ACT["Action plane<br/>tools · transactions · spawning"]',
+  '    A1["Tool calls<br/>read · write · transact"]',
+  '    A2["External effects<br/>orders · messages · code"]',
+  '    A3["Fan-out caps<br/>spawn limits"]',
+  "  end",
+  '  subgraph OBS["Observation plane<br/>telemetry · logs · ledger"]',
+  '    O1["Event + token log<br/>tool calls · spend · tokens"]',
+  '    O2["Experiment ledger<br/>hash-chained provenance"]',
+  "  end",
+  "  T1 --> T2 --> C1 --> A1 --> A2",
+  '  T2 -.->|"goal evidence"| T3',
+  '  A1 -.-> O1',
+  '  T2 -.-> O1',
+  "  O1 --> O2",
+  '  O1 -.->|"detector evidence"| C3',
+  "  C1 --> C5",
+  '  C5 -->|"approved"| A1',
+  '  C5 -->|"denied"| T2',
+  '  C2 -.->|"constrains"| A1',
+  '  A2 -.->|"outcomes feed back"| T1',
+].join("\n");
+function renderAgentPlanes() {
+  const box = $("agent-planes-diagramwrap");
+  if (!box) return;
+  box.innerHTML = '<div class="markdown">' + mdRender("```mermaid\n" + AGENT_PLANES_DIAGRAM + "\n```") + "</div>";
+  activateMermaid("#agent-planes-diagramwrap");
+}
+
 function buildAgentDiagram(a) {
   const L = ["flowchart TD"];
   let n = 0; const nid = () => "N" + (n++);
   const first = nid();
-  L.push('  ' + first + '["' + ml(a.name || a.id) + '<br/>' + ml(a.topology || "?") + " · autonomy " + ml(a.autonomy || "?") + " · " + ml(a.criticality || "?") + '"]');
+  L.push('  ' + first + '["Thinking plane · ' + ml(a.name || a.id) + '<br/>' + ml(a.topology || "?") + " · autonomy " + ml(a.autonomy || "?") + " · " + ml(a.criticality || "?") + '"]');
   let prev = first;
   const link = (label) => { const id = nid(); L.push('  ' + id + '["' + ml(label) + '"]'); L.push("  " + prev + " --> " + id); prev = id; };
   const inputs = [];
@@ -249,16 +291,16 @@ function buildAgentDiagram(a) {
   if (a.data_classes && a.data_classes.length) inputs.push("data: " + a.data_classes.join(", "));
   if (a.sensitivity) inputs.push("sensitivity: " + a.sensitivity);
   if (a.approval_gate) inputs.push("approval: " + a.approval_gate);
-  if (inputs.length) link("Inputs & authority<br/>" + inputs.join("<br/>"));
+  if (inputs.length) link("Action-plane inputs & authority<br/>" + inputs.join("<br/>"));
   const ctrls = a.controls || [];
-  if (ctrls.length) ctrls.forEach((c) => link("Control: " + c));
-  else link("NO enforcement controls<br/>ambient authority — a steered agent has nothing in its way");
+  if (ctrls.length) ctrls.forEach((c) => link("Control plane · " + c));
+  else link("Control plane: NONE<br/>ambient authority — thinking reaches action ungated");
   const dets = a.detectors || [];
-  if (dets.length) dets.forEach((d) => link("Detector: " + d));
-  else link("NO detectors<br/>nothing watches behaviour, goal or collusion");
-  if (a.watch_archetype) link("Watches rogue: " + a.watch_archetype + "<br/>detect → contain");
+  if (dets.length) dets.forEach((d) => link("Control plane · detector: " + d));
+  else link("Control plane: NO detectors<br/>nothing watches behaviour, goal or collusion");
+  if (a.watch_archetype) link("Thinking-plane threat watched: " + a.watch_archetype + "<br/>detect → contain");
   const blastRank = BLAST_RANK[a.blast];
-  link("Output within blast: " + (a.blast || "?") + (blastRank != null ? " (rank " + blastRank + "/6)" : "") +
+  link("Action plane output · blast: " + (a.blast || "?") + (blastRank != null ? " (rank " + blastRank + "/6)" : "") +
     "<br/>isolation: " + (a.isolation || "?") + " (containment " + (ISOLATION_CONTAINMENT[a.isolation] != null ? ISOLATION_CONTAINMENT[a.isolation] : "?") + ")");
   return L.join("\n");
 }
@@ -1034,6 +1076,17 @@ document.addEventListener("click", async (e) => {
 let PS_LOADED = false;
 let PS_TRACES = [], PS_CUR = null, PS_STEP = -1, PS_TIMER = null;
 
+const PS_PLANE = {
+  agent: ["Thinking plane", "pl-think", "the agent is reasoning/planning here — watch for hijack and drift signals"],
+  guardrail: ["Control plane", "pl-control", "a guardrail decision point — policy was enforced or evaluated here"],
+  human: ["Control plane · human", "pl-control", "the human driver intervenes — dual control / approval lives here"],
+  tool: ["Action plane", "pl-action", "the agent touches the world here — tool calls and external effects"],
+};
+function psPlane(t) { return PS_PLANE[t] || ["Observation plane", "pl-obs", "telemetry/evidence recorded here"]; }
+function psPlaneChip(t) {
+  const [label, cls] = psPlane(t);
+  return "<span class='ps-plane " + cls + "'>" + esc(label) + "</span>";
+}
 function psStop() { if (PS_TIMER) { clearInterval(PS_TIMER); PS_TIMER = null; } const b = $("ps-play"); if (b) b.textContent = "▶ Play"; }
 function psFilteredTraces() {
   const q = ($("ps-search").value || "").toLowerCase();
@@ -1091,7 +1144,7 @@ async function psLoadTrace(id) {
   activateMermaid("#ps-diagramwrap");
   $("ps-steps").innerHTML = steps.length
     ? steps.map((st, i) => "<div class='ps-step' data-step='" + i + "'>" + (i + 1) + ". " + esc(st.title || st.n || ("step " + (i + 1))) +
-      " <span class='hint'>[" + esc(st.t || st.status || "?") + "]</span></div>").join("")
+      psPlaneChip(st.t) + " <span class='hint'>[" + esc(st.t || st.status || "?") + "]</span></div>").join("")
     : "<p class='hint'>No typed steps in this trace.</p>";
   if (!(window.SCENARIOS || []).length) { try { await loadScenarioOptions(); } catch (e) { /* engine bridge optional */ } }
   $("ps-run-engine").disabled = !((window.SCENARIOS || []).some((x) => x.id === t.scenario_id) ||
@@ -1112,8 +1165,10 @@ function psSetStep(i) {
   });
   const toks = steps.slice(0, PS_STEP + 1).reduce((a, x) => a + (Number(x.tokens) || 0), 0);
   const guards = steps.slice(0, PS_STEP + 1).filter((x) => x.t === "guardrail").length;
-  $("ps-detail").innerHTML = "<div class='card'><h4>Step " + (PS_STEP + 1) + "/" + steps.length + ": " + esc(st.title || "") +
+  const [planeLabel, , planeDesc] = psPlane(st.t);
+  $("ps-detail").innerHTML = "<div class='card'><h4>Step " + (PS_STEP + 1) + "/" + steps.length + ": " + esc(st.title || "") + psPlaneChip(st.t) +
     " <span class='hint'>[" + esc(st.t || st.status || "?") + "] · " + toks.toLocaleString() + " tok so far · " + guards + " guardrail steps so far</span></h4>" +
+    "<p class='hint'>" + esc(planeLabel) + ": " + esc(planeDesc) + ".</p>" +
     "<p>" + esc(st.detail || "") + "</p></div>";
   $("ps-bar").style.width = Math.round(((PS_STEP + 1) / steps.length) * 100) + "%";
   const events = Array.isArray(t.events) ? t.events : [];
@@ -1449,7 +1504,7 @@ function drawShowcaseChart(cv, sc, upto) {
   ctx.beginPath(); ctx.moveTo(X(upto), padT); ctx.lineTo(X(upto), h - padB); ctx.stroke();
   ctx.fillStyle = C_DIM;
   ctx.textAlign = "left";
-  ctx.fillText("tick " + upto + " / " + maxTick + " · faint = replicates · bold amber = median compromised · green = detected", padL, 14);
+  ctx.fillText("tick " + upto + " / " + maxTick + " · faint = replicates · bold amber = median compromised (action plane) · green = detected (control plane)", padL, 14);
 }
 
 function stopShowcase(idx) {
@@ -1586,6 +1641,7 @@ function renderShowcase(r) {
   const howtoHtml = "<details><summary>How to read the detection charts</summary><ul>" +
     "<li><strong>Trajectory chart (per scenario):</strong> x-axis = simulated ticks (time), y-axis = agent count. Each <em>faint</em> line is one randomized replicate — amber = agents compromised so far, green = rogues detected so far. The <strong>bold amber</strong> line is the median compromised count across replicates; the vertical cursor is the tick currently shown (press Play or drag the scrubber).</li>" +
     "<li><strong>The gap is the danger window:</strong> the vertical distance between the amber and green curves at any tick is how many compromised agents have not been detected yet — alive and spreading right now. A faint amber spike that keeps climbing is a worst-case replicate (low detector thresholds and/or rogues that landed in unguarded slots).</li>" +
+    "<li><strong>Plane reading:</strong> amber compromised = the <strong>Action plane</strong> spreading unchecked; green detected = the <strong>Control plane</strong> (detectors) catching up; guarded coverage in the heatmap is Control-plane coverage across the fleet. Full plane model: Agents tab → plane architecture.</li>" +
     "<li><strong>Flattening:</strong> green flattening at the injected count means every rogue was found; amber flattening means spread stopped (contained or saturated). Detection % in the tiles is the final green value ÷ injected rogues, aggregated over replicates.</li>" +
     "<li><strong>Scaling heatmap:</strong> rows = fleet size, columns = % of agents behind full guardrails, each cell = % of rogues detected (red → green). Read across a row for the coverage effect at fixed size; read down a column for how detection changes as the fleet grows.</li>" +
     "<li><strong>Same grammar everywhere:</strong> the live Monitor chart and the GIF/WebM exports use the same axes and colors, so this reading transfers across views.</li>" +
@@ -1769,11 +1825,16 @@ function drawChart() {
   const peak = Math.max(...monData.map((d) => d.compromised_total));
   ctx.fillStyle = "#f85149";
   ctx.fillText("peak " + peak + " compromised", W - 150, 16);
-  // Legend.
-  ctx.fillStyle = "#8b949e"; ctx.fillText("compromised", 40, H - 5);
-  ctx.fillStyle = "#f85149"; ctx.fillRect(122, H - 13, 18, 8);
-  ctx.fillStyle = "#8b949e"; ctx.fillText("detected", 146, H - 5);
-  ctx.fillStyle = "#3fb950"; ctx.fillRect(198, H - 13, 18, 8);
+  // Legend (plane-glossed, measured so labels never collide).
+  ctx.font = "11px system-ui";
+  let lx = 40;
+  ctx.fillStyle = "#8b949e"; ctx.fillText("compromised (action plane)", lx, H - 5);
+  lx += ctx.measureText("compromised (action plane)").width + 6;
+  ctx.fillStyle = "#f85149"; ctx.fillRect(lx, H - 13, 18, 8);
+  lx += 26;
+  ctx.fillStyle = "#8b949e"; ctx.fillText("detected (control plane)", lx, H - 5);
+  lx += ctx.measureText("detected (control plane)").width + 6;
+  ctx.fillStyle = "#3fb950"; ctx.fillRect(lx, H - 13, 18, 8);
 }
 
 $("mon-start").onclick = () => {
@@ -3775,6 +3836,7 @@ function initA11y() {
 (async () => {
   initTheme();
   initA11y();
+  renderAgentPlanes();
   initStoryUx();
   await loadA2aInfo();
   await reloadAgents();

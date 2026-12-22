@@ -172,18 +172,18 @@ flowchart TD
 - A passing synthetic run proves the controls are wired, not that any agent is safe. Replay: ledger bundle for this run id.
 
 <!-- LAB-EVIDENCE-APPENDIX -->
-## Lab evidence appendix — run `led-127-1b85f9` (appended, previous report preserved above)
+## Lab evidence appendix — run `led-2132-1b85f9` (appended, previous report preserved above)
 
 Probed live at generation time (HTTP status + latency). Deterministic swarm replicates execute on DGX-01 (this host); GPU Node / DGX-00 entries are the lab inference + telemetry paths the suite orchestrates against.
 
 | Node | Role | Endpoint | Status | Latency | Detail |
 |---|---|---|---|---|---|
-| DGX-01 · this host (axiom-01-dgx) | dashboard · swarm sim engines · experiment ledger | `http://127.0.0.1:5176/api/health` | 200 | 1 ms | ok |
+| DGX-01 · this host (axiom-01-dgx) | dashboard · swarm sim engines · experiment ledger | `http://127.0.0.1:5176/api/health` | 200 | 2 ms | ok |
 | DGX-01 · fox-services gateway | local LLM gateway (:8210, /v1 passthrough) | `http://127.0.0.1:8210/v1/models` | 200 | 11 ms | 1 models |
 | DGX-01 · llama-server brain | local Qwen4-35B inference for the A2A brain | `http://127.0.0.1:18434/v1/models` | 200 | 0 ms | 1 models |
 | DGX-01 · Ollama | local qwen3.8:27b inference (showcase upstream) | `http://127.0.0.1:11434/api/tags` | 200 | 1 ms | 1 models |
-| GPU Node · axiom | tailnet GPU inference gateway (primary LLM backend) | `http://XXX.XXX.XXX.XXX:8210/v1/models` | 200 | 30 ms | 23 models |
-| DGX-00 · Fox-Dash telemetry | token ledger + spark monitoring collector | `http://127.0.0.1:5555/api/data-sources` | 200 | 0 ms | 3 telemetry sources |
+| GPU Node · axiom | tailnet GPU inference gateway (primary LLM backend) | `http://XXX.XXX.XXX.XXX:8210/v1/models` | 200 | 108 ms | 23 models |
+| DGX-00 · Fox-Dash telemetry | token ledger + spark monitoring collector | `http://127.0.0.1:5555/api/data-sources` | 200 | 1 ms | 3 telemetry sources |
 
 ### Guardrail scaling by agents — Corporate-card purchase agent
 
@@ -233,10 +233,10 @@ Probed live at generation time (HTTP status + latency). Deterministic swarm repl
 
 | Scenario | Ledger run | Seq | Result hash | Detection | Early ≤10 |
 |---|---|---|---|---|---|
-| corporate-card | `led-128-1c2abc` | 128 | `0c32285af5` | 100% | 64% |
-| trading-desk | `led-129-c6588c` | 129 | `9276cac4ff` | 100% | 72% |
-| medical-clinical | `led-130-1a2ae6` | 130 | `599f7b80e9` | 100% | 71% |
-| ecommerce-helpdesk | `led-131-9aaf41` | 131 | `4fe95c9672` | 100% | 40% |
+| corporate-card | `led-2133-1c2abc` | 2133 | `0c32285af5` | 100% | 64% |
+| trading-desk | `led-2134-c6588c` | 2134 | `9276cac4ff` | 100% | 72% |
+| medical-clinical | `led-2135-1a2ae6` | 2135 | `599f7b80e9` | 100% | 71% |
+| ecommerce-helpdesk | `led-2136-9aaf41` | 2136 | `4fe95c9672` | 100% | 40% |
 
 ### How to read the detection charts
 
@@ -244,4 +244,5 @@ Probed live at generation time (HTTP status + latency). Deterministic swarm repl
 - **The gap is the danger window:** the vertical distance between amber and green at any tick is how many compromised agents have not been detected yet — still spreading. A faint amber spike that keeps climbing is a worst-case replicate (low detector thresholds and/or rogues in unguarded slots).
 - **Flattening:** green flattening at the injected count = every rogue found; amber flattening = spread contained or saturated. Detection % in the headline tiles is the final green value ÷ injected rogues, aggregated over replicates.
 - **Scaling heatmaps** (`scaling-*.png` above): rows = fleet size, columns = % of agents behind full guardrails, cells = detection % (red low → green high). Read across a row for the coverage effect at fixed size; down a column for size scaling; diminishing returns is where the row flattens.
+- **Plane reading:** amber compromised = the **Action plane** spreading unchecked; green detected = the **Control plane** (detectors) catching up; guarded coverage in the heatmap is Control-plane coverage across the fleet (see `docs/PLANES.md`).
 - The live Monitor chart in the dashboard uses the same axes and colors, so this reading transfers across views and exports.

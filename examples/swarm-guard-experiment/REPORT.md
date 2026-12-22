@@ -42,16 +42,29 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-  I["Injected rogue at tick 0<br/>archetype forced per run"] --> W["Warmup 5 ticks"]
-  W --> D{"Per-tick detection roll<br/>signal x detector x threshold"}
-  D -->|"detected"| T["detect_tick recorded"]
-  D -->|"not yet"| S["Spread along topology edges<br/>after warmup"]
+  subgraph THINK["Thinking plane<br/>rogue reasoning · injected goals"]
+    I["Injected rogue at tick 0<br/>archetype forced per run"]
+    W["Warmup 5 ticks"]
+    I --> W
+  end
+  subgraph CTRL["Control plane<br/>detectors · response dial · human seat"]
+    D{"Per-tick detection roll<br/>signal x detector x threshold"}
+    T["detect_tick recorded"]
+    C["Contained at detect + response<br/>2t auto - 6t kill-switch - 30t human"]
+    T --> C
+  end
+  subgraph ACT["Action plane<br/>spread · external effects"]
+    S["Spread along topology edges<br/>after warmup"]
+    E["Removed from compromised pool"]
+  end
+  W --> D
+  D -->|"detected"| T
+  D -->|"not yet"| S
   S -->|"secondary infection"| D
-  T --> C["Contained at detect + response<br/>2t auto - 6t kill-switch - 30t human"]
-  C --> E["Removed from compromised pool"]
+  C --> E
 ```
 
-*How to read it:* detection is a per-tick lottery whose odds depend on archetype signal strength, which detectors are enabled, and threshold strictness — Drift's odds ramp up as evidence accumulates, Collude's rise with compromised peers. Undetected rogues spread to neighbors, so **peak compromised** measures blast while **detect_tick** measures visibility. Containment lag (response arm) is the autonomy dial tested in E4.
+*How to read it:* detection is a per-tick lottery whose odds depend on archetype signal strength, which detectors are enabled, and threshold strictness — Drift's odds ramp up as evidence accumulates, Collude's rise with compromised peers. Undetected rogues spread to neighbors, so **peak compromised** measures blast while **detect_tick** measures visibility. Containment lag (response arm) is the autonomy dial tested in E4. Plane mapping: the injected rogue *thinks* (Thinking), detectors and the response dial *control* (Control — the human driver’s seat lives here: 2t machine vs 30t human), spread *acts* (Action); every transition is Observation-plane evidence in the ledger.
 
 
 ### E1 — detector ablation × archetype (detection rate; median detect tick under `all`)

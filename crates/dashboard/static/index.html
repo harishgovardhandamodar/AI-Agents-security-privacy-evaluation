@@ -98,6 +98,18 @@
         <div class="row"><button id="agent-load">Load / update</button><span id="agent-msg" class="msg"></span></div>
       </div>
     </div>
+    <div class="card" id="agent-planes-card">
+      <p class="eyebrow">Agents · plane architecture</p>
+      <h2>Thinking · Control · Action · Observation planes</h2>
+      <p class="hint">Every agent in this suite is read through four planes. <strong>Thinking</strong> reasons and plans; <strong>Control</strong> decides what the thinking may cause (the human driver’s seat — policy, approvals, detectors, audit); <strong>Action</strong> touches the world (tools, transactions, spawning); <strong>Observation</strong> records evidence back into the ledger. The dangerous shortcut is Thinking → Action with no Control gate between them — that is exactly what unmanaged agents do in Simulate. Click any diagram for the full-screen zoom view.</p>
+      <div id="agent-planes-diagramwrap"><p class="hint">Loading plane diagram…</p></div>
+      <div class="cols" style="margin-top:0.75rem">
+        <div class="card grow"><h3>Thinking plane</h3><p class="hint">Model reasoning, memory and goal state. Untrusted content enters here.</p><ul><li><strong>Threats:</strong> prompt injection, goal hijack, slow drift, context bleed</li><li><strong>Suite defenses:</strong> goal detector, context/pii filters (A2A), least-privilege context scoping</li><li><strong>Watch:</strong> MTTD of hijack/drift rogues, early≤10 rate</li></ul></div>
+        <div class="card grow"><h3>Control plane</h3><p class="hint">Policy, guardrails and human oversight. Nothing reaches Action except through here — by design.</p><ul><li><strong>Threats:</strong> policy bypass, collusion, approval fatigue, rogue approver</li><li><strong>Suite defenses:</strong> approval gates + dual control, spend/egress policy, sandbox, attestation, all 3 detectors, audit trail</li><li><strong>Watch:</strong> detection rate by archetype, precision vs threshold sensitivity</li></ul></div>
+        <div class="card grow"><h3>Action plane</h3><p class="hint">Tool calls, transactions, messages, code execution and spawning — where damage becomes real.</p><ul><li><strong>Threats:</strong> exfiltration, capability abuse, sybil/fan-out, irreversible spends</li><li><strong>Suite defenses:</strong> fan-out caps, token scoping, kill-switch, auto-quarantine, blast-radius ceilings</li><li><strong>Watch:</strong> peak compromised (blast realized), expected loss</li></ul></div>
+        <div class="card grow"><h3>Observation plane</h3><p class="hint">Telemetry, logs and the experiment ledger — the evidence every other plane is judged by.</p><ul><li><strong>Threats:</strong> blind spots, log tampering, unrecorded runs</li><li><strong>Suite defenses:</strong> append-only ledger with result hashes, consumption counters, detector evidence tables</li><li><strong>Watch:</strong> censored % (never-detected share), replay hash verification</li></ul></div>
+      </div>
+    </div>
     <div class="card" id="agent-diagram-card">
       <p class="eyebrow">Agents · follow the concepts</p>
       <h2>Agent concept diagram</h2>

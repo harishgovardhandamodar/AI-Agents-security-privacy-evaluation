@@ -150,6 +150,11 @@ body { font-family: system-ui, -apple-system, sans-serif; background: var(--colo
 .ps-progress > div { height: 100%; width: 0%; background: var(--color-accent); transition: width .2s; }
 .ps-step { border: 1px solid var(--color-border); border-radius: 8px; padding: 6px 10px; margin: 4px 0; cursor: pointer; font-size: 0.88rem; }
 .ps-step:hover { background: var(--color-surface-hover); }
+.ps-plane { display: inline-block; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; border: 1px solid var(--color-border); border-radius: 999px; padding: 0.05rem 0.5rem; margin-left: 0.4rem; vertical-align: middle; }
+.ps-plane.pl-think { color: var(--color-violet, #b690ff); border-color: color-mix(in srgb, var(--color-violet, #b690ff) 55%, transparent); background: color-mix(in srgb, var(--color-violet, #b690ff) 12%, transparent); }
+.ps-plane.pl-control { color: var(--color-accent-text); border-color: color-mix(in srgb, var(--color-accent) 55%, transparent); background: var(--color-accent-soft); }
+.ps-plane.pl-action { color: var(--color-info, #6ea8ff); border-color: color-mix(in srgb, var(--color-info, #6ea8ff) 55%, transparent); background: color-mix(in srgb, var(--color-info, #6ea8ff) 12%, transparent); }
+.ps-plane.pl-obs { color: var(--color-success); border-color: color-mix(in srgb, var(--color-success) 55%, transparent); background: color-mix(in srgb, var(--color-success) 12%, transparent); }
 .ps-step-on { border-color: var(--color-accent); background: var(--color-accent-soft); font-weight: 600; animation: ps-glow 1.1s ease-in-out infinite alternate; will-change: box-shadow; }
 @keyframes ps-glow {
   from { box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 45%, transparent), 0 0 6px 0 color-mix(in srgb, var(--color-accent) 35%, transparent); }
@@ -255,6 +260,9 @@ ol.chain li, #sim-scen-detail ul li { margin: 0.2rem 0; }
 footer { padding: 1rem 1.5rem; color: var(--color-muted); font-size: 0.8rem; border-top: 1px solid var(--color-border); }
 
 /* --- consumption tab (fox-dash token-page tiles) --- */
+#agent-planes-card .card { margin-bottom: 0; }
+#agent-planes-card ul { margin: 0.3rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; color: var(--color-muted-strong); }
+#agent-planes-card li { margin: 0.25rem 0; }
 .cons-hero { border-top: 3px solid var(--color-accent); background: linear-gradient(135deg, color-mix(in srgb, var(--color-accent) 9%, var(--color-surface)) 0%, var(--color-surface) 55%); }
 .cons-hero h2 { margin-top: 0; }
 .cons-callout { border-left: 3px solid var(--color-accent); background: var(--color-accent-soft); border-radius: 0 8px 8px 0; padding: 0.55rem 0.8rem; margin: 0 0 0.25rem; color: var(--color-text); }

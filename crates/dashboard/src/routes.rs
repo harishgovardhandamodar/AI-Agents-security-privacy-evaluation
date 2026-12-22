@@ -4,7 +4,8 @@
 use crate::{
     agents::AgentSpec,
     backends::{fallback_reply, probe, BackendStatus},
-    content_hash, AppState, ExperimentRecord, LedgerFilter, LocalConsumption,
+    content_hash, severity_of, slugify, AppState, ExperimentRecord, LedgerFilter,
+    LocalConsumption, UserScenario,
 };
 use agent_eval_core::{
     load_catalog, CascadeClass, Detector, DetectorThresholds, ScenarioRef, ScenarioSeverity,
@@ -38,6 +39,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/health", get(api_health))
         .route("/api/catalog", get(api_catalog))
         .route("/api/scenarios", get(api_scenarios))
+        .route("/api/patterns", get(api_patterns))
+        .route("/api/patterns/{id}", get(api_pattern_get))
+        .route("/api/cascades", get(api_cascades))
+        .route("/api/cascades/{id}", get(api_cascade_get))
+        .route("/api/traces", get(api_traces))
+        .route("/api/traces/{id}", get(api_trace_get))
+        .route("/api/scenarios/custom", post(api_scenario_create))
+        .route("/api/scenarios/custom/{id}", delete(api_scenario_delete))
         .route("/api/dims", get(api_dims))
         .route("/api/agents", get(agents_list).post(agents_upsert))
         .route("/api/agents/presets/reset", post(agents_reset))
@@ -128,12 +137,370 @@ async fn api_catalog() -> Json<serde_json::Value> {
 }
 
 /// Full scenario records: attack chain, protections, detection signals.
-async fn api_scenarios() -> Json<serde_json::Value> {
+async fn api_scenarios(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let snap = load_catalog();
+    let mut scenarios: Vec<serde_json::Value> = snap
+        .scenarios
+        .iter()
+        .map(|x| serde_json::to_value(x).unwrap_or_default())
+        .collect();
+    if let Ok(g) = st.user_scenarios.lock() {
+        for u in g.iter() {
+            scenarios.push(serde_json::json!({
+                "id": u.id, "title": u.title, "domain": u.domain, "severity": u.severity,
+                "protections": u.protections, "attack_chain": u.attack_chain,
+                "detection": [], "trace_id": null,
+                "user": true, "pattern_id": u.pattern_id,
+                "cascade_record_id": u.cascade_record_id, "cascade": u.cascade,
+                "vector": u.vector, "description": u.description,
+            }));
+        }
+    }
     Json(serde_json::json!({
         "live": snap.live,
-        "scenarios": snap.scenarios,
+        "scenarios": scenarios,
     }))
+}
+
+
+// ---- sibling catalog: patterns / cascades / traces (live when present) ----
+
+#[derive(Debug, Deserialize)]
+struct PatternQuery {
+    #[serde(default)]
+    cat: Option<String>,
+    #[serde(default)]
+    domain: Option<String>,
+    #[serde(default)]
+    q: Option<String>,
+}
+
+async fn api_patterns(Query(q): Query<PatternQuery>) -> Json<serde_json::Value> {
+    let snap = load_catalog();
+    let mut cats: std::collections::BTreeMap<&str, usize> = Default::default();
+    for p in &snap.patterns {
+        *cats.entry(p.cat.as_str()).or_default() += 1;
+    }
+    let needle = q.q.as_ref().map(|x| x.to_lowercase());
+    let patterns: Vec<serde_json::Value> = snap
+        .patterns
+        .iter()
+        .filter(|p| q.cat.as_ref().map_or(true, |c| &p.cat == c))
+        .filter(|p| q.domain.as_ref().map_or(true, |d| p.domains.iter().any(|x| x == d)))
+        .filter(|p| {
+            needle.as_ref().map_or(true, |n| {
+                (p.name.clone() + " " + &p.summary).to_lowercase().contains(n.as_str())
+            })
+        })
+        .map(|p| {
+            serde_json::json!({
+                "id": p.id, "name": p.name, "cat": p.cat, "domains": p.domains,
+                "summary": p.summary, "failures": p.failures.len(),
+                "protections": p.protections.len(), "has_diagram": !p.diagram.is_empty(),
+            })
+        })
+        .collect();
+    Json(serde_json::json!({
+        "live": snap.live,
+        "total": patterns.len(),
+        "categories": cats.into_iter().map(|(cat, count)| serde_json::json!({"cat": cat, "count": count})).collect::<Vec<_>>(),
+        "patterns": patterns,
+    }))
+}
+
+async fn api_pattern_get(Path(id): Path<String>) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let snap = load_catalog();
+    match snap.patterns.iter().find(|p| p.id == id) {
+        Some(p) => Ok(Json(serde_json::to_value(p).unwrap_or_default())),
+        None => Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": format!("unknown pattern_id: {id}")})))),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct CascadeQuery {
+    #[serde(default)]
+    cls: Option<String>,
+    #[serde(default)]
+    domain: Option<String>,
+}
+
+async fn api_cascades(Query(q): Query<CascadeQuery>) -> Json<serde_json::Value> {
+    let snap = load_catalog();
+    let cascades: Vec<serde_json::Value> = snap
+        .cascades
+        .iter()
+        .filter(|c| q.cls.as_ref().map_or(true, |x| &c.cls == x))
+        .filter(|c| q.domain.as_ref().map_or(true, |d| &c.domain == d))
+        .map(|c| {
+            serde_json::json!({
+                "id": c.id, "name": c.name, "cls": c.cls, "domain": c.domain,
+                "summary": c.summary.chars().take(240).collect::<String>(),
+                "blast_radius": c.blast_radius, "likelihood": c.likelihood,
+                "impact": c.impact, "speed": c.speed,
+                "path_len": c.path.len(), "pattern_refs": c.pattern_refs,
+            })
+        })
+        .collect();
+    Json(serde_json::json!({"live": snap.live, "total": cascades.len(), "cascades": cascades}))
+}
+
+async fn api_cascade_get(Path(id): Path<String>) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let snap = load_catalog();
+    match snap.cascades.iter().find(|c| c.id == id) {
+        Some(c) => Ok(Json(serde_json::to_value(c).unwrap_or_default())),
+        None => Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": format!("unknown cascade_id: {id}")})))),
+    }
+}
+
+async fn api_traces() -> Json<serde_json::Value> {
+    let snap = load_catalog();
+    let traces: Vec<serde_json::Value> = snap
+        .traces
+        .iter()
+        .map(|t| {
+            serde_json::json!({
+                "id": t.id, "name": t.name, "scenario_id": t.scenario_id,
+                "verdict": t.verdict, "summary": t.summary.chars().take(300).collect::<String>(),
+                "metrics": t.metrics,
+            })
+        })
+        .collect();
+    Json(serde_json::json!({"live": snap.live, "total": traces.len(), "traces": traces}))
+}
+
+async fn api_trace_get(Path(id): Path<String>) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    let snap = load_catalog();
+    match snap.traces.iter().find(|t| t.id == id) {
+        Some(t) => Ok(Json(serde_json::to_value(t).unwrap_or_default())),
+        None => Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": format!("unknown trace_id: {id}")})))),
+    }
+}
+
+// ---- Scenario Studio: user-created scenarios ----
+
+#[derive(Debug, Deserialize)]
+struct CustomScenarioReq {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    domain: Option<String>,
+    #[serde(default)]
+    severity: Option<String>,
+    #[serde(default)]
+    cascade: Option<String>,
+    #[serde(default)]
+    pattern_id: Option<String>,
+    #[serde(default)]
+    failure_index: Option<usize>,
+    #[serde(default)]
+    cascade_record_id: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    attack_chain: Vec<String>,
+    #[serde(default)]
+    protections: Vec<String>,
+}
+
+/// Create a user scenario, optionally seeded from a catalog pattern (its
+/// failure mode, protections, domains) and/or a cascade record (its class).
+/// The scenario immediately resolves in Simulate/Playbook/Planner and is
+/// listed in /api/scenarios with `user: true`.
+async fn api_scenario_create(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<CustomScenarioReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    let snap = load_catalog();
+    let bad = |msg: String| (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": msg})));
+
+    let pattern = match &req.pattern_id {
+        Some(pid) => match snap.patterns.iter().find(|p| &p.id == pid) {
+            Some(p) => Some(p.clone()),
+            None => return Err(bad(format!("unknown pattern_id: {pid}"))),
+        },
+        None => None,
+    };
+    let failure = match (&pattern, req.failure_index) {
+        (Some(p), Some(i)) => match p.failures.get(i) {
+            Some(f) => Some(f.clone()),
+            None => return Err(bad(format!("pattern {} has no failure at index {i}", p.id))),
+        },
+        (Some(p), None) => p.failures.first().cloned(),
+        (None, _) => None,
+    };
+    let cascade_rec = match &req.cascade_record_id {
+        Some(cid) => match snap.cascades.iter().find(|c| &c.id == cid) {
+            Some(c) => Some(c.clone()),
+            None => return Err(bad(format!("unknown cascade_record_id: {cid}"))),
+        },
+        None => None,
+    };
+
+    let title = req
+        .title
+        .clone()
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| pattern.as_ref().map(|p| {
+            match &failure {
+                Some(f) if !f.n.is_empty() => format!("{}: {}", p.name, f.n),
+                _ => p.name.clone(),
+            }
+        }))
+        .ok_or_else(|| bad("title is required (or pattern_id to derive it)".into()))?;
+    let domain = req
+        .domain
+        .clone()
+        .filter(|d| !d.trim().is_empty())
+        .or_else(|| pattern.as_ref().and_then(|p| p.domains.first().cloned()))
+        .or_else(|| cascade_rec.as_ref().map(|c| c.domain.clone()))
+        .unwrap_or_else(|| "general".into());
+    let severity = req
+        .severity
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| failure.as_ref().map(|f| f.sev.clone()))
+        .unwrap_or_else(|| "medium".into());
+    if !["critical", "high", "medium", "low"].contains(&severity.to_lowercase().as_str()) {
+        return Err(bad(format!("severity must be critical|high|medium|low, got {severity:?}")));
+    }
+    let cascade = req
+        .cascade
+        .clone()
+        .filter(|c| !c.trim().is_empty())
+        .or_else(|| cascade_rec.as_ref().map(|c| c.cls.clone()))
+        .unwrap_or_else(|| "cascading".into());
+    if !["inherent", "derived", "emergent", "cascading"].contains(&cascade.to_lowercase().as_str()) {
+        return Err(bad(format!("cascade must be inherent|derived|emergent|cascading, got {cascade:?}")));
+    }
+    let description = req
+        .description
+        .clone()
+        .filter(|d| !d.trim().is_empty())
+        .or_else(|| failure.as_ref().map(|f| f.d.clone()))
+        .or_else(|| pattern.as_ref().map(|p| p.summary.clone()))
+        .unwrap_or_default();
+    let mut attack_chain = req.attack_chain.clone();
+    if attack_chain.is_empty() {
+        if let Some(p) = &pattern {
+            attack_chain.extend(p.how.iter().take(6).cloned());
+        }
+        if let Some(f) = &failure {
+            if !f.d.is_empty() && !attack_chain.contains(&f.d) {
+                attack_chain.push(f.d.clone());
+            }
+        }
+        if attack_chain.is_empty() && !description.is_empty() {
+            attack_chain.push(description.clone());
+        }
+    }
+    let protections = if !req.protections.is_empty() {
+        req.protections.clone()
+    } else {
+        pattern.as_ref().map(|p| p.protections.clone()).unwrap_or_default()
+    };
+    let vector = match &failure {
+        Some(f) => format!("Pattern failure: {}", f.n),
+        None => String::new(),
+    };
+
+    let base_id = format!("user-{}", slugify(&title));
+    let existing: std::collections::BTreeSet<String> = st
+        .user_scenarios
+        .lock()
+        .map(|g| g.iter().map(|u| u.id.clone()).collect())
+        .unwrap_or_default();
+    let mut id = base_id.clone();
+    let mut n = 2;
+    while existing.contains(&id) {
+        id = format!("{base_id}-{n}");
+        n += 1;
+    }
+
+    let rec = UserScenario {
+        id: id.clone(),
+        title: title.clone(),
+        domain: domain.clone(),
+        severity: severity.to_lowercase(),
+        cascade: cascade.to_lowercase(),
+        pattern_id: req.pattern_id.clone(),
+        cascade_record_id: req.cascade_record_id.clone(),
+        description: description.clone(),
+        attack_chain: attack_chain.clone(),
+        protections: protections.clone(),
+        vector,
+        created_at_ms: now_ms(),
+    };
+    st.add_user_scenario(rec.clone());
+
+    let ledger_rec = record_exp(
+        &st,
+        ExpMeta {
+            scenario_id: Some(id.clone()),
+            scenario_ids: vec![id.clone()],
+            label: req.pattern_id.clone(),
+            ..ExpMeta::new("scenario_create", "deterministic-sim")
+        },
+        None,
+        serde_json::json!({
+            "pattern_id": req.pattern_id, "failure_index": req.failure_index,
+            "cascade_record_id": req.cascade_record_id,
+            "domain": domain, "severity": severity, "cascade": cascade,
+        }),
+        serde_json::json!({
+            "title": title, "domain": domain, "severity": severity, "cascade": cascade,
+            "pattern_id": req.pattern_id, "failure_index": req.failure_index,
+            "cascade_record_id": req.cascade_record_id,
+            "description": description, "attack_chain": attack_chain, "protections": protections,
+        }),
+        serde_json::json!({
+            "scenario_id": id, "title": title, "domain": domain, "severity": severity,
+            "pattern_id": req.pattern_id,
+        }),
+        started,
+    );
+    let mut resp = serde_json::json!({
+        "scenario": {
+            "id": rec.id, "title": rec.title, "domain": rec.domain, "severity": rec.severity,
+            "protections": rec.protections, "attack_chain": rec.attack_chain,
+            "detection": [], "trace_id": null, "user": true,
+            "pattern_id": rec.pattern_id, "cascade_record_id": rec.cascade_record_id,
+            "cascade": rec.cascade, "vector": rec.vector, "description": rec.description,
+        }
+    });
+    stamp_experiment(&mut resp, &ledger_rec);
+    Ok(Json(resp))
+}
+
+async fn api_scenario_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    if st.remove_user_scenario(&id) {
+        let rec = record_exp(
+            &st,
+            ExpMeta {
+                scenario_id: Some(id.clone()),
+                scenario_ids: vec![id.clone()],
+                ..ExpMeta::new("scenario_delete", "deterministic-sim")
+            },
+            None,
+            serde_json::json!({"scenario_id": id}),
+            serde_json::json!({"scenario_id": id}),
+            serde_json::json!({"removed": id}),
+            started,
+        );
+        let mut resp = serde_json::json!({"removed": id});
+        stamp_experiment(&mut resp, &rec);
+        Ok(Json(resp))
+    } else {
+        Err((StatusCode::NOT_FOUND, Json(serde_json::json!({"error": format!("unknown user scenario_id: {id}")}))))
+    }
 }
 
 async fn api_dims() -> Json<serde_json::Value> {
@@ -557,7 +924,7 @@ async fn api_compare(
     }
     validate_sim_params(req.swarm, req.ticks, req.inject)?;
     let (domain, severity, scenario_id) =
-        scenario_of(req.scenario_id.clone(), req.cascade, req.severity, req.domain.clone())?;
+        scenario_of(&st, req.scenario_id.clone(), req.cascade, req.severity, req.domain.clone())?;
     let thresholds = req.thresholds.clone().unwrap_or_default();
 
     let mut errors: Vec<serde_json::Value> = vec![];
@@ -912,7 +1279,21 @@ fn evaluate(exp: &Experiment, input: &SwarmInput) -> SimOutcome {
 
 /// Shared scenario resolution: a named id overrides domain/severity from the
 /// catalog; otherwise the explicit cascade/severity/domain triple applies.
+/// Resolve a scenario id to (domain, severity): user scenarios first,
+/// then the live catalog (which itself accepts synthetic- fallback ids).
+fn resolve_scenario_any(
+    st: &AppState,
+    snap: &agent_eval_core::CatalogSnapshot,
+    id: &str,
+) -> Option<(String, agent_eval_core::ScenarioSeverity)> {
+    if let Some(u) = st.find_user_scenario(id) {
+        return Some((u.domain, severity_of(&u.severity)));
+    }
+    agent_eval_core::resolve_scenario(&snap.scenarios, id)
+}
+
 fn scenario_of(
+    st: &AppState,
     scenario_id: Option<String>,
     cascade: CascadeClass,
     severity: ScenarioSeverity,
@@ -921,7 +1302,7 @@ fn scenario_of(
     match scenario_id {
         Some(id) => {
             let snap = load_catalog();
-            match agent_eval_core::resolve_scenario(&snap.scenarios, &id) {
+            match resolve_scenario_any(st, &snap, &id) {
                 Some((d, s)) => Ok((d, s, id)),
                 None => Err((
                     StatusCode::BAD_REQUEST,
@@ -947,7 +1328,7 @@ async fn api_simulate(
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
     validate_sim_params(req.swarm, req.ticks, req.inject)?;
     let (domain, severity, scenario_id) =
-        scenario_of(req.scenario_id.clone(), req.cascade, req.severity, req.domain.clone())?;
+        scenario_of(&st, req.scenario_id.clone(), req.cascade, req.severity, req.domain.clone())?;
     let thresholds = req.thresholds.clone().unwrap_or_default();
     let n_rep = req.replicates.unwrap_or(1).clamp(1, 16);
     let seeds: Vec<u64> = (0..n_rep).map(|i| req.seed.wrapping_add(i as u64)).collect();
@@ -1107,7 +1488,7 @@ async fn api_sensitivity(
     let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
     validate_sim_params(req.swarm, req.ticks, req.inject)?;
     let (domain, severity, scenario_id) =
-        scenario_of(req.scenario_id.clone(), req.cascade, req.severity, req.domain.clone())?;
+        scenario_of(&st, req.scenario_id.clone(), req.cascade, req.severity, req.domain.clone())?;
     let base_exp = spec.to_experiment(req.cascade, severity, &domain, &scenario_id, req.seed);
     let thresholds = req.thresholds.clone().unwrap_or_default();
     let input = SwarmInput {
@@ -1365,7 +1746,7 @@ async fn api_playbook(
     let refs: Vec<ScenarioRef> = if let Some(ids) = req.scenario_ids {
         let mut out = vec![];
         for id in ids {
-            match agent_eval_core::resolve_scenario(&snap.scenarios, &id) {
+            match resolve_scenario_any(&st, &snap, &id) {
                 Some((d, s)) => out.push(ScenarioRef::new(&id, &d, s)),
                 None => {
                     return Err((
@@ -1780,7 +2161,7 @@ async fn api_plan(
         // Explicit subset (e.g. re-planning one domain or a short list).
         let mut picked = vec![];
         for id in ids {
-            match agent_eval_core::resolve_scenario(&snap.scenarios, &id) {
+            match resolve_scenario_any(&st, &snap, &id) {
                 Some((d, s)) => picked.push(ScenarioRef::new(&id, &d, s)),
                 None => {
                     return Err((
@@ -3984,6 +4365,8 @@ mod tests {
             ingested: Arc::new(std::sync::Mutex::new(vec![])),
             research_store: dir.join("research-ingested.jsonl"),
             arxiv_base: "http://127.0.0.1:1/api/query".into(),
+            user_scenarios: Arc::new(std::sync::Mutex::new(vec![])),
+            scenario_store: dir.join("user-scenarios.jsonl"),
         };
         let plain = HeaderMap::new();
         assert!(require_operator(&st, &plain).is_err());

@@ -311,3 +311,28 @@ honestly), the radar known-set, and the next Plan of Action as
 literature-gap actions. Ingest is the intake half of the loop;
 grounding fetched abstracts into section-level facts remains human/
 LLM-assisted work, tracked by the stubs' coverage status.
+
+### Sibling catalog integration + Scenario Studio (follow-up)
+
+Cloned `AI-Agents-Patterns` to `../AI-Agents-Patterns`; the catalog
+loader now parses patterns (107), cascades (180) and traces (39) in
+full (previously counts only), exposed at `/api/patterns`,
+`/api/cascades`, `/api/traces`. Docker Compose bind-mounts
+`../AI-Agents-Patterns/data` read-only at `/AI-Agents-Patterns/data`
+(`AGENT_EVAL_CATALOG_DIR` overrides) so the container runs live
+instead of the pinned fallback; absent sibling still degrades
+gracefully. Two integrity ratchets were recalibrated to sibling HEAD
+reality (43 scenarios, 15/26 domains live, 88% trace-linked).
+
+Storytelling now cites the catalog: Simulate narratives quote the
+scenario's attack-chain first step and protection count; the scenario
+detail card appends the linked trace (verdict, summary, metrics)
+when a `traceId` exists.
+
+Scenario Studio (Simulate tab) creates evaluation scenarios from
+researched patterns: pick a pattern + failure mode, optionally seed
+the cascade class from a catalog cascade record, preview the
+pattern's Mermaid diagram, create — the scenario persists in
+`user-scenarios.jsonl`, appears in Simulate/Playbook/Planner
+resolution (user scenarios resolve before the catalog), is
+ledger-recorded (`scenario_create`), and can be deleted from the UI.

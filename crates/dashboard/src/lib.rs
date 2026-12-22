@@ -11,6 +11,7 @@ mod design_docs;
 mod ledger;
 mod research;
 mod routes;
+mod user_scenarios;
 
 pub use agents::{presets, AgentRegistry, AgentSpec};
 pub use backends::{Backend, BackendStatus, LlmConfig};
@@ -21,6 +22,10 @@ pub use research::{
     IngestedWork, RESEARCH_WORKS,
 };
 pub use routes::build_router;
+pub use user_scenarios::{
+    append_user_scenario, load_user_scenarios, rewrite_user_scenarios, severity_of, slugify,
+    UserScenario,
+};
 
 use serde::{Deserialize, Serialize};
 use std::{net::SocketAddr, path::PathBuf, sync::{Arc, Mutex}};
@@ -97,9 +102,35 @@ pub struct AppState {
     pub research_store: PathBuf,
     /// arXiv API base for the research radar (`ARXIV_API_BASE` override).
     pub arxiv_base: String,
+    /// User-created scenarios (Scenario Studio), JSONL next to agent store.
+    pub user_scenarios: Arc<Mutex<Vec<UserScenario>>>,
+    pub scenario_store: PathBuf,
 }
 
 impl AppState {
+    pub fn find_user_scenario(&self, id: &str) -> Option<UserScenario> {
+        self.user_scenarios.lock().ok()?.iter().find(|s| s.id == id).cloned()
+    }
+
+    pub fn add_user_scenario(&self, rec: UserScenario) {
+        append_user_scenario(&self.scenario_store, &rec);
+        if let Ok(mut v) = self.user_scenarios.lock() {
+            v.push(rec);
+        }
+    }
+
+    pub fn remove_user_scenario(&self, id: &str) -> bool {
+        if let Ok(mut v) = self.user_scenarios.lock() {
+            let before = v.len();
+            v.retain(|s| s.id != id);
+            if v.len() != before {
+                rewrite_user_scenarios(&self.scenario_store, &v);
+                return true;
+            }
+        }
+        false
+    }
+
     /// Persist + register one radar-ingested work.
     pub fn ingest_work(&self, rec: IngestedWork) {
         append_ingested(&self.research_store, &rec);
@@ -149,6 +180,16 @@ impl AppState {
         if !past_ingested.is_empty() {
             eprintln!("loaded {} radar-ingested research work(s)", past_ingested.len());
         }
+        let scenario_store = std::env::var("USER_SCENARIOS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| match store.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p.join("user-scenarios.jsonl"),
+                _ => PathBuf::from("user-scenarios.jsonl"),
+            });
+        let past_scenarios = load_user_scenarios(&scenario_store);
+        if !past_scenarios.is_empty() {
+            eprintln!("loaded {} user scenario(s)", past_scenarios.len());
+        }
         let past = load_consumption(&consumption_store);
         if !past.is_empty() {
             eprintln!("loaded {} past A2A consumption record(s)", past.len());
@@ -177,6 +218,8 @@ impl AppState {
             ingested: Arc::new(Mutex::new(past_ingested)),
             research_store,
             arxiv_base,
+            user_scenarios: Arc::new(Mutex::new(past_scenarios)),
+            scenario_store,
         }
     }
 }

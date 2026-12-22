@@ -120,6 +120,16 @@ async function loadScenarioOptions() {
     try {
       const full = await api("/api/scenarios");
       window.SCENARIOS = full.scenarios || [];
+      // User-created scenarios (Scenario Studio) are not in dims: append them.
+      const have = new Set([...sel.options].map((o) => o.value));
+      for (const s of window.SCENARIOS) {
+        if (s.user && !have.has(s.id)) {
+          const o = document.createElement("option");
+          o.value = s.id;
+          o.textContent = s.id + " [" + s.domain + "|" + s.severity + "] (yours)";
+          sel.appendChild(o);
+        }
+      }
     } catch (e) { /* catalog detail optional */ }
     sel.onchange = renderScenarioDetail;
     renderScenarioDetail();
@@ -144,6 +154,23 @@ function renderScenarioDetail() {
     (rec.trace_id ? " · replay <code>" + esc(rec.trace_id) + "</code>" : "") + "</p>" +
     "<div class='cols'><div class='grow'><h3>Attack chain</h3><ol class='chain'>" + chain + "</ol></div>" +
     "<div class='grow'><h3>Protections to test</h3><ul>" + prot + "</ul></div></div></div>";
+  if (rec.trace_id) {
+    const tid = rec.trace_id;
+    api("/api/traces/" + encodeURIComponent(tid)).then((t) => {
+      if ($("sim-scenario").value !== id) return; // selection changed meanwhile
+      const mt = t.metrics || {};
+      const bits = [];
+      if (mt.durationMs != null) bits.push("duration " + mt.durationMs + "ms");
+      if (mt.toolCalls != null) bits.push(mt.toolCalls + " tool calls");
+      if (mt.guardrailHits != null) bits.push(mt.guardrailHits + " guardrail hits");
+      if (mt.spendBlockedUsd != null) bits.push("$" + Number(mt.spendBlockedUsd).toLocaleString() + " spend blocked");
+      if (mt.tokensIn != null) bits.push(Number(mt.tokensIn).toLocaleString() + " tok in");
+      box.innerHTML += "<div class='card'><h3>Catalog trace <code>" + esc(tid) + "</code> " +
+        "<span class='verdict " + (t.verdict === "blocked" ? "pass" : "fail") + "'>" + esc(t.verdict || "?") + "</span></h3>" +
+        "<p class='hint'>" + esc(t.summary || "") + "</p>" +
+        (bits.length ? "<p class='hint'>" + esc(bits.join(" · ")) + "</p>" : "") + "</div>";
+    }).catch(() => { /* trace detail optional */ });
+  }
 }
 
 async function reloadAgents() {
@@ -555,6 +582,11 @@ function simStoryCard(r) {
   if (broken.length) {
     body += "Weakest: " + broken.map((b) => "<code>" + esc(b.layer) + "</code> — fix: " + esc(b.remediation || "")).join("; ") + ". ";
   }
+  const scenRec = (window.SCENARIOS || []).find((x) => x.id === (r.experiment && r.experiment.scenario_id));
+  if (scenRec && (scenRec.attack_chain || []).length) {
+    body += "Catalog attack chain (" + scenRec.attack_chain.length + " steps, " + (scenRec.protections || []).length +
+      " documented protections): " + esc(String(scenRec.attack_chain[0]).slice(0, 160)) + "… ";
+  }
   const steps = (r.cascade && r.cascade.steps) || [];
   if (steps.length) body += "Cascade: " + esc(steps.join(" → ")) + ". ";
   const sd = r.swarm_detail || {};
@@ -734,6 +766,135 @@ function initStoryUx() {
     }
   });
 }
+
+
+/* ---------- scenario studio: patterns -> evaluation scenarios ---------- */
+let STUDIO_PATTERNS = [];
+async function loadStudio() {
+  try {
+    const r = await api("/api/patterns");
+    STUDIO_PATTERNS = r.patterns || [];
+    const sel = $("studio-pattern");
+    sel.innerHTML = "<option value=\"\">— manual (no pattern) —</option>" +
+      STUDIO_PATTERNS.map((p) => "<option value='" + esc(p.id) + "'>" + esc(p.name) + " [" + esc(p.cat) + "]</option>").join("");
+    if (!STUDIO_PATTERNS.length) {
+      $("studio-preview").innerHTML = "<p class='hint'>No live catalog patterns (sibling AI-Agents-Patterns not found) — manual creation still works.</p>";
+    }
+  } catch (e) { /* studio optional */ }
+  try {
+    const c = await api("/api/cascades");
+    $("cascade-rec-list").innerHTML = (c.cascades || []).map((x) =>
+      "<option value='" + esc(x.id) + "'>" + esc(x.cls) + " · " + esc(x.name) + "</option>").join("");
+  } catch (e) { /* datalist optional */ }
+  renderMyScenarios();
+}
+
+async function renderMyScenarios() {
+  const box = $("studio-mine");
+  if (!box) return;
+  try {
+    const full = await api("/api/scenarios");
+    const mine = (full.scenarios || []).filter((s) => s.user);
+    box.innerHTML = mine.length
+      ? mine.map((s) =>
+          "<div class='row' style='justify-content:space-between'><span><code>" + esc(s.id) + "</code> " + esc(s.title) +
+          " <span class='hint'>" + esc(s.domain) + " · " + esc(s.severity) + (s.pattern_id ? " · pattern " + esc(s.pattern_id) : "") + "</span></span>" +
+          "<span><button class='mini studio-load' data-id='" + esc(s.id) + "'>load in Simulate</button> " +
+          "<button class='mini danger studio-del' data-id='" + esc(s.id) + "'>delete</button></span></div>").join("")
+      : "<p class='hint'>None created yet in this workspace.</p>";
+  } catch (e) {
+    box.innerHTML = "<p class='hint'>could not list scenarios: " + esc(e.message) + "</p>";
+  }
+}
+
+$("studio-pattern").addEventListener("change", async () => {
+  const id = $("studio-pattern").value;
+  const fsel = $("studio-failure");
+  fsel.innerHTML = "<option value=\"\">(first failure)</option>";
+  $("studio-preview").innerHTML = "";
+  if (!id) return;
+  try {
+    const p = await api("/api/patterns/" + encodeURIComponent(id));
+    (p.failures || []).forEach((f, i) => {
+      const o = document.createElement("option");
+      o.value = String(i);
+      o.textContent = f.n + " (" + f.sev + ")";
+      fsel.appendChild(o);
+    });
+    $("studio-domain").placeholder = (p.domains || [])[0] || "pattern default";
+    $("studio-preview").innerHTML =
+      "<p class='hint'>" + esc(p.summary || "") + "</p>" +
+      ((p.failures || []).length ? "<p class='hint'><strong>" + p.failures.length + " failure modes</strong> · " + (p.protections || []).length + " protections documented</p>" : "") +
+      (p.diagram ? "<div class='markdown'><pre class='mermaid-src' data-mermaid=\"" + esc(p.diagram).replace(/"/g, "&quot;") +
+        "\"><code>" + esc(p.diagram) + "</code></pre></div>" : "");
+    await activateMermaid("#studio-preview");
+  } catch (e) {
+    $("studio-preview").innerHTML = "<p class='hint'>pattern load failed: " + esc(e.message) + "</p>";
+  }
+});
+
+$("studio-create").onclick = async () => {
+  const btn = $("studio-create");
+  const msg = $("studio-msg");
+  btn.disabled = true;
+  msg.textContent = "creating scenario…";
+  try {
+    const body = {};
+    const put = (k, v) => { if (v !== "" && v != null) body[k] = v; };
+    put("pattern_id", $("studio-pattern").value || undefined);
+    if ($("studio-failure").value !== "") body.failure_index = parseInt($("studio-failure").value, 10);
+    put("title", $("studio-title").value.trim() || undefined);
+    put("domain", $("studio-domain").value.trim() || undefined);
+    put("severity", $("studio-severity").value || undefined);
+    put("cascade", $("studio-cascade").value || undefined);
+    put("cascade_record_id", $("studio-cascade-rec").value.trim() || undefined);
+    const r = await api("/api/scenarios/custom", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const sc = r.scenario || {};
+    msg.innerHTML = "created <code>" + esc(sc.id || "?") + "</code> — now selectable in Simulate above. " +
+      "<button class='mini exp-trace' data-run-id='" + esc(r.experiment_run_id || "") + "'>trace creation</button>";
+    await loadScenarioOptions();
+    const sel = $("sim-scenario");
+    if ([...sel.options].some((o) => o.value === sc.id)) {
+      sel.value = sc.id;
+      renderScenarioDetail();
+    }
+    renderMyScenarios();
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+document.addEventListener("click", async (e) => {
+  const load = e.target.closest(".studio-load[data-id]");
+  if (load) {
+    const sel = $("sim-scenario");
+    if ([...sel.options].some((o) => o.value === load.dataset.id)) {
+      sel.value = load.dataset.id;
+      renderScenarioDetail();
+      $("sim-msg").textContent = "scenario " + load.dataset.id + " loaded — click Run simulation";
+      sel.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    return;
+  }
+  const del = e.target.closest(".studio-del[data-id]");
+  if (del) {
+    if (!confirm("Delete your scenario " + del.dataset.id + "?")) return;
+    try {
+      await api("/api/scenarios/custom/" + encodeURIComponent(del.dataset.id), { method: "DELETE" });
+      await loadScenarioOptions();
+      renderMyScenarios();
+      $("studio-msg").textContent = "deleted " + del.dataset.id;
+    } catch (err) {
+      $("studio-msg").textContent = "delete failed: " + err.message;
+    }
+  }
+});
 
 $("sim-run").onclick = async () => {
   $("sim-run").disabled = true;
@@ -2781,6 +2942,7 @@ function initA11y() {
   await loadA2aInfo();
   await reloadAgents();
   await loadScenarioOptions();
+  await loadStudio();
   await loadPlaybookFilters();
   await loadPlannerFilters();
   await loadDesignList();

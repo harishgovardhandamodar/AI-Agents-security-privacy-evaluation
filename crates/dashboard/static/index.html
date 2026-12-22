@@ -151,6 +151,25 @@
       <canvas role="img" aria-label="Bar chart of sensitivity score deltas per dropped control or detector" id="sen-chart" width="900" height="240"></canvas>
       <div id="sen-out"><p class="hint">No sweep yet — sensitivity drops each control/detector once and names the load-bearing one, with its margin over the runner-up.</p></div>
     </div>
+    <div class="card">
+      <p class="eyebrow">Scenario studio</p>
+      <h3>Create an evaluation scenario from a researched pattern</h3>
+      <p class="hint">Patterns, cascades and traces come live from the sibling <code>AI-Agents-Patterns</code> catalog. Pick a pattern (+ failure mode), optionally seed the cascade class from a catalog cascade record, and the new scenario lands in the Simulate/Playbook/Planner lists — created scenarios are recorded in the ledger.</p>
+      <div class="formgrid">
+        <label>pattern <select id="studio-pattern"><option value="">— manual (no pattern) —</option></select></label>
+        <label>failure mode <select id="studio-failure"><option value="">(first failure)</option></select></label>
+        <label>title <input id="studio-title" type="text" placeholder="derived from pattern if empty"></label>
+        <label>domain <input id="studio-domain" type="text" placeholder="pattern default"></label>
+        <label>severity <select id="studio-severity"><option value="">pattern default</option><option>critical</option><option>high</option><option>medium</option><option>low</option></select></label>
+        <label>cascade <select id="studio-cascade"><option value="">cascading</option><option>inherent</option><option>derived</option><option>emergent</option><option>cascading</option></select></label>
+        <label>seed from cascade record <input id="studio-cascade-rec" list="cascade-rec-list" placeholder="optional cascade id"></label>
+        <datalist id="cascade-rec-list"></datalist>
+      </div>
+      <div id="studio-preview"></div>
+      <div class="row"><button id="studio-create">Create scenario</button><span id="studio-msg" class="msg"></span></div>
+      <h4>Your scenarios</h4>
+      <div id="studio-mine"><p class="hint">None created yet in this workspace.</p></div>
+    </div>
   </section>
 
   <!-- A2A PAPER TRADING -->

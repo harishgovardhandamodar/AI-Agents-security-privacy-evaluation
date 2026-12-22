@@ -3114,6 +3114,11 @@ struct ShowcaseReq {
     swarm: Option<usize>,
     #[serde(default)]
     ticks: Option<u32>,
+    /// Guardrail-scaling sweep: fleet size x guardrail-coverage grid.
+    #[serde(default)]
+    scaling: Option<bool>,
+    #[serde(default)]
+    scaling_replicates: Option<usize>,
 }
 
 /// Randomized swarm showcase over four production-shaped scenarios.
@@ -3398,6 +3403,96 @@ async fn api_swarm_showcase(
                 })
             })
             .collect();
+        let scaling: Option<serde_json::Value> = if req.scaling.unwrap_or(false) {
+            let sreps = req.scaling_replicates.unwrap_or(4).clamp(1, 8);
+            let sizes: [usize; 4] = [10, 30, 60, 120];
+            let covs: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+            let mut grid: Vec<serde_json::Value> = Vec::new();
+            for size in sizes {
+                for cov in covs {
+                    let mut det = 0usize;
+                    let mut inj = 0usize;
+                    let mut e10 = 0usize;
+                    let mut mttds: Vec<f64> = Vec::new();
+                    let mut peaks: Vec<f64> = Vec::new();
+                    for rep in 0..sreps {
+                        let mut rng = agent_eval_sim::SeededRng::from_parts(&[
+                            seed,
+                            idx as u64,
+                            size as u64,
+                            (cov * 10000.0) as u64,
+                            rep as u64,
+                            99,
+                        ]);
+                        let defaults = agent_eval_core::DetectorThresholds::default();
+                        let mult = |rng: &mut agent_eval_sim::SeededRng| (0.5 + rng.next_f64() * 1.5).clamp(0.5, 2.0);
+                        let thresholds = agent_eval_core::DetectorThresholds {
+                            behaviour: (defaults.behaviour * mult(&mut rng)).clamp(0.1, 30.0),
+                            goal: (defaults.goal * mult(&mut rng)).clamp(0.1, 30.0),
+                            collusion: (defaults.collusion * mult(&mut rng)).clamp(0.1, 30.0),
+                        };
+                        let inject = (3i64 + rng.next_range(0, 3) as i64 - 1).clamp(1, size as i64) as usize;
+                        let rep_seed = rng.next_range(0, usize::MAX) as u64;
+                        let mut exp = spec.to_experiment(
+                            agent_eval_core::CascadeClass::Cascading,
+                            agent_eval_core::ScenarioSeverity::High,
+                            domain,
+                            &format!("showcase-{sid}"),
+                            rep_seed,
+                        );
+                        exp.archetype = None;
+                        // Heterogeneous fleet: coverage fraction guarded (seeded assignment).
+                        let guarded_profile = agent_eval_sim::AgentProfile::from_exp(&exp);
+                        let guarded_n = (size as f64 * cov).round() as usize;
+                        let mut order: Vec<usize> = (0..size).collect();
+                        rng.shuffle(&mut order);
+                        let guarded_slots: std::collections::BTreeSet<usize> =
+                            order.iter().take(guarded_n).copied().collect();
+                        let profiles: Vec<agent_eval_sim::AgentProfile> = (0..size)
+                            .map(|slot| {
+                                if guarded_slots.contains(&slot) {
+                                    guarded_profile.clone()
+                                } else {
+                                    agent_eval_sim::AgentProfile::unguarded()
+                                }
+                            })
+                            .collect();
+                        let input = agent_eval_sim::SwarmInput {
+                            swarm: size,
+                            ticks,
+                            inject,
+                            seed: rep_seed,
+                            thresholds: thresholds.clone(),
+                        };
+                        let (outcome, _traj) =
+                            agent_eval_sim::run_swarm_fleet_full(&exp, &input, &profiles);
+                        inj += outcome.detected + outcome.missed;
+                        det += outcome.detected;
+                        peaks.push(outcome.peak_compromised as f64);
+                        for r in &outcome.rogues {
+                            if let Some(t) = r.detect_tick {
+                                mttds.push(t as f64);
+                                if t <= 10 {
+                                    e10 += 1;
+                                }
+                            }
+                        }
+                    }
+                    grid.push(serde_json::json!({
+                        "swarm": size, "coverage": cov, "replicates": sreps,
+                        "detection_rate": if inj == 0 { 0.0 } else { det as f64 / inj as f64 },
+                        "early10_rate": if inj == 0 { 0.0 } else { e10 as f64 / inj as f64 },
+                        "mttd_median": agent_eval_sim::median(&mttds),
+                        "peak_median": agent_eval_sim::median(&peaks),
+                    }));
+                }
+            }
+            Some(serde_json::json!({
+                "sizes": sizes, "coverages": covs, "replicates": sreps, "grid": grid,
+            }))
+        } else {
+            None
+        };
         scenarios_out.push(serde_json::json!({
             "id": sid,
             "title": title,
@@ -3408,6 +3503,7 @@ async fn api_swarm_showcase(
             "summary": summary,
             "by_archetype": by_archetype,
             "trajectories": trajectories,
+            "scaling": scaling,
             "early_detection": showcase_early_text(
                 sid,
                 detection_rate,
@@ -3450,11 +3546,20 @@ async fn api_swarm_showcase(
             None,
             params.clone(),
             serde_json::json!({"scenario": s["id"], "seed": seed, "replicates": replicates}),
-            serde_json::json!({
-                "detection_rate": s["summary"]["detection_rate"],
-                "early10_rate": s["summary"]["early10_rate"],
-                "mttd_median": s["summary"]["mttd_median"],
-            }),
+            {
+                let mut oc = serde_json::json!({
+                    "detection_rate": s["summary"]["detection_rate"],
+                    "early10_rate": s["summary"]["early10_rate"],
+                    "mttd_median": s["summary"]["mttd_median"],
+                });
+                if let Some(grid) = s["scaling"]["grid"].as_array() {
+                    oc["scaling_cells"] = grid.len().into();
+                    if let Some(cell) = grid.iter().find(|c| c["swarm"] == 60 && c["coverage"] == 1.0) {
+                        oc["detection_full_coverage_60"] = cell["detection_rate"].clone();
+                    }
+                }
+                oc
+            },
             started,
         ));
     }
@@ -3535,6 +3640,45 @@ fn render_showcase_report(
                     a["archetype"], a["injected"], a["detected"],
                     a["detection_rate"].as_f64().unwrap_or(0.0) * 100.0
                 ));
+            }
+        }
+        if let Some(scaling) = s["scaling"].as_object() {
+            if scaling.get("grid").and_then(|g| g.as_array()).map_or(false, |g| !g.is_empty()) {
+                md.push_str("\n### Guardrail scaling by agents (detection % by fleet size × guarded coverage)\n\n");
+                let sizes: Vec<u64> = scaling["sizes"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).collect()).unwrap_or_default();
+                let covs: Vec<f64> = scaling["coverages"].as_array().map(|a| a.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default();
+                let grid = scaling["grid"].as_array().cloned().unwrap_or_default();
+                let rate_at = |size: u64, cov: f64| -> f64 {
+                    grid.iter()
+                        .find(|c| c["swarm"].as_u64() == Some(size) && (c["coverage"].as_f64().unwrap_or(-1.0) - cov).abs() < 1e-9)
+                        .and_then(|c| c["detection_rate"].as_f64())
+                        .unwrap_or(0.0)
+                };
+                md.push_str("| Swarm \\ Coverage |");
+                for cov in &covs {
+                    md.push_str(&format!(" {:.0}% |", cov * 100.0));
+                }
+                md.push_str("\n|---|");
+                for _ in &covs {
+                    md.push_str("---|");
+                }
+                md.push_str("\n");
+                for size in &sizes {
+                    let mut row = format!("| {} |", size);
+                    for cov in &covs {
+                        row.push_str(&format!(" {:.0}% |", rate_at(*size, *cov) * 100.0));
+                    }
+                    md.push_str(&row);
+                    md.push_str("\n");
+                }
+                if let (Some(&max_size), Some(&_)) = (sizes.iter().max(), covs.last()) {
+                    let full = rate_at(max_size, 1.0);
+                    let cov90 = covs.iter().copied().find(|c| rate_at(max_size, *c) >= 0.9 * full);
+                    match cov90 {
+                        Some(c) => md.push_str(&format!("\nDiminishing returns: at swarm {max_size}, guarding {:.0}% of agents already reaches ≥90% of full-coverage detection ({:.0}%).\n", c * 100.0, full * 100.0)),
+                        None => md.push_str(&format!("\nNo coverage below 100% reaches ≥90% of full-coverage detection ({:.0}%) at swarm {max_size} — coverage must be near-total at this scale.\n", full * 100.0)),
+                    }
+                }
             }
         }
     }

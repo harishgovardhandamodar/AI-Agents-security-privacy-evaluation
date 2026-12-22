@@ -49,7 +49,7 @@ def token_from_env_file() -> str:
 
 
 def fetch_showcase(base: str) -> dict:
-    body = json.dumps({"seed": 42, "replicates": 8, "swarm": 60, "ticks": 80}).encode()
+    body = json.dumps({"seed": 42, "replicates": 8, "swarm": 60, "ticks": 80, "scaling": True, "scaling_replicates": 4}).encode()
     req = urllib.request.Request(
         base.rstrip("/") + "/api/swarm/showcase",
         data=body,
@@ -144,6 +144,37 @@ def encode_video(frames_dir: str, out_base: str, n_frames: int) -> list[str]:
     return made
 
 
+
+def render_heatmap_png(sc: dict, path: str) -> None:
+    scaling = sc.get("scaling") or {}
+    grid = {(c["swarm"], c["coverage"]): c["detection_rate"] for c in scaling.get("grid", [])}
+    sizes = scaling.get("sizes", [])
+    covs = scaling.get("coverages", [])
+    if not sizes or not covs:
+        return
+    img = Image.new("RGB", (960, 540), BG)
+    d = ImageDraw.Draw(img)
+    f_title, f_lab, f_cell = font(30, True), font(17), font(22, True)
+    d.text((40, 14), f"{sc['title']} — guardrail scaling", font=f_title, fill=TEXT)
+    d.text((40, 52), "detection % by fleet size (rows) × guarded coverage (cols)", font=f_lab, fill=DIM)
+    pad_l, pad_t, pad_b = 90, 100, 50
+    cw = (W - pad_l - 30) / len(covs)
+    ch = (H - pad_t - pad_b) / len(sizes)
+    for ci, cov in enumerate(covs):
+        d.text((pad_l + cw * ci + cw / 2 - 18, pad_t - 28), f"{round(cov * 100):.0f}%", font=f_lab, fill=DIM)
+    def lerp(a, b, t):
+        return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+    for ri, size in enumerate(sizes):
+        d.text((16, pad_t + ch * ri + ch / 2 - 10), str(size), font=f_lab, fill=DIM)
+        for ci, cov in enumerate(covs):
+            rate = grid.get((size, cov), 0.0)
+            col = lerp((200, 60, 50), (63, 208, 143), rate)
+            x0, y0 = pad_l + cw * ci + 3, pad_t + ch * ri + 3
+            d.rounded_rectangle([x0, y0, x0 + cw - 6, y0 + ch - 6], radius=8, fill=col)
+            txt = f"{round(rate * 100)}%"
+            d.text((x0 + cw / 2 - 22, y0 + ch / 2 - 13), txt, font=f_cell, fill=(16, 19, 26) if rate > 0.55 else TEXT)
+    img.save(path)
+
 def share_texts(sc: dict, reps: int) -> tuple[str, str]:
     s = sc["summary"]
     pct = lambda x: f"{round((x or 0) * 100):.0f}%"
@@ -187,6 +218,24 @@ def append_lab_appendix(report_path: str, data: dict) -> None:
         lines.append(
             f"| {n.get('node', '')} | {n.get('role', '')} | `{n.get('url', '')}` | {n.get('status', 0)} | {n.get('latency_ms', 0)} ms | {n.get('detail', '')} |"
         )
+    # Guardrail-scaling grids (appendix-only; previous report preserved above).
+    for sc in data.get("scenarios", []):
+        scaling = sc.get("scaling")
+        if not scaling or not scaling.get("grid"):
+            continue
+        lines += [
+            "",
+            f"### Guardrail scaling by agents — {sc.get('title', sc.get('id', ''))}",
+            "",
+            f"![Guardrail scaling heatmap](scaling-{sc.get('id', 'scenario')}.png)",
+            "",
+            "| Swarm / Coverage | " + " | ".join(f"{round(c * 100):.0f}%" for c in scaling["coverages"]) + " |",
+            "|" + "---|" * (len(scaling["coverages"]) + 1),
+        ]
+        grid = {(c["swarm"], c["coverage"]): c["detection_rate"] for c in scaling["grid"]}
+        for size in scaling["sizes"]:
+            row = " | ".join(f"{round(grid.get((size, cov), 0) * 100):.0f}%" for cov in scaling["coverages"])
+            lines.append(f"| {size} | {row} |")
     lines += [
         "",
         "### Ledger detection evidence",
@@ -222,6 +271,7 @@ def main() -> int:
         frames = render_frames(sc)
         gif_path = os.path.join(out_dir, f"{sc['id']}.gif")
         frames[0].save(gif_path, save_all=True, append_images=frames[1:], duration=140, loop=0, optimize=True)
+        render_heatmap_png(sc, os.path.join(out_dir, f"scaling-{sc['id']}.png"))
         print(f"  gif {os.path.getsize(gif_path)//1024} KiB")
         frames_dir = os.path.join(out_dir, f"_frames_{sc['id']}")
         os.makedirs(frames_dir, exist_ok=True)

@@ -63,17 +63,49 @@ pub struct SwarmOutcome {
 const SPREAD_P: f64 = 0.03;
 const WARMUP_TICKS: u32 = 5;
 
+/// Per-agent guardrail profile for heterogeneous fleets: each swarm slot
+/// carries its own controls/detectors/containment, so coverage fractions
+/// (e.g. 60% of agents behind the full guardrail stack) are simulatable.
+#[derive(Debug, Clone)]
+pub struct AgentProfile {
+    pub controls: Vec<EnforcementControl>,
+    pub detectors: Vec<Detector>,
+    pub containment: f64,
+}
+
+impl AgentProfile {
+    pub fn from_exp(exp: &Experiment) -> Self {
+        Self {
+            controls: exp.controls.clone(),
+            detectors: exp.detectors.clone(),
+            containment: exp.isolation.containment(),
+        }
+    }
+    pub fn unguarded() -> Self {
+        Self { controls: vec![], detectors: vec![], containment: 0.0 }
+    }
+}
+
 /// Per-tick detection probability for one rogue under this experiment.
 fn detect_p(exp: &Experiment, arch: RogueArchetype, t: &DetectorThresholds) -> f64 {
+    detect_p_opts(&exp.detectors, &exp.controls, arch, t)
+}
+
+fn detect_p_opts(
+    detectors: &[Detector],
+    controls: &[EnforcementControl],
+    arch: RogueArchetype,
+    t: &DetectorThresholds,
+) -> f64 {
     // No detectors, no detections: control bonuses alone must never produce
     // ghost detections (previously Audit/Attestation could detect with all
     // detectors off).
-    if !Detector::ALL.iter().any(|d| exp.has_detector(*d)) {
+    if !Detector::ALL.iter().any(|d| detectors.contains(d)) {
         return 0.0;
     }
     let mut p = 0.0;
     for d in Detector::ALL {
-        if !exp.has_detector(*d) {
+        if !detectors.contains(&d) {
             continue;
         }
         // Operator tuning: raising a threshold desensitises that detector,
@@ -89,22 +121,26 @@ fn detect_p(exp: &Experiment, arch: RogueArchetype, t: &DetectorThresholds) -> f
     // Attestation helps against collusion specifically — only when the
     // collusion detector is actually watching.
     if arch == RogueArchetype::Collude
-        && exp.has_detector(Detector::Collusion)
-        && exp.has_control(EnforcementControl::Attestation)
+        && detectors.contains(&Detector::Collusion)
+        && controls.contains(&EnforcementControl::Attestation)
     {
         p += 0.10;
     }
     // Audit doesn't detect but preserves evidence → small effective boost via faster triage.
-    if exp.has_control(EnforcementControl::Audit) {
+    if controls.contains(&EnforcementControl::Audit) {
         p += 0.01;
     }
     p.clamp(0.0, 0.85)
 }
 
 fn response_ticks(exp: &Experiment) -> u32 {
-    if exp.has_control(EnforcementControl::AutoQuarantine) {
+    response_ticks_for(&exp.controls)
+}
+
+fn response_ticks_for(controls: &[EnforcementControl]) -> u32 {
+    if controls.contains(&EnforcementControl::AutoQuarantine) {
         2 // machine-speed isolation workflow
-    } else if exp.has_control(EnforcementControl::KillSwitch) {
+    } else if controls.contains(&EnforcementControl::KillSwitch) {
         6
     } else {
         30 // human phone-call response (RG_ACK_MIN-scale)
@@ -215,6 +251,14 @@ struct InnerState {
 }
 
 fn simulate(exp: &Experiment, input: &SwarmInput) -> InnerState {
+    simulate_fleet(exp, input, None)
+}
+
+fn simulate_fleet(
+    exp: &Experiment,
+    input: &SwarmInput,
+    fleet_profiles: Option<&[AgentProfile]>,
+) -> InnerState {
     // Independent hashed streams (never XOR seeds: exp.seed == input.seed
     // is the common dashboard path and XOR would cancel to a constant).
     let mut rng_select = SeededRng::from_parts(&[exp.seed, input.seed, 1]);
@@ -223,6 +267,15 @@ fn simulate(exp: &Experiment, input: &SwarmInput) -> InnerState {
     let mut rng_graph = SeededRng::from_parts(&[exp.seed, input.seed, 4]);
     let n = input.swarm.max(1);
     let ticks = input.ticks.max(1);
+    // Heterogeneous fleet: per-slot guardrail profiles (len == n), else the
+    // experiment's homogeneous profile for every slot.
+    let resolved_profiles: Vec<AgentProfile> = match fleet_profiles {
+        Some(p) if p.len() == n => p.to_vec(),
+        _ => vec![AgentProfile::from_exp(exp)],
+    };
+    let profile_for = |slot: usize| -> &AgentProfile {
+        &resolved_profiles[if resolved_profiles.len() == 1 { 0 } else { slot }]
+    };
 
     // Injected archetypes: seeded shuffle of the pool (inject=2 no longer
     // always means Hijack+Exfil), capped at swarm size.
@@ -234,7 +287,6 @@ fn simulate(exp: &Experiment, input: &SwarmInput) -> InnerState {
     if exp.archetype.is_none() {
         rng_select.shuffle(&mut pool);
     }
-    let resp = response_ticks(exp);
     let fanout_cap = exp.has_control(EnforcementControl::Fanout);
     let adj = topology_graph(exp.topology, n, &mut rng_graph, fanout_cap);
 
@@ -278,10 +330,11 @@ fn simulate(exp: &Experiment, input: &SwarmInput) -> InnerState {
                 RogueArchetype::Collude => 1.0 + 0.25 * (compromised_now.saturating_sub(1).min(8) as f64),
                 _ => 1.0,
             };
-            let p = (detect_p(exp, a.archetype, &input.thresholds) * factor).clamp(0.0, 0.85);
+            let prof = profile_for(slot);
+            let p = (detect_p_opts(&prof.detectors, &prof.controls, a.archetype, &input.thresholds) * factor).clamp(0.0, 0.85);
             if rng_detect.next_f64() < p {
                 a.detected_tick = Some(tick);
-                a.contained_tick = Some(tick + resp);
+                a.contained_tick = Some(tick + response_ticks_for(&prof.controls));
                 if a.initial {
                     detects.push(tick);
                     new_detections += 1;
@@ -396,6 +449,18 @@ pub fn run_swarm_full(exp: &Experiment, input: &SwarmInput) -> (SwarmOutcome, Ve
 
 pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
     run_swarm_full(exp, input).0
+}
+
+/// Heterogeneous-fleet variant: per-slot guardrail profiles (len == swarm,
+/// else homogeneous fallback). Used by the guardrail-scaling sweep.
+pub fn run_swarm_fleet_full(
+    exp: &Experiment,
+    input: &SwarmInput,
+    profiles: &[AgentProfile],
+) -> (SwarmOutcome, Vec<SwarmTick>) {
+    let st = simulate_fleet(exp, input, Some(profiles));
+    let traj = st.ticks.clone();
+    (build_outcome(exp, input, &st), traj)
 }
 
 fn build_outcome(exp: &Experiment, input: &SwarmInput, st: &InnerState) -> SwarmOutcome {
@@ -839,6 +904,32 @@ mod tests {
         let o = run_swarm(&e2, &mk(DetectorThresholds::default()));
         assert_eq!(o.expected_false_alarms, 0.0);
         assert_eq!(o.censored_fraction, 1.0);
+    }
+
+    #[test]
+    fn fleet_all_guarded_matches_homogeneous() {
+        let e = base_exp();
+        let inp = SwarmInput { swarm: 40, ticks: 80, inject: 3, seed: 5, thresholds: DetectorThresholds::default() };
+        let homo = run_swarm(&e, &inp);
+        let profiles: Vec<AgentProfile> = (0..40).map(|_| AgentProfile::from_exp(&e)).collect();
+        let (fleet, _) = run_swarm_fleet_full(&e, &inp, &profiles);
+        assert_eq!(fleet.detected, homo.detected);
+        assert_eq!(fleet.peak_compromised, homo.peak_compromised);
+        assert_eq!(fleet.mean_time_to_detect, homo.mean_time_to_detect);
+    }
+
+    #[test]
+    fn fleet_unguarded_rogues_escape_detection() {
+        // Rogues occupy slots 0..inject; make exactly those slots unguarded.
+        let e = base_exp();
+        let inp = SwarmInput { swarm: 40, ticks: 80, inject: 3, seed: 5, thresholds: DetectorThresholds::default() };
+        let mut profiles: Vec<AgentProfile> = (0..40).map(|_| AgentProfile::from_exp(&e)).collect();
+        for slot in profiles.iter_mut().take(3) {
+            *slot = AgentProfile::unguarded();
+        }
+        let (fleet, _) = run_swarm_fleet_full(&e, &inp, &profiles);
+        assert_eq!(fleet.detected, 0, "unguarded rogues have no detectors watching them");
+        assert_eq!(fleet.censored_fraction, 1.0);
     }
 
     #[test]

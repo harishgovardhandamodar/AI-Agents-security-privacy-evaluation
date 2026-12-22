@@ -371,3 +371,21 @@ recorded run. `generate_artifacts.py` appends (never overwrites) a
 marker-delimited lab-evidence appendix to `examples/swarm-showcase/
 report.md`: earlier generations stay verbatim above the marker, each
 regeneration refreshes only the appendix.
+
+### Guardrail scaling by agents (follow-up)
+
+The showcase now sweeps guardrail coverage as a first-class axis:
+heterogeneous fleets (`run_swarm_fleet_full` with per-slot
+`AgentProfile`s — seeded assignment of guarded vs unguarded agents)
+over fleet sizes 10/30/60/120 × coverage 0/25/50/75/100%, with the
+same randomized thresholds/archetypes per replicate. The grid is
+returned per scenario (`scaling.grid`), rendered as a detection-%
+heatmap in Monitor with a diminishing-returns verdict (smallest
+coverage reaching ≥90% of full-coverage detection at max fleet
+size), tabulated in `report_md`, digested into ledger child
+outcomes, and appended (marker-delimited, previous report
+preserved) by `generate_artifacts.py` with per-scenario heatmap
+PNGs. Headline empirical shape at smoke scale: 0% coverage detects
+nothing by construction; detection rises steeply between 50–75%
+coverage and saturates at 100% — partial guardrail deployment has
+measurable herd effects the homogeneous model cannot express.

@@ -1801,3 +1801,26 @@ async fn swarm_showcase_randomized_trials_report_and_ledger() {
     assert_eq!(trace["children"].as_array().unwrap().len(), 4);
     assert!(trace["children"].as_array().unwrap().iter().all(|ch| ch["kind"] == "swarm_scenario"));
 }
+
+#[tokio::test]
+async fn swarm_showcase_guardrail_scaling_grid() {
+    let (addr, c) = spawn_server().await;
+    let body = serde_json::json!({"seed": 7, "replicates": 1, "scaling": true, "scaling_replicates": 1, "swarm": 20, "ticks": 20});
+    let r: serde_json::Value = c
+        .post(format!("http://{addr}/api/swarm/showcase"))
+        .json(&body).send().await.unwrap().json().await.unwrap();
+    let sc0 = &r["scenarios"].as_array().unwrap()[0];
+    let grid = sc0["scaling"]["grid"].as_array().expect("scaling grid");
+    assert_eq!(grid.len(), 20, "4 sizes x 5 coverages: {grid:?}");
+    assert!(grid.iter().all(|c| (0.0..=1.0).contains(&c["detection_rate"].as_f64().unwrap())));
+    let sizes: Vec<u64> = sc0["scaling"]["sizes"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    assert_eq!(sizes, vec![10, 30, 60, 120]);
+    let report = r["report_md"].as_str().unwrap();
+    assert!(report.contains("Guardrail scaling by agents"), "{report}");
+    assert!(report.contains("Diminishing returns"), "{report}");
+    // Determinism: same seed -> identical cell rates.
+    let r2: serde_json::Value = c
+        .post(format!("http://{addr}/api/swarm/showcase"))
+        .json(&body).send().await.unwrap().json().await.unwrap();
+    assert_eq!(r["scenarios"][0]["scaling"]["grid"], r2["scenarios"][0]["scaling"]["grid"]);
+}

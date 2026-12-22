@@ -1233,6 +1233,53 @@ function drawShareCard(idx) {
   cv.toBlob((blob) => { if (blob) downloadBlob(blob, "swarm-showcase-" + sc.id + "-card.png"); cv.remove(); }, "image/png");
 }
 
+function scalingCell(sc, size, cov) {
+  return (sc.scaling.grid || []).find((c) => c.swarm === size && Math.abs(c.coverage - cov) < 1e-9);
+}
+function drawHeatmap(cv, sc) {
+  if (!cv || !sc.scaling) return;
+  regRedraw(cv, () => drawHeatmap(cv, sc));
+  const { ctx, w, h } = fitCanvas(cv);
+  ctx.clearRect(0, 0, w, h);
+  const sizes = sc.scaling.sizes, covs = sc.scaling.coverages;
+  const padL = 64, padT = 30, padB = 28, padR = 14;
+  const cw = (w - padL - padR) / covs.length, ch = (h - padT - padB) / sizes.length;
+  ctx.font = "12px system-ui";
+  covs.forEach((cov, c) => {
+    ctx.fillStyle = C_DIM; ctx.textAlign = "center";
+    ctx.fillText(Math.round(cov * 100) + "%", padL + cw * c + cw / 2, padT - 10);
+  });
+  sizes.forEach((size, r) => {
+    ctx.fillStyle = C_DIM; ctx.textAlign = "right";
+    ctx.fillText(String(size), padL - 8, padT + ch * r + ch / 2 + 4);
+    covs.forEach((cov, c) => {
+      const cell = scalingCell(sc, size, cov);
+      const rate = cell ? cell.detection_rate : 0;
+      ctx.fillStyle = "hsl(" + Math.round(10 + 130 * rate) + " 65% " + (26 + 14 * rate) + "%)";
+      const x = padL + cw * c + 2, y = padT + ch * r + 2;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x, y, cw - 4, ch - 4, 6); else ctx.rect(x, y, cw - 4, ch - 4);
+      ctx.fill();
+      ctx.fillStyle = rate > 0.55 ? "#10131a" : "#e9ecf0";
+      ctx.textAlign = "center";
+      ctx.fillText(Math.round(rate * 100) + "%", x + (cw - 4) / 2, y + (ch - 4) / 2 + 4);
+    });
+  });
+  ctx.fillStyle = C_DIM; ctx.textAlign = "left";
+  ctx.fillText("guarded coverage →", padL, h - 8);
+}
+function scalingStoryText(sc) {
+  if (!sc.scaling) return "";
+  const sizes = sc.scaling.sizes, covs = sc.scaling.coverages;
+  const maxSize = Math.max(...sizes);
+  const fullCell = scalingCell(sc, maxSize, 1.0);
+  const full = fullCell ? fullCell.detection_rate : 0;
+  const cov90 = covs.find((c) => { const cell = scalingCell(sc, maxSize, c); return cell && cell.detection_rate >= 0.9 * full; });
+  return cov90 != null
+    ? "Diminishing returns: at swarm " + maxSize + ", guarding " + Math.round(cov90 * 100) + "% of agents already reaches ≥90% of full-coverage detection (" + Math.round(full * 100) + "%)."
+    : "No sub-100% coverage reaches 90% of full-coverage detection (" + Math.round(full * 100) + "%) at swarm " + maxSize + " — coverage must be near-total at this scale.";
+}
+
 function renderShowcase(r) {
   SHOWCASE = r;
   const head = storyCard(
@@ -1273,6 +1320,9 @@ function renderShowcase(r) {
       "<button class='mini' data-show-card='" + idx + "'>Share card (1200×675)</button>" +
       "<button class='mini' data-show-webm='" + idx + "'>Record WebM</button>" +
       "</div>" +
+      (sc.scaling ? "<h4>Guardrail scaling — detection % by fleet size × guarded coverage</h4>" +
+        "<canvas role='img' aria-label='" + esc(sc.title) + " guardrail scaling heatmap' id='showcase-heat-" + idx + "' width='900' height='300'></canvas>" +
+        "<p class='hint'>" + esc(scalingStoryText(sc)) + "</p>" : "") +
       "<details><summary>Scenario diagram (Mermaid)</summary><div class='markdown' id='showcase-diagram-" + idx + "'>" +
       mdRender("```mermaid\n" + sc.diagram + "\n```") + "</div></details>" +
       "<details><summary>Detection by archetype</summary><table class='cons-table'><thead><tr><th>archetype</th><th class='num'>injected</th><th class='num'>detected</th><th class='num'>rate</th></tr></thead><tbody>" +
@@ -1284,6 +1334,7 @@ function renderShowcase(r) {
   r.scenarios.forEach((sc, idx) => {
     SHOW_TICK[idx] = 0;
     drawShowcaseChart($("showcase-chart-" + idx), sc, 0);
+    if (sc.scaling) drawHeatmap($("showcase-heat-" + idx), sc);
   });
   activateMermaid("#showcase-out");
 }
@@ -1302,6 +1353,8 @@ $("showcase-run").onclick = async () => {
         replicates: Math.round(num("showcase-reps", 8, 1, 16)),
         swarm: Math.round(num("showcase-swarm", 60, 1, 1000)),
         ticks: Math.round(num("showcase-ticks", 80, 5, 500)),
+        scaling: $("showcase-scaling").checked,
+        scaling_replicates: Math.round(num("showcase-scale-reps", 4, 1, 8)),
       }),
     });
     renderShowcase(r);

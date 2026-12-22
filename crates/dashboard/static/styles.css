@@ -286,6 +286,19 @@ table.cons-table td.num, table.cons-table th.num { text-align: right; white-spac
 .cons-chip .cons-chip-detail { font-size: 0.75rem; }
 .cons-modelchip { display: inline-block; border: 1px solid var(--color-border); border-radius: 999px; padding: 0.12rem 0.6rem; margin: 0 0.25rem 0.35rem 0; background: var(--color-surface-elevated); font-size: 0.82rem; }
 .cons-status { font-size: 0.75rem; padding: 0.08rem 0.55rem; }
+.mermaid { cursor: zoom-in; }
+.mermaid:hover { outline: 1px dashed color-mix(in srgb, var(--color-accent) 55%, transparent); outline-offset: 2px; }
+.diagram-overlay { position: fixed; inset: 0; z-index: 90; background: rgba(8, 10, 14, 0.9); display: flex; flex-direction: column; }
+.diagram-overlay[hidden] { display: none; }
+.diagram-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 1rem; background: var(--color-surface-elevated); border-bottom: 1px solid var(--color-border); }
+.diagram-title { font-size: 0.85rem; color: var(--color-muted-strong); }
+.diagram-controls { display: inline-flex; align-items: center; gap: 0.4rem; }
+.diagram-controls .mini { min-width: 2.2rem; }
+#diagram-zoom-label { min-width: 3.5rem; text-align: center; font-variant-numeric: tabular-nums; }
+.diagram-viewport { flex: 1; overflow: hidden; position: relative; cursor: grab; touch-action: none; }
+.diagram-viewport:active { cursor: grabbing; }
+#diagram-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+#diagram-stage svg { display: block; max-width: none; }
 .skip-link { position: absolute; left: -9999px; top: 0; background: var(--color-accent); color: var(--color-on-accent); padding: 0.5rem 1rem; z-index: 60; border-radius: 0 0 8px 0; font-weight: 600; }
 .skip-link:focus { left: 8px; top: 8px; }
 .eyebrow { text-transform: uppercase; letter-spacing: 0.12em; font-size: 10.5px; font-weight: 600; color: var(--color-accent-text); margin: 0 0 0.3rem; }

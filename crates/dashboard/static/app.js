@@ -3625,6 +3625,116 @@ async function replayExperiment(runId) {
     (r.result_hash ? (verified ? " · result hash matches (deterministic replay verified)" : " · result hash differs (catalog/code changed)") : "");
 }
 
+/* ---------- diagram overlay: click any Mermaid chart for full view ---------- */
+const DG = { s: 1, x: 0, y: 0, nw: 800, nh: 600, drag: null };
+function applyDiagramTransform() {
+  const st = $("diagram-stage");
+  if (st) st.style.transform = "translate(" + DG.x + "px," + DG.y + "px) scale(" + DG.s + ")";
+  const lab = $("diagram-zoom-label");
+  if (lab) lab.textContent = Math.round(DG.s * 100) + "%";
+}
+function fitDiagram() {
+  const vp = $("diagram-viewport");
+  if (!vp) return;
+  const r = vp.getBoundingClientRect();
+  DG.s = Math.max(0.05, Math.min((r.width - 32) / DG.nw, (r.height - 32) / DG.nh));
+  DG.x = (r.width - DG.nw * DG.s) / 2;
+  DG.y = (r.height - DG.nh * DG.s) / 2;
+  applyDiagramTransform();
+}
+function zoomDiagramAt(cx, cy, factor) {
+  const vp = $("diagram-viewport");
+  const r = vp.getBoundingClientRect();
+  const mx = cx - r.left, my = cy - r.top;
+  const ns = Math.max(0.05, Math.min(10, DG.s * factor));
+  DG.x = mx - (mx - DG.x) * (ns / DG.s);
+  DG.y = my - (my - DG.y) * (ns / DG.s);
+  DG.s = ns;
+  applyDiagramTransform();
+}
+function openDiagramOverlay(srcSvg) {
+  const ov = $("diagram-overlay"), stage = $("diagram-stage");
+  if (!ov || !stage || !srcSvg) return;
+  stage.innerHTML = "";
+  const clone = srcSvg.cloneNode(true);
+  clone.removeAttribute("id");
+  clone.style.width = "auto";
+  clone.style.height = "auto";
+  clone.style.maxWidth = "none";
+  stage.appendChild(clone);
+  let nw = 0, nh = 0;
+  try {
+    const bb = clone.getBBox();
+    nw = bb.width; nh = bb.height;
+  } catch (e) { /* fall through to viewBox/attr sizes */ }
+  if (!nw && srcSvg.viewBox && srcSvg.viewBox.baseVal) {
+    nw = srcSvg.viewBox.baseVal.width;
+    nh = srcSvg.viewBox.baseVal.height;
+  }
+  DG.nw = nw || parseFloat(clone.getAttribute("width")) || 800;
+  DG.nh = nh || parseFloat(clone.getAttribute("height")) || 600;
+  // Mermaid SVGs carry width="100%": inside the shrink-wrapped stage that
+  // collapses to 0px. Pin explicit pixel size from the measured bbox.
+  clone.setAttribute("width", String(Math.round(DG.nw)));
+  clone.setAttribute("height", String(Math.round(DG.nh)));
+  clone.style.width = DG.nw + "px";
+  clone.style.height = DG.nh + "px";
+  ov.hidden = false;
+  requestAnimationFrame(fitDiagram);
+}
+function closeDiagramOverlay() {
+  const ov = $("diagram-overlay");
+  if (ov) ov.hidden = true;
+  const stage = $("diagram-stage");
+  if (stage) stage.innerHTML = "";
+  DG.drag = null;
+}
+document.addEventListener("click", (e) => {
+  const m = e.target.closest && e.target.closest(".mermaid");
+  if (!m || e.target.closest("button, a")) return;
+  // Mermaid puts class="mermaid" on the <svg> root itself, so the match
+  // may BE the svg (no descendant <svg> to find).
+  const svg = (m.tagName && m.tagName.toLowerCase() === "svg") ? m : m.querySelector("svg");
+  if (svg) openDiagramOverlay(svg);
+});
+$("diagram-close").addEventListener("click", closeDiagramOverlay);
+$("diagram-fit").addEventListener("click", fitDiagram);
+$("diagram-actual").addEventListener("click", () => {
+  const vp = $("diagram-viewport");
+  if (!vp) return;
+  const r = vp.getBoundingClientRect();
+  DG.x = (r.width - DG.nw) / 2; DG.y = (r.height - DG.nh) / 2; DG.s = 1;
+  applyDiagramTransform();
+});
+$("diagram-zoom-in").addEventListener("click", () => {
+  const vp = $("diagram-viewport"); const r = vp.getBoundingClientRect();
+  zoomDiagramAt(r.left + r.width / 2, r.top + r.height / 2, 1.3);
+});
+$("diagram-zoom-out").addEventListener("click", () => {
+  const vp = $("diagram-viewport"); const r = vp.getBoundingClientRect();
+  zoomDiagramAt(r.left + r.width / 2, r.top + r.height / 2, 1 / 1.3);
+});
+$("diagram-viewport").addEventListener("wheel", (e) => {
+  e.preventDefault();
+  zoomDiagramAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0012));
+}, { passive: false });
+$("diagram-viewport").addEventListener("pointerdown", (e) => {
+  DG.drag = { x: e.clientX, y: e.clientY, ox: DG.x, oy: DG.y };
+  e.currentTarget.setPointerCapture(e.pointerId);
+});
+$("diagram-viewport").addEventListener("pointermove", (e) => {
+  if (!DG.drag) return;
+  DG.x = DG.drag.ox + (e.clientX - DG.drag.x);
+  DG.y = DG.drag.oy + (e.clientY - DG.drag.y);
+  applyDiagramTransform();
+});
+$("diagram-viewport").addEventListener("pointerup", () => { DG.drag = null; });
+$("diagram-viewport").addEventListener("pointercancel", () => { DG.drag = null; });
+document.addEventListener("keydown", (e) => {
+  const ov = $("diagram-overlay");
+  if (ov && !ov.hidden && e.key === "Escape") closeDiagramOverlay();
+});
+
 /* ---------- a11y + URL state ---------- */
 function initA11y() {
   const nav = $("tabs");

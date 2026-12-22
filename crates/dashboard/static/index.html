@@ -697,6 +697,21 @@
   <form method="dialog"><button>Close</button></form>
 </dialog>
 
+<div id="diagram-overlay" class="diagram-overlay" hidden role="dialog" aria-modal="true" aria-label="Diagram full view">
+  <div class="diagram-toolbar">
+    <span class="diagram-title">Diagram — click-drag to pan · scroll to zoom · Esc to close</span>
+    <span class="diagram-controls">
+      <button type="button" id="diagram-zoom-out" class="mini" aria-label="Zoom out">−</button>
+      <span id="diagram-zoom-label" class="hint">100%</span>
+      <button type="button" id="diagram-zoom-in" class="mini" aria-label="Zoom in">+</button>
+      <button type="button" id="diagram-fit" class="mini">Fit</button>
+      <button type="button" id="diagram-actual" class="mini">100%</button>
+      <button type="button" id="diagram-close" class="mini danger" aria-label="Close diagram">✕ Close</button>
+    </span>
+  </div>
+  <div id="diagram-viewport" class="diagram-viewport"><div id="diagram-stage"></div></div>
+</div>
+
 <script src="/app.js"></script>
 </body>
 </html>

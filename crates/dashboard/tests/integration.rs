@@ -1751,3 +1751,45 @@ async fn custom_scenario_creation_resolves_and_runs() {
     let led: serde_json::Value = c.get(format!("http://{addr}/api/experiments?kind=scenario_create")).send().await.unwrap().json().await.unwrap();
     assert!(led["total_filtered"].as_u64().unwrap() >= 1);
 }
+
+#[tokio::test]
+async fn swarm_showcase_randomized_trials_report_and_ledger() {
+    let (addr, c) = spawn_server().await;
+    let body = serde_json::json!({"seed": 42, "replicates": 2, "swarm": 20, "ticks": 20});
+    let r1: serde_json::Value = c
+        .post(format!("http://{addr}/api/swarm/showcase"))
+        .json(&body).send().await.unwrap().json().await.unwrap();
+    let scenarios = r1["scenarios"].as_array().unwrap();
+    assert_eq!(scenarios.len(), 4, "{r1}");
+    for sc in scenarios {
+        assert_eq!(sc["trajectories"].as_array().unwrap().len(), 2);
+        let rate = sc["summary"]["detection_rate"].as_f64().unwrap();
+        assert!((0.0..=1.0).contains(&rate));
+        assert!(sc["summary"]["early10_rate"].is_number());
+        assert!(sc["diagram"].as_str().unwrap().contains("flowchart"));
+        assert!(!sc["early_detection"].as_str().unwrap().is_empty());
+    }
+    let report = r1["report_md"].as_str().expect("showcase report_md");
+    for title in ["Corporate-card purchase agent", "Trading desk fleet", "Medical / clinical agent", "E-commerce helpdesk agents"] {
+        assert!(report.contains(title), "report missing {title}");
+    }
+    assert!(report.contains("```mermaid"));
+    assert!(report.contains(&r1["experiment_run_id"].as_str().unwrap()));
+
+    // Deterministic: same master seed reproduces identical aggregates.
+    let r2: serde_json::Value = c
+        .post(format!("http://{addr}/api/swarm/showcase"))
+        .json(&body).send().await.unwrap().json().await.unwrap();
+    for (a, b) in r1["scenarios"].as_array().unwrap().iter().zip(r2["scenarios"].as_array().unwrap()) {
+        assert_eq!(a["summary"]["detection_rate"], b["summary"]["detection_rate"], "seed must reproduce {}", a["id"]);
+        assert_eq!(a["summary"]["early10_rate"], b["summary"]["early10_rate"]);
+    }
+
+    // Ledger: showcase parent with one child per scenario.
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/experiments?kind=swarm_showcase&limit=5")).send().await.unwrap().json().await.unwrap();
+    assert!(list["total_filtered"].as_u64().unwrap() >= 1);
+    let parent = r1["experiment_run_id"].as_str().unwrap();
+    let trace: serde_json::Value = c.get(format!("http://{addr}/api/experiments/{parent}")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(trace["children"].as_array().unwrap().len(), 4);
+    assert!(trace["children"].as_array().unwrap().iter().all(|ch| ch["kind"] == "swarm_scenario"));
+}

@@ -336,3 +336,23 @@ pattern's Mermaid diagram, create — the scenario persists in
 `user-scenarios.jsonl`, appears in Simulate/Playbook/Planner
 resolution (user scenarios resolve before the catalog), is
 ledger-recorded (`scenario_create`), and can be deleted from the UI.
+
+### Advanced swarm showcase (follow-up)
+
+Four production-shaped scenarios (corporate-card purchasing, trading
+desk, medical/clinical, e-commerce helpdesk — the last two are new
+registry presets) run as randomized rogue trials: detector thresholds
+0.5×–2× per replicate, shuffled archetype pools, jittered inject
+counts, all seeded from one master seed (`POST /api/swarm/showcase`,
+ledger parent `swarm_showcase` + per-scenario children). Each scenario
+ships a Mermaid architecture diagram (rogue paths + detector
+placement), an early-detection explanation grounded in its measured
+numbers (detection %, early ≤10/≤20-tick rates, MTTD median/p95,
+per-archetype breakdown), and animated trajectory playback in the
+Monitor tab with scrubbing, PNG frame export, a 1200×675 share card,
+in-browser WebM recording, and copy-ready X/LinkedIn texts. Offline
+artifacts (GIF + WebM per scenario, report.md, share-texts.md) are
+committed under `examples/swarm-showcase/`, regenerable via
+`generate_artifacts.py` (Pillow frames; GStreamer encodes VP9/WebM —
+MP4 needs an H.264 encoder such as x264enc/nvh264enc, probed
+automatically).

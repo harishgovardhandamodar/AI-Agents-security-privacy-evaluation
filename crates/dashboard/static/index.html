@@ -308,6 +308,24 @@
   <!-- MONITOR -->
   <section id="tab-monitor" class="tab">
     <div class="card">
+      <p class="eyebrow">Advanced sims · swarm showcase</p>
+      <h2>Four production swarms, randomized rogue trials</h2>
+      <p class="hint">Corporate-card purchasing, trading desk, medical/clinical, and e-commerce helpdesk swarms — each run over randomized replicates (detector thresholds 0.5×–2×, shuffled rogue archetypes, jittered inject counts; same master seed = same trials). Watch compromised/detected trajectories unfold, scrub the ticks, and export the animation, a share card, or the full explainable report.</p>
+      <div class="formgrid">
+        <label>master seed <input id="showcase-seed" type="number" value="42"></label>
+        <label>replicates / scenario <input id="showcase-reps" type="number" value="8" min="1" max="16"></label>
+        <label>swarm <input id="showcase-swarm" type="number" value="60"></label>
+        <label>ticks <input id="showcase-ticks" type="number" value="80"></label>
+      </div>
+      <div class="row">
+        <button id="showcase-run">Run randomized showcase</button>
+        <button id="showcase-dl-md" disabled>Download report.md</button>
+        <span id="showcase-msg" class="msg"></span>
+      </div>
+      <div id="showcase-out"><p class="hint">No showcase run yet — run it to generate per-scenario rogue-detection trials with early-detection analysis.</p></div>
+    </div>
+
+    <div class="card">
       <h2>Live swarm monitoring (simulated ticks over SSE)</h2>
       <div class="formgrid">
         <label>agent <select id="mon-agent"></select></label>

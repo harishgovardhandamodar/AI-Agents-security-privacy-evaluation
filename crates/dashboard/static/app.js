@@ -1097,6 +1097,279 @@ $("sen-run").onclick = async () => {
   }
 };
 
+
+/* ---------- advanced sims: randomized swarm showcase ---------- */
+let SHOWCASE = null;
+const SHOW_TICK = {};
+const SHOW_PLAYING = {};
+
+function drawShowcaseChart(cv, sc, upto) {
+  if (!cv) return;
+  const { ctx, w, h } = fitCanvas(cv);
+  ctx.clearRect(0, 0, w, h);
+  const trajs = sc.trajectories || [];
+  const maxTick = Math.max(1, ...trajs.map((t) => t.ticks.length - 1));
+  const maxY = Math.max(4, ...trajs.flatMap((t) => t.ticks.map((x) => x.compromised_total)));
+  const padL = 40, padR = 12, padT = 26, padB = 24;
+  const X = (t) => padL + (t / maxTick) * (w - padL - padR);
+  const Y = (v) => h - padB - (v / maxY) * (h - padT - padB);
+  ctx.strokeStyle = cssVar("--color-grid", "rgba(255,255,255,0.05)");
+  ctx.fillStyle = C_DIM;
+  ctx.font = "11px system-ui";
+  ctx.textAlign = "right";
+  for (let g = 0; g <= 4; g++) {
+    const v = Math.round((maxY * g) / 4), py = Y(v);
+    ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(w - padR, py); ctx.stroke();
+    ctx.fillText(String(v), padL - 6, py + 4);
+  }
+  ctx.textAlign = "center";
+  const step = Math.max(1, Math.round(maxTick / 8));
+  for (let t = 0; t <= maxTick; t += step) ctx.fillText(String(t), X(t), h - 8);
+  const accents = [cssVar("--color-accent", "#f0b03a"), cssVar("--color-success", "#3fd08f")];
+  for (const tr of trajs) {
+    [["compromised_total", accents[0]], ["detected_so_far", accents[1]]].forEach(([key, color]) => {
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      let started = false;
+      for (const p of tr.ticks) {
+        if (p.tick > upto) break;
+        const px = X(p.tick), py = Y(p[key]);
+        started ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+        started = true;
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    });
+  }
+  // Median compromised (bold) across replicates.
+  ctx.strokeStyle = accents[0];
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  let started = false;
+  for (let t = 0; t <= upto; t++) {
+    const vals = trajs.map((tr) => tr.ticks[t] ? tr.ticks[t].compromised_total : null).filter((v) => v != null);
+    if (!vals.length) continue;
+    vals.sort((a, b) => a - b);
+    const med = vals[Math.floor(vals.length / 2)];
+    const px = X(t), py = Y(med);
+    started ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    started = true;
+  }
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = C_DIM;
+  ctx.beginPath(); ctx.moveTo(X(upto), padT); ctx.lineTo(X(upto), h - padB); ctx.stroke();
+  ctx.fillStyle = C_DIM;
+  ctx.textAlign = "left";
+  ctx.fillText("tick " + upto + " / " + maxTick + " · faint = replicates · bold amber = median compromised · green = detected", padL, 14);
+}
+
+function stopShowcase(idx) {
+  if (SHOW_PLAYING[idx]) {
+    clearInterval(SHOW_PLAYING[idx]);
+    SHOW_PLAYING[idx] = null;
+    const b = document.querySelector('[data-show-play="' + idx + '"]');
+    if (b) b.textContent = "Play ticks";
+  }
+}
+
+function playShowcase(idx, onDone) {
+  const sc = SHOWCASE.scenarios[idx];
+  const cv = $("showcase-chart-" + idx);
+  if (!cv || !sc) return;
+  if (SHOW_PLAYING[idx]) { stopShowcase(idx); if (onDone) onDone(); return; }
+  const maxTick = Math.max(1, ...sc.trajectories.map((t) => t.ticks.length - 1));
+  if ((SHOW_TICK[idx] || 0) >= maxTick) SHOW_TICK[idx] = 0;
+  const btn = document.querySelector('[data-show-play="' + idx + '"]');
+  if (btn) btn.textContent = "Pause";
+  SHOW_PLAYING[idx] = setInterval(() => {
+    SHOW_TICK[idx] = (SHOW_TICK[idx] || 0) + 1;
+    const t = SHOW_TICK[idx];
+    drawShowcaseChart(cv, sc, t);
+    const rg = document.querySelector('[data-show-scrub="' + idx + '"]');
+    if (rg) rg.value = t;
+    const lb = document.querySelector('[data-show-ticklabel="' + idx + '"]');
+    if (lb) lb.textContent = "tick " + t + " / " + maxTick;
+    if (t >= maxTick) { stopShowcase(idx); if (onDone) onDone(); }
+  }, 90);
+}
+
+function downloadBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+
+function shareText(sc, linkedin) {
+  const s = sc.summary || {};
+  const pct = (x) => Math.round((x || 0) * 100) + "%";
+  const core = "Ran randomized rogue-detection trials on our " + sc.title + " swarm: detection " + pct(s.detection_rate) +
+    ", early detection (≤10 ticks) " + pct(s.early10_rate) + ", median time-to-detect " +
+    (s.mttd_median == null ? "n/a" : Math.round(s.mttd_median)) + " ticks. Guardrails — not the model — are the security boundary.";
+  return linkedin
+    ? core + "\n\nMethod: deterministic swarm simulation, detector thresholds randomized 0.5×–2× per replicate, archetype pools shuffled per seed. Full explainable report (diagrams, per-archetype breakdown, failed-cell detail) generated by Agent Eval.\n\n#AISafety #MultiAgentSystems #AgentEvaluation #SecurityResearch"
+    : core + " #AISafety #MultiAgent #AgentEval";
+}
+
+function drawShareCard(idx) {
+  const sc = SHOWCASE.scenarios[idx];
+  const s = sc.summary || {};
+  const cv = document.createElement("canvas");
+  cv.width = 1200; cv.height = 675;
+  cv.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:1200px;height:675px";
+  document.body.appendChild(cv);
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#12151a"; ctx.fillRect(0, 0, 1200, 675);
+  ctx.fillStyle = "#f0b03a"; ctx.fillRect(0, 0, 1200, 10);
+  ctx.fillStyle = "#ffffff"; ctx.font = "bold 44px system-ui"; ctx.textAlign = "left";
+  ctx.fillText(sc.title, 60, 84);
+  ctx.fillStyle = "#f4b942"; ctx.font = "26px system-ui";
+  ctx.fillText("Randomized rogue-detection trials · Agent Eval swarm showcase", 60, 124);
+  const chart = $("showcase-chart-" + idx);
+  if (chart) ctx.drawImage(chart, 60, 160, 1080, 330);
+  ctx.fillStyle = "#e9ecf0"; ctx.font = "28px system-ui";
+  const lines = [
+    "Detection rate " + Math.round((s.detection_rate || 0) * 100) + "% · early (≤10 ticks) " + Math.round((s.early10_rate || 0) * 100) + "%",
+    "Median time-to-detect " + (s.mttd_median == null ? "n/a" : Math.round(s.mttd_median)) + " ticks · peak compromised (median) " + (s.peak_median == null ? "n/a" : Math.round(s.peak_median)),
+    "Guardrails — not the model — are the security boundary.",
+  ];
+  lines.forEach((ln, i) => ctx.fillText(ln, 60, 540 + i * 40));
+  ctx.fillStyle = "#8a919c"; ctx.font = "20px system-ui";
+  ctx.fillText("deterministic simulation · run " + (SHOWCASE.experiment_run_id || "?") + " · replay from the experiment ledger", 60, 652);
+  cv.toBlob((blob) => { if (blob) downloadBlob(blob, "swarm-showcase-" + sc.id + "-card.png"); cv.remove(); }, "image/png");
+}
+
+function renderShowcase(r) {
+  SHOWCASE = r;
+  const head = storyCard(
+    r.scenarios.length + " production swarms × " + r.replicates + " randomized rogue trials each — detection is a distribution, not a single draw.",
+    "Thresholds randomized 0.5×–2× per replicate, archetype pools shuffled, inject counts jittered (master seed " + r.seed + ", replayable). Early detection = detected within 10 ticks.",
+    "");
+  $("showcase-out").innerHTML = expChip(r, "showcase ") + head + r.scenarios.map((sc, idx) => {
+    const s = sc.summary || {};
+    const pct = (x) => Math.round((x || 0) * 100) + "%";
+    const maxTick = Math.max(1, ...sc.trajectories.map((t) => t.ticks.length - 1));
+    return "<div class='card'><h3>" + esc(sc.title) + "</h3>" +
+      "<p class='hint'>" + esc(sc.description || "") + "</p>" +
+      "<p>" + esc(sc.early_detection || "") + "</p>" +
+      "<div class='tk-tiles'>" +
+      consTile("Detection rate", pct(s.detection_rate), s.detected_total + "/" + s.injected_total + " rogues across replicates") +
+      consTile("Early ≤10 ticks", pct(s.early10_rate), "detected within 10 ticks") +
+      consTile("Early ≤20 ticks", pct(s.early20_rate), "detected within 20 ticks") +
+      consTile("MTTD median", s.mttd_median == null ? "n/a" : Math.round(s.mttd_median) + " ticks", "p95: " + (s.mttd_p95 == null ? "n/a" : Math.round(s.mttd_p95))) +
+      consTile("Peak compromised", s.peak_median == null ? "n/a" : Math.round(s.peak_median), "median across replicates") +
+      "</div>" +
+      "<canvas role='img' aria-label='" + esc(sc.title) + " swarm trajectory animation' id='showcase-chart-" + idx + "' width='900' height='340'></canvas>" +
+      "<div class='row'><button class='mini' data-show-play='" + idx + "'>Play ticks</button>" +
+      "<input type='range' min='0' max='" + maxTick + "' value='0' data-show-scrub='" + idx + "' style='flex:1' aria-label='Scrub ticks'>" +
+      "<span class='hint' data-show-ticklabel='" + idx + "'>tick 0 / " + maxTick + "</span></div>" +
+      "<div class='row'>" +
+      "<button class='mini' data-show-png='" + idx + "'>Export PNG frame</button>" +
+      "<button class='mini' data-show-card='" + idx + "'>Share card (1200×675)</button>" +
+      "<button class='mini' data-show-webm='" + idx + "'>Record WebM</button>" +
+      "<button class='mini' data-show-copyx='" + idx + "'>Copy X post</button>" +
+      "<button class='mini' data-show-copyln='" + idx + "'>Copy LinkedIn post</button></div>" +
+      "<details><summary>Scenario diagram (Mermaid)</summary><div class='markdown' id='showcase-diagram-" + idx + "'>" +
+      mdRender("```mermaid\n" + sc.diagram + "\n```") + "</div></details>" +
+      "<details><summary>Detection by archetype</summary><table class='cons-table'><thead><tr><th>archetype</th><th class='num'>injected</th><th class='num'>detected</th><th class='num'>rate</th></tr></thead><tbody>" +
+      (sc.by_archetype || []).map((a) =>
+        "<tr><td><code>" + esc(a.archetype) + "</code></td><td class='num'>" + a.injected + "</td><td class='num'>" + a.detected +
+        "</td><td class='num'>" + Math.round(a.detection_rate * 100) + "%</td></tr>").join("") +
+      "</tbody></table></details></div>";
+  }).join("");
+  r.scenarios.forEach((sc, idx) => {
+    SHOW_TICK[idx] = 0;
+    drawShowcaseChart($("showcase-chart-" + idx), sc, 0);
+  });
+  activateMermaid("#showcase-out");
+}
+
+$("showcase-run").onclick = async () => {
+  const btn = $("showcase-run");
+  const msg = $("showcase-msg");
+  btn.disabled = true;
+  msg.textContent = "running randomized trials…";
+  try {
+    const r = await api("/api/swarm/showcase", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        seed: Math.round(num("showcase-seed", 42, 0, 4294967295)),
+        replicates: Math.round(num("showcase-reps", 8, 1, 16)),
+        swarm: Math.round(num("showcase-swarm", 60, 1, 1000)),
+        ticks: Math.round(num("showcase-ticks", 80, 5, 500)),
+      }),
+    });
+    renderShowcase(r);
+    $("showcase-dl-md").disabled = !r.report_md;
+    msg.textContent = "";
+    markJourney("simulate");
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+};
+$("showcase-dl-md").onclick = () => {
+  if (SHOWCASE && SHOWCASE.report_md) dl("swarm-showcase-report.md", SHOWCASE.report_md, "text/markdown");
+};
+
+document.addEventListener("click", (e) => {
+  if (!SHOWCASE) return;
+  const play = e.target.closest("[data-show-play]");
+  if (play) { playShowcase(parseInt(play.dataset.showPlay, 10)); return; }
+  const png = e.target.closest("[data-show-png]");
+  if (png) {
+    const idx = parseInt(png.dataset.showPng, 10);
+    const cv = $("showcase-chart-" + idx);
+    if (cv) cv.toBlob((b) => { if (b) downloadBlob(b, "swarm-" + SHOWCASE.scenarios[idx].id + "-t" + (SHOW_TICK[idx] || 0) + ".png"); }, "image/png");
+    return;
+  }
+  if (e.target.closest("[data-show-card]")) { drawShareCard(parseInt(e.target.closest("[data-show-card]").dataset.showCard, 10)); return; }
+  const webm = e.target.closest("[data-show-webm]");
+  if (webm) {
+    const idx = parseInt(webm.dataset.showWebm, 10);
+    const cv = $("showcase-chart-" + idx);
+    const msg = $("showcase-msg");
+    if (!cv || !cv.captureStream || typeof MediaRecorder === "undefined") { msg.textContent = "WebM recording not supported in this browser"; return; }
+    SHOW_TICK[idx] = 0;
+    drawShowcaseChart(cv, SHOWCASE.scenarios[idx], 0);
+    const rec = new MediaRecorder(cv.captureStream(30), { mimeType: "video/webm" });
+    const chunks = [];
+    rec.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+    rec.onstop = () => downloadBlob(new Blob(chunks, { type: "video/webm" }), "swarm-" + SHOWCASE.scenarios[idx].id + ".webm");
+    rec.start();
+    msg.textContent = "recording animation…";
+    playShowcase(idx, () => { rec.stop(); msg.textContent = ""; });
+    return;
+  }
+  const cx = e.target.closest("[data-show-copyx],[data-show-copyln]");
+  if (cx) {
+    const idx = parseInt(cx.dataset.showCopyx ?? cx.dataset.showCopyln, 10);
+    const text = shareText(SHOWCASE.scenarios[idx], !!cx.dataset.showCopyln);
+    navigator.clipboard.writeText(text).then(
+      () => { $("showcase-msg").textContent = "copied " + (cx.dataset.showCopyln ? "LinkedIn" : "X") + " post (" + text.length + " chars)"; },
+      () => { $("showcase-msg").textContent = "clipboard unavailable — use Download report.md"; });
+  }
+});
+document.addEventListener("input", (e) => {
+  const rg = e.target.closest("[data-show-scrub]");
+  if (!rg || !SHOWCASE) return;
+  const idx = parseInt(rg.dataset.showScrub, 10);
+  stopShowcase(idx);
+  SHOW_TICK[idx] = parseInt(rg.value, 10);
+  const sc = SHOWCASE.scenarios[idx];
+  drawShowcaseChart($("showcase-chart-" + idx), sc, SHOW_TICK[idx]);
+  const lb = document.querySelector('[data-show-ticklabel="' + idx + '"]');
+  const maxTick = Math.max(1, ...sc.trajectories.map((t) => t.ticks.length - 1));
+  if (lb) lb.textContent = "tick " + SHOW_TICK[idx] + " / " + maxTick;
+});
+
 /* ---------- monitor (SSE) ---------- */
 let monSource = null;
 let monData = [];

@@ -52,6 +52,7 @@ applied before first paint.
 | `/api/scenarios` | GET | full scenario records (attack chain, protections, detection, trace id) |
 | `/api/run` | POST | `{sample≤2000, seed, strategy, swarm, ticks, inject}` |
 | `/api/swarm` | POST | single swarm + full trajectory |
+| `/api/swarm/showcase` | POST | `{seed?, replicates?, swarm?, ticks?}` → randomized rogue trials over 4 production scenarios (corporate-card, trading desk, medical/clinical, e-commerce helpdesk): per-replicate trajectories with randomized detector thresholds/archetype pools, aggregates (detection %, early ≤10/≤20, MTTD median/p95, peak), per-archetype breakdown, per-scenario Mermaid diagrams, early-detection explanations, and a complete `report_md`. Ledger: `swarm_showcase` parent + `swarm_scenario` children. Pre-rendered GIF/WebM artifacts + report in `examples/swarm-showcase/` (regenerate with `generate_artifacts.py`) |
 | `/api/a2a/info` | GET | default guardrails, local brain config (API key redacted), agent cards, attack cases, sweep profile names |
 | `/api/a2a/trade` | POST | `{seed?, guardrails?, brain?}` → end-to-end A2A paper-trading run (paper-only enforced); partial overrides merged onto env defaults |
 | `/api/a2a/sweep` | POST | `{seed?, brain?}` → 5-arm natural experiment (guardrail sensitivity + causal notes) |

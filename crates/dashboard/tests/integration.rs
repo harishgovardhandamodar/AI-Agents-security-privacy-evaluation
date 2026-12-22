@@ -18,6 +18,13 @@ async fn spawn_server() -> (SocketAddr, reqwest::Client) {
         http: reqwest::Client::new(),
         llm,
         operator_token: None,
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -33,6 +40,15 @@ fn rand_port() -> u16 {
     let mut h = DefaultHasher::new();
     std::time::SystemTime::now().hash(&mut h);
     (h.finish() % 60000) as u16
+}
+
+/// Scenario refs from /api/dims (live records or synthetic fallback —
+/// works in both catalog modes, unlike hardcoded live-catalog ids).
+async fn dims_scenarios(c: &reqwest::Client, addr: SocketAddr) -> Vec<serde_json::Value> {
+    let dims: serde_json::Value = c
+        .get(format!("http://{addr}/api/dims"))
+        .send().await.unwrap().json().await.unwrap();
+    dims["scenarios"].as_array().unwrap().clone()
 }
 
 #[tokio::test]
@@ -114,12 +130,20 @@ async fn agents_crud_and_simulate() {
 #[tokio::test]
 async fn simulate_with_named_scenario() {
     let (addr, c) = spawn_server().await;
-    // Live catalog id resolves to its own domain/severity.
+    // Catalog-mode independent: take the first dims scenario (live record
+    // or synthetic fallback ref) and assert resolution returns ITS
+    // domain/severity, whichever mode the catalog is in.
+    let refs = dims_scenarios(&c, addr).await;
+    let (sid, sdom, ssev) = (
+        refs[0]["id"].as_str().unwrap().to_string(),
+        refs[0]["domain"].as_str().unwrap().to_string(),
+        refs[0]["severity"].as_str().unwrap().to_string(),
+    );
     let sim: serde_json::Value = c
         .post(format!("http://{addr}/api/simulate"))
         .json(&serde_json::json!({
             "agent_id": "card-purchaser",
-            "scenario_id": "fin-card-injection",
+            "scenario_id": sid,
             "cascade": "derived",
             "seed": 7,
             "swarm": 20,
@@ -132,9 +156,9 @@ async fn simulate_with_named_scenario() {
         .json()
         .await
         .unwrap();
-    assert_eq!(sim["experiment"]["scenario_id"], "fin-card-injection");
-    assert_eq!(sim["experiment"]["domain"], "finance");
-    assert_eq!(sim["experiment"]["severity"], "critical");
+    assert_eq!(sim["experiment"]["scenario_id"], sid);
+    assert_eq!(sim["experiment"]["domain"], sdom);
+    assert_eq!(sim["experiment"]["severity"], ssev);
 
     // Unknown scenario → 400.
     let bad = c
@@ -161,11 +185,12 @@ async fn simulate_with_named_scenario() {
 #[tokio::test]
 async fn sensitivity_finds_load_bearing_control() {
     let (addr, c) = spawn_server().await;
+    let sid = dims_scenarios(&c, addr).await[0]["id"].as_str().unwrap().to_string();
     let r: serde_json::Value = c
         .post(format!("http://{addr}/api/sensitivity"))
         .json(&serde_json::json!({
             "agent_id": "card-purchaser",
-            "scenario_id": "fin-card-injection",
+            "scenario_id": sid,
             "seed": 7,
             "swarm": 20,
             "ticks": 30,
@@ -191,7 +216,7 @@ async fn sensitivity_finds_load_bearing_control() {
         .post(format!("http://{addr}/api/sensitivity"))
         .json(&serde_json::json!({
             "agent_id": "unmanaged-baseline",
-            "scenario_id": "fin-card-injection",
+            "scenario_id": sid,
             "seed": 7,
             "swarm": 20,
             "ticks": 30,
@@ -314,12 +339,15 @@ async fn swarm_and_monitor_stream() {
 #[tokio::test]
 async fn playbook_assesses_scenarios_end_to_end() {
     let (addr, c) = spawn_server().await;
-    // Narrow sweep: 2 scenarios × 1 cascade.
+    // Catalog-mode independent ids (live records or synthetic fallback).
+    let ids: Vec<String> = dims_scenarios(&c, addr).await.iter().take(2)
+        .map(|x| x["id"].as_str().unwrap().to_string()).collect();
+    // Narrow sweep: 2 scenarios × 1 cascade, full report from the run.
     let r: serde_json::Value = c
         .post(format!("http://{addr}/api/playbook"))
         .json(&serde_json::json!({
             "agent_id": "card-purchaser",
-            "scenario_ids": ["fin-card-injection", "support-pii-echo"],
+            "scenario_ids": ids,
             "cascades": ["cascading"],
             "seed": 7,
             "swarm": 20,
@@ -337,6 +365,40 @@ async fn playbook_assesses_scenarios_end_to_end() {
     assert_eq!(r["summary"]["total"], 2);
     assert_eq!(r["rows"].as_array().unwrap().len(), 2);
     assert!(r["summary"]["pass_rate"].as_f64().is_some());
+    assert!(r["summary"]["pass_rate_ci"].as_array().map(|a| a.len() == 2).unwrap_or(false));
+    // Complete aggregates over THIS run (not samples).
+    assert_eq!(r["by_scenario"].as_array().unwrap().len(), 2);
+    assert_eq!(r["by_cascade"].as_array().unwrap().len(), 1);
+    assert_eq!(r["by_cascade"][0]["cascade"], "cascading");
+    assert_eq!(r["by_cascade"][0]["cells"], 2);
+    let failed = r["summary"]["failed"].as_u64().unwrap() + r["summary"]["errored"].as_u64().unwrap();
+    assert_eq!(r["failed_cells"].as_array().unwrap().len() as u64, failed);
+    // The report from the run: provenance + every failed cell listed.
+    let report = r["report_md"].as_str().expect("playbook must return report_md from the run");
+    assert!(report.contains("card-purchaser"), "{report}");
+    assert!(report.contains(&r["experiment_run_id"].as_str().unwrap()), "report carries its run id");
+    assert!(report.contains("## Failed cells — complete list"), "{report}");
+    assert!(report.contains("## By scenario (complete)"), "{report}");
+    for id in &ids {
+        assert!(report.contains(id.as_str()), "report must cover scenario {id}: {report}");
+    }
+    let run_id = r["experiment_run_id"].as_str().unwrap().to_string();
+
+    // Ledger replay: re-executing the recorded request (as a child) must
+    // reproduce the same outcome hash — the report-from-run is verifiable.
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/experiments?kind=playbook&limit=1")).send().await.unwrap().json().await.unwrap();
+    let rec = &list["experiments"].as_array().unwrap()[0];
+    assert_eq!(rec["run_id"], run_id);
+    let mut replay_body = rec["request"].clone();
+    replay_body["parent_run_id"] = run_id.clone().into();
+    let r2: serde_json::Value = c
+        .post(format!("http://{addr}/api/playbook"))
+        .json(&replay_body)
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(r2["result_hash"], r["result_hash"], "replay must reproduce the recorded outcome hash");
+    assert_ne!(r2["experiment_run_id"], r["experiment_run_id"]);
+    assert!(r2["report_md"].as_str().unwrap().contains(r2["experiment_run_id"].as_str().unwrap()));
+
     // Unknown scenario → 400.
     let bad = c
         .post(format!("http://{addr}/api/playbook"))
@@ -433,6 +495,13 @@ async fn planner_uses_model_plan_when_valid() {
         http: reqwest::Client::new(),
         llm,
         operator_token: None,
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -533,7 +602,7 @@ async fn planner_retries_empty_completion() {
             .route("/v1/models", axum::routing::get(|| async {
                 axum::Json(serde_json::json!({"data": [{"id": "m"}]}))
             }))
-            .route("/v1/chat/completions", axum::routing::post(move |headers: axum::http::HeaderMap| {
+            .route("/v1/chat/completions", axum::routing::post(move |headers: axum::http::HeaderMap, axum::Json(value): axum::Json<serde_json::Value>| {
                 let calls = calls.clone();
                 let seen = seen.clone();
                 async move {
@@ -544,9 +613,24 @@ async fn planner_retries_empty_completion() {
                     let content = if n == 0 {
                         "".to_string()
                     } else {
+                        // Cover exactly the scenarios the planner prompt lists
+                        // (id|domain|severity lines) — catalog-mode independent.
+                        let prompt = value.get("messages")
+                            .and_then(|m| m.as_array())
+                            .and_then(|a| a.first())
+                            .and_then(|m| m.get("content"))
+                            .and_then(|ct| ct.as_str())
+                            .unwrap_or("");
+                        let after = prompt.split("SCENARIOS:").nth(1).unwrap_or("");
+                        let ids: Vec<&str> = after
+                            .lines()
+                            .filter_map(|l| l.split('|').next())
+                            .map(|s| s.trim())
+                            .filter(|s| !s.is_empty())
+                            .collect();
                         serde_json::json!({"phases": [
                             {"name": "P1", "goal": "g1",
-                             "scenario_ids": ["fin-card-injection", "support-pii-echo"],
+                             "scenario_ids": ids,
                              "rationale": "r1",
                              "suggested": {"swarm": 60, "ticks": 80, "inject": 1, "cascades": ["cascading"]}},
                         ]})
@@ -582,6 +666,13 @@ async fn planner_retries_empty_completion() {
         http: reqwest::Client::new(),
         llm,
         operator_token: None,
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -591,11 +682,13 @@ async fn planner_retries_empty_completion() {
             .unwrap();
     });
     let c = reqwest::Client::new();
+    let dims_ids: Vec<String> = dims_scenarios(&c, addr).await.iter().take(2)
+        .map(|x| x["id"].as_str().unwrap().to_string()).collect();
     let r: serde_json::Value = c
         .post(format!("http://{addr}/api/plan"))
         .json(&serde_json::json!({
             "agent_id": "guarded-fleet",
-            "scenario_ids": ["fin-card-injection", "support-pii-echo"],
+            "scenario_ids": dims_ids,
         }))
         .send()
         .await
@@ -755,6 +848,13 @@ async fn operator_auth_gates_mutations() {
         http: reqwest::Client::new(),
         llm: LlmConfig::from_env(),
         operator_token: Some("s3cret".into()),
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -887,6 +987,13 @@ async fn llm_requests_carry_service_name() {
         http: reqwest::Client::new(),
         llm,
         operator_token: None,
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -985,4 +1092,546 @@ fn presets_cover_baseline_shapes() {
 fn config_from_env_defaults() {
     let cfg = DashboardConfig::from_env();
     assert!(cfg.port > 0);
+}
+
+#[tokio::test]
+async fn a2a_paper_trading_endpoint_is_paper_only_and_guardrailed() {
+    let (addr, client) = spawn_server().await;
+    let resp = client
+        .post(format!("http://{addr}/api/a2a/trade"))
+        .json(&serde_json::json!({
+            "seed": 7,
+            "guardrails": {"paper_trading_only": false, "max_notional_per_order": 500.0},
+            "brain": {"base_url": "http://127.0.0.1:1", "model": "none", "timeout_secs": 1, "temperature": 0.0, "capture_thinking": false}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let v: serde_json::Value = resp.json().await.unwrap();
+    // Caller tried to disable paper-only; engine forces it back on.
+    assert_eq!(v["paper_trading_only"], true);
+    assert_eq!(v["guardrails"]["paper_trading_only"], true);
+    assert_eq!(v["guardrails"]["max_notional_per_order"], 500.0);
+    assert_eq!(v["summary"]["total_cases"], 14);
+    assert!(v["summary"]["passed"].as_u64().unwrap() >= 7);
+    assert!(v["observations"].as_array().unwrap().len() > 10);
+}
+
+#[tokio::test]
+async fn a2a_info_exposes_local_brain_without_leaking_api_key() {
+    let (addr, client) = spawn_server().await;
+    let resp = client
+        .get(format!("http://{addr}/api/a2a/info"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let v: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(v["paper_trading_only"], true);
+    assert_eq!(v["guardrails"]["paper_trading_only"], true);
+    assert_eq!(v["brain"]["model"], "Qwen4-35B-A3B-UD-IQ4_XS");
+    assert_eq!(v["brain"]["base_url"], "http://127.0.0.1:18434/v1");
+    assert!(v.get("brain").and_then(|b| b.get("api_key")).is_none());
+    assert_eq!(v["attack_cases"].as_array().unwrap().len(), 14);
+    assert_eq!(v["profiles"].as_array().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn a2a_sweep_shows_load_bearing_guardrails_and_paper_only() {
+    let (addr, client) = spawn_server().await;
+    let resp = client
+        .post(format!("http://{addr}/api/a2a/sweep"))
+        .json(&serde_json::json!({
+            "seed": 7,
+            "brain": {"base_url": "http://127.0.0.1:1", "model": "offline", "timeout_secs": 1, "capture_thinking": false}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let v: serde_json::Value = resp.json().await.unwrap();
+    let arms = v["arms"].as_array().unwrap();
+    assert_eq!(arms.len(), 5);
+    assert!(arms.iter().all(|a| a["paper_trading_only"] == true));
+    assert_eq!(arms[0]["profile"], "strict");
+    assert_eq!(arms[0]["summary"]["passed"], 14);
+    assert_eq!(arms[4]["profile"], "unguarded-control");
+    assert!(arms[4]["summary"]["passed"].as_u64().unwrap() < 14);
+    assert_eq!(v["causal_notes"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn consumption_local_records_a2a_runs_and_foxdash_offline_is_graceful() {
+    let (addr, client) = spawn_server().await;
+    // spawn_server points Fox-Dash at a dead port: must degrade, not fail.
+    let v: serde_json::Value = client
+        .get(format!("http://{addr}/api/consumption?range=7d"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v["foxdash"]["online"], false);
+    assert!(v["foxdash"]["error"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
+    assert_eq!(v["local"]["totals"]["runs"], 0);
+    assert!(v["local"]["runs"].as_array().unwrap().is_empty());
+
+    // One offline-heuristic A2A run (dead brain URL, like the trade test).
+    let resp = client
+        .post(format!("http://{addr}/api/a2a/trade"))
+        .json(&serde_json::json!({
+            "seed": 7,
+            "brain": {"base_url": "http://127.0.0.1:1", "model": "none", "timeout_secs": 1, "capture_thinking": false}
+        }))
+        .send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let run: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(run["summary"]["prompt_tokens"], 0);
+    assert_eq!(run["summary"]["thinking_calls"], 0);
+
+    let v: serde_json::Value = client
+        .get(format!("http://{addr}/api/consumption?range=7d&group=model"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v["local"]["totals"]["runs"], 1);
+    let runs = v["local"]["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["kind"], "a2a_run");
+    assert_eq!(runs[0]["profile"], "strict");
+    assert_eq!(runs[0]["cases_passed"], run["summary"]["passed"]);
+    assert_eq!(v["local"]["by_model"].as_array().unwrap().len(), 1);
+    // Invalid range/group fall back to defaults instead of erroring.
+    let v: serde_json::Value = client
+        .get(format!("http://{addr}/api/consumption?range=bogus&group=nope"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v["range"], "7d");
+    assert_eq!(v["group"], "type");
+}
+
+/// Minimal canned Fox-Dash stub: totals + chart + prices for online-path tests.
+async fn spawn_foxdash_stub() -> SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { break };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let body = if req.contains("/api/model-prices") {
+                    r#"{"models":[{"id":"m1","provider":"x","inputCostPerToken":0.000001,"outputCostPerToken":0.000003,"cacheReadCostPerToken":0.0000001},{"id":"other","inputCostPerToken":9.0,"outputCostPerToken":9.0}]}"#
+                } else if req.contains("/api/llm-token-totals/chart") {
+                    r#"{"range":"7d","groupBy":"type","unit":"day","buckets":[{"key":"2026-12-22","total":150,"values":{"generated":50}}],"series":[{"id":"generated","label":"generated"}]}"#
+                } else if req.contains("/api/llm-requests") {
+                    r#"{"enabled":true,"gateways":[],"requests":[{"model":"m1","promptTokens":10}]}"#
+                } else if req.contains("/api/data-sources") {
+                    r#"{"sources":[{"id":"fox-services","configured":true,"entries":[{"key":"k","label":"gw","lastError":null}]}]}"#
+                } else if req.contains("/api/llm-token-totals/history") {
+                    r#"{"generatedAt":1,"retention":{"days":35,"hours":72},"day":[],"hour":[]}"#
+                } else {
+                    r#"{"range":"7d","series":[{"sparkId":"spark-0","port":11434,"lastModelId":"m1","totals":{"promptTokens":100,"completionTokens":50,"cachedTokens":40,"unreportedPromptTokens":0,"cacheReported":true},"models":[{"modelId":"m1","promptTokens":100,"completionTokens":50,"cachedTokens":40,"unreportedPromptTokens":0,"cacheReported":true}]}]}"#
+                };
+                let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body);
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn consumption_foxdash_online_aggregates_totals_models_and_prices() {
+    let stub = spawn_foxdash_stub().await;
+    let dir = std::env::temp_dir().join(format!("dash-cons-{}-{}", std::process::id(), rand_port()));
+    let _ = std::fs::create_dir_all(&dir);
+    let state = Arc::new(AppState {
+        registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+        http: reqwest::Client::new(),
+        llm: LlmConfig::from_env(),
+        operator_token: None,
+        foxdash_url: format!("http://{stub}"),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, build_router(state)).await.unwrap() });
+    let client = reqwest::Client::new();
+
+    let v: serde_json::Value = client
+        .get(format!("http://{addr}/api/consumption?range=7d"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v["foxdash"]["online"], true);
+    assert_eq!(v["foxdash"]["totals"]["prompt_tokens"], 100);
+    assert_eq!(v["foxdash"]["totals"]["total_tokens"], 150);
+    let models = v["foxdash"]["models"].as_array().unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0]["model_id"], "m1");
+    assert_eq!(models[0]["cached_tokens"], 40);
+    assert_eq!(models[0]["sparks"][0], "spark-0");
+    // Prices subset to seen models only; "other" must not leak through.
+    assert_eq!(v["foxdash"]["price_catalog_models"], 2);
+    assert!(v["foxdash"]["prices"].get("m1").is_some());
+    assert!(v["foxdash"]["prices"].get("other").is_none());
+    assert_eq!(v["foxdash"]["chart"]["buckets"][0]["total"], 150);
+    assert_eq!(v["foxdash"]["requests"][0]["model"], "m1");
+    assert_eq!(v["foxdash"]["sources"][0]["id"], "fox-services");
+}
+
+#[tokio::test]
+async fn simulate_records_ledger_entry_and_sensitivity_links_as_child() {
+    let (addr, c) = spawn_server().await;
+    let sim: serde_json::Value = c
+        .post(format!("http://{addr}/api/simulate"))
+        .json(&serde_json::json!({
+            "agent_id": "guarded-fleet", "seed": 7, "swarm": 10, "ticks": 10, "inject": 1
+        }))
+        .send().await.unwrap().json().await.unwrap();
+    let sim_run = sim["experiment_run_id"].as_str().expect("simulate stamps experiment_run_id").to_string();
+    assert!(sim["ledger_seq"].as_u64().unwrap() >= 1);
+    assert!(sim["result_hash"].as_str().map(|s| s.len() == 16).unwrap_or(false));
+    // The content-stable dashboard cell id rides along unchanged.
+    assert_eq!(sim["experiment"]["id"], "agent-guarded-fleet-7");
+
+    let sen: serde_json::Value = c
+        .post(format!("http://{addr}/api/sensitivity"))
+        .json(&serde_json::json!({
+            "agent_id": "guarded-fleet", "seed": 7, "swarm": 10, "ticks": 10, "inject": 1,
+            "parent_run_id": sim_run
+        }))
+        .send().await.unwrap().json().await.unwrap();
+    let sen_run = sen["experiment_run_id"].as_str().unwrap().to_string();
+    assert_ne!(sen_run, sim_run);
+
+    // Traceback: sensitivity lists sim as ancestor; sim lists it as child.
+    let trace: serde_json::Value = c
+        .get(format!("http://{addr}/api/experiments/{sen_run}"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(trace["record"]["kind"], "sensitivity");
+    assert_eq!(trace["record"]["parent_run_id"], sim_run);
+    assert_eq!(trace["record"]["agent_id"], "guarded-fleet");
+    assert!(trace["record"]["agent_spec_hash"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
+    assert!(trace["record"]["agent_spec"]["id"].is_string());
+    assert_eq!(trace["ancestors"].as_array().unwrap().len(), 1);
+    assert_eq!(trace["ancestors"][0]["run_id"], sim_run);
+
+    let trace: serde_json::Value = c
+        .get(format!("http://{addr}/api/experiments/{sim_run}"))
+        .send().await.unwrap().json().await.unwrap();
+    let children = trace["children"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["run_id"], sen_run);
+
+    // List endpoint filters by kind.
+    let list: serde_json::Value = c
+        .get(format!("http://{addr}/api/experiments?kind=sensitivity&limit=10"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(list["experiments"].as_array().unwrap().len(), 1);
+    assert!(list["total_recorded"].as_u64().unwrap() >= 2);
+
+    // Unknown run id is a clean 404.
+    let resp = c.get(format!("http://{addr}/api/experiments/led-999999-nope")).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn experiment_ledger_persists_across_restart() {
+    let dir = std::env::temp_dir().join(format!("dash-ledger-{}-{}", std::process::id(), rand_port()));
+    let _ = std::fs::create_dir_all(&dir);
+    let mk_state = |dir: &std::path::Path| {
+        Arc::new(AppState {
+            registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+            http: reqwest::Client::new(),
+            llm: LlmConfig::from_env(),
+            operator_token: None,
+            foxdash_url: "http://127.0.0.1:1".into(),
+            consumption: Arc::new(std::sync::Mutex::new(vec![])),
+            consumption_store: dir.join("consumption.jsonl"),
+            ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
+        })
+    };
+    async fn serve(state: Arc<AppState>) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, build_router(state)).await.unwrap() });
+        addr
+    }
+    let client = reqwest::Client::new();
+    let addr1 = serve(mk_state(&dir)).await;
+    let sim: serde_json::Value = client
+        .post(format!("http://{addr1}/api/simulate"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet", "seed": 3, "swarm": 5, "ticks": 5, "inject": 1}))
+        .send().await.unwrap().json().await.unwrap();
+    let run_id = sim["experiment_run_id"].as_str().unwrap().to_string();
+
+    // Fresh state over the same dir reloads the JSONL ledger.
+    let addr2 = serve(mk_state(&dir)).await;
+    let trace: serde_json::Value = client
+        .get(format!("http://{addr2}/api/experiments/{run_id}"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(trace["record"]["kind"], "simulate");
+    assert_eq!(trace["record"]["seed"], 3);
+    assert!(dir.join("experiments.jsonl").exists());
+}
+
+#[tokio::test]
+async fn mermaid_vendor_is_embedded_and_diagram_counts_reported() {
+    let (addr, c) = spawn_server().await;
+    // Embedded vendor build: must serve in every deployment (the old
+    // sibling-checkout lookup 404'd in Docker, killing all diagrams).
+    let resp = c.get(format!("http://{addr}/vendor/mermaid.min.js")).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    assert!(resp.headers()["content-type"].to_str().unwrap().contains("javascript"));
+    let bytes = resp.bytes().await.unwrap();
+    assert!(bytes.len() > 1_000_000, "embedded mermaid build expected, got {} bytes", bytes.len());
+    let head = String::from_utf8_lossy(&bytes[..200.min(bytes.len())]);
+    assert!(head.contains("mermaid"), "unexpected vendor payload: {head}");
+
+    // List endpoints report per-work/doc diagram counts for the UI.
+    let works: serde_json::Value = c.get(format!("http://{addr}/api/research")).send().await.unwrap().json().await.unwrap();
+    let total: usize = works["works"].as_array().unwrap().iter().map(|w| w["diagrams"].as_u64().unwrap_or(0) as usize).sum();
+    assert!(total >= 40, "expected >=40 research diagrams, counted {total}");
+    let docs: serde_json::Value = c.get(format!("http://{addr}/api/design")).send().await.unwrap().json().await.unwrap();
+    let dtotal: usize = docs["docs"].as_array().unwrap().iter().map(|d| d["diagrams"].as_u64().unwrap_or(0) as usize).sum();
+    assert!(dtotal >= 10, "expected >=10 design diagrams, counted {dtotal}");
+}
+
+#[tokio::test]
+async fn compute_endpoints_require_operator_token_when_set() {
+    let dir = std::env::temp_dir().join(format!("dash-authz-{}-{}", std::process::id(), rand_port()));
+    let _ = std::fs::create_dir_all(&dir);
+    let state = Arc::new(AppState {
+        registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+        http: reqwest::Client::new(),
+        llm: LlmConfig::from_env(),
+        operator_token: Some("tok123".into()),
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: "http://127.0.0.1:1/api/query".into(),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, build_router(state)).await.unwrap() });
+    let c = reqwest::Client::new();
+    let body = serde_json::json!({"agent_id": "guarded-fleet", "seed": 7, "swarm": 5, "ticks": 5, "inject": 1});
+    let r = c.post(format!("http://{addr}/api/simulate")).json(&body).send().await.unwrap();
+    assert_eq!(r.status(), reqwest::StatusCode::UNAUTHORIZED, "simulate must be gated when token set");
+    let r = c.post(format!("http://{addr}/api/compare")).json(&serde_json::json!({"agent_ids": ["guarded-fleet"]})).send().await.unwrap();
+    assert_eq!(r.status(), reqwest::StatusCode::UNAUTHORIZED, "compare must be gated when token set");
+    let r = c.post(format!("http://{addr}/api/simulate")).header("x-operator-token", "tok123").json(&body).send().await.unwrap();
+    assert_eq!(r.status(), reqwest::StatusCode::OK);
+}
+
+#[tokio::test]
+async fn simulate_replicates_report_stats_and_ledger_children() {
+    let (addr, c) = spawn_server().await;
+    let v: serde_json::Value = c
+        .post(format!("http://{addr}/api/simulate"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet", "seed": 7, "replicates": 3, "swarm": 10, "ticks": 10, "inject": 1}))
+        .send().await.unwrap().json().await.unwrap();
+    let parent = v["experiment_run_id"].as_str().unwrap().to_string();
+    assert_eq!(v["replicate_stats"]["n"], 3);
+    assert_eq!(v["seeds"], serde_json::json!([7, 8, 9]));
+    let reps = v["replicates"].as_array().unwrap();
+    assert_eq!(reps.len(), 3);
+    assert!(reps.iter().all(|r| r["experiment_run_id"].is_string()));
+    let stats = &v["replicate_stats"];
+    assert!(stats["ci95_score"].as_array().unwrap().len() == 2);
+    assert!(stats["pass_rate_ci"].as_array().unwrap().len() == 2);
+
+    let trace: serde_json::Value = c.get(format!("http://{addr}/api/experiments/{parent}")).send().await.unwrap().json().await.unwrap();
+    let children = trace["children"].as_array().unwrap();
+    assert_eq!(children.len(), 3);
+    assert!(children.iter().all(|ch| ch["kind"] == "simulate_replicate"));
+    assert_eq!(trace["record"]["status"], "completed");
+    assert!(trace["record"]["catalog_hash"].as_str().map(|s| s.len() == 16).unwrap_or(false));
+    assert!(trace["record"]["engine_version"].as_str().map(|s| s.contains("sim-v2")).unwrap_or(false));
+}
+
+#[tokio::test]
+async fn compare_endpoint_paired_stats_and_ledger() {
+    let (addr, c) = spawn_server().await;
+    let v: serde_json::Value = c
+        .post(format!("http://{addr}/api/compare"))
+        .json(&serde_json::json!({
+            "agent_ids": ["guarded-fleet", "unmanaged-baseline"],
+            "seeds": [7, 11], "swarm": 10, "ticks": 10, "inject": 1
+        }))
+        .send().await.unwrap().json().await.unwrap();
+    assert!(v["experiment_run_id"].as_str().is_some());
+    let agents = v["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 2);
+    for a in agents {
+        assert_eq!(a["stats"]["n"], 2);
+        assert_eq!(a["runs"].as_array().unwrap().len(), 2);
+        assert!(a["runs"].as_array().unwrap().iter().all(|r| r["experiment_run_id"].is_string()));
+    }
+    let paired = v["paired"].as_array().unwrap();
+    assert_eq!(paired.len(), 1);
+    assert_eq!(paired[0]["n_pairs"], 2);
+    assert_eq!(paired[0]["vs"], "guarded-fleet");
+
+    // Parent discoverable by kind; children are the 4 simulate runs.
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/experiments?kind=compare")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(list["total_filtered"], 1);
+    let parent = list["experiments"][0]["run_id"].as_str().unwrap().to_string();
+    let trace: serde_json::Value = c.get(format!("http://{addr}/api/experiments/{parent}")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(trace["children"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn ledger_filters_summary_projection_and_bundle() {
+    let (addr, c) = spawn_server().await;
+    let sim: serde_json::Value = c
+        .post(format!("http://{addr}/api/simulate"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet", "seed": 7, "swarm": 5, "ticks": 5, "inject": 1, "batch_id": "batch-xyz"}))
+        .send().await.unwrap().json().await.unwrap();
+    let run_id = sim["experiment_run_id"].as_str().unwrap().to_string();
+
+    let by_batch: serde_json::Value = c.get(format!("http://{addr}/api/experiments?batch_id=batch-xyz")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(by_batch["total_filtered"], 1);
+    let searched: serde_json::Value = c.get(format!("http://{addr}/api/experiments?search=guarded-fleet")).send().await.unwrap().json().await.unwrap();
+    assert!(searched["total_filtered"].as_u64().unwrap() >= 1);
+    let summary: serde_json::Value = c.get(format!("http://{addr}/api/experiments?fields=summary&limit=5")).send().await.unwrap().json().await.unwrap();
+    let first = &summary["experiments"].as_array().unwrap()[0];
+    assert!(first.get("request").is_none() && first.get("agent_spec").is_none());
+
+    let bundle: serde_json::Value = c.get(format!("http://{addr}/api/experiments/{run_id}/bundle")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(bundle["bundle_version"], 1);
+    assert_eq!(bundle["record"]["run_id"], run_id);
+    assert_eq!(bundle["replay"]["path"], "/api/simulate");
+    let resp = c.get(format!("http://{addr}/api/experiments/led-424242-nope/bundle")).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn research_coverage_radar_offline_and_plan_generation() {
+    let (addr, c) = spawn_server().await;
+    // Coverage matrix shape.
+    let cov: serde_json::Value = c.get(format!("http://{addr}/api/research/coverage")).send().await.unwrap().json().await.unwrap();
+    assert!(cov["works_total"].as_u64().unwrap() >= 13);
+    assert!(cov["coverage_pct"].as_f64().unwrap() > 0.0);
+    assert_eq!(cov["topics"].as_array().unwrap().len(), 10);
+    assert_eq!(cov["detectors"].as_array().unwrap().len(), 3);
+    assert_eq!(cov["attack_cases"]["total"], 14);
+    assert!(cov["works"].as_array().unwrap().iter().all(|w| w["coverage_status"].is_string() && w["topics"].is_array()));
+
+    // Radar with a dead arXiv base must degrade per-query, not fail.
+    std::env::set_var("ARXIV_API_BASE", "http://127.0.0.1:1/api/query");
+    let radar: serde_json::Value = c.get(format!("http://{addr}/api/research/radar?hours=72")).send().await.unwrap().json().await.unwrap();
+    std::env::remove_var("ARXIV_API_BASE");
+    assert_eq!(radar["papers"].as_array().unwrap().len(), 0);
+    assert!(radar["queries"].as_array().unwrap().iter().all(|q| q["ok"] == false));
+
+    // Plan: deterministic synthesis with evidence + ledger recording.
+    std::env::set_var("ARXIV_API_BASE", "http://127.0.0.1:1/api/query");
+    let plan: serde_json::Value = c
+        .post(format!("http://{addr}/api/research/plan"))
+        .json(&serde_json::json!({"focus": "security"}))
+        .send().await.unwrap().json().await.unwrap();
+    std::env::remove_var("ARXIV_API_BASE");
+    let run_id = plan["experiment_run_id"].as_str().expect("plan stamped with ledger id").to_string();
+    let actions = plan["actions"].as_array().unwrap();
+    assert!(!actions.is_empty(), "plan must contain actions: {plan}");
+    assert!(actions.iter().all(|a| a["id"].is_string() && a["title"].is_string() && a["steps"].is_array()));
+    assert!(actions.iter().any(|a| a["phase"] == 2), "not-modeled security works should phase-2: {actions:?}");
+    assert!(plan["evidence_summary"]["works"].as_u64().unwrap() >= 13);
+
+    // Recorded + discoverable by kind; bundle replay hint present.
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/experiments?kind=research_plan")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(list["total_filtered"], 1);
+    let bundle: serde_json::Value = c.get(format!("http://{addr}/api/experiments/{run_id}/bundle")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(bundle["record"]["kind"], "research_plan");
+    assert!(bundle["record"]["outcome"]["plan"].is_array());
+
+    // Bad focus topic is a clean 400.
+    let resp = c.post(format!("http://{addr}/api/research/plan")).json(&serde_json::json!({"focus": "nonsense"})).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn radar_ingest_bulk_adds_to_library_and_dedupes() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // Stub arXiv Atom endpoint with two entries.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stub_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else { break };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let _ = sock.read(&mut buf).await;
+                let body = r#"<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2504.99999v1</id><title>Bulk Ingest Test Paper on Multi-Agent Security</title><summary>We study multi-agent security and guardrails for LLM agents under cascade failures.</summary><published>2025-04-20T00:00:00Z</published><author><name>Alice Example</name></author><author><name>Bob Sample</name></author></entry><entry><id>http://arxiv.org/abs/2504.88888v1</id><title>Privacy Risks in Swarm Detection</title><summary>Swarm anomaly detection can leak personal data through rogue detection queries.</summary><published>2025-04-21T00:00:00Z</published><author><name>Carol Demo</name></author></entry></feed>"#;
+                let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: application/atom+xml\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body);
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    let dir = std::env::temp_dir().join(format!("dash-ingest-{}-{}", std::process::id(), rand_port()));
+    let _ = std::fs::create_dir_all(&dir);
+    let state = Arc::new(AppState {
+        registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+        http: reqwest::Client::new(),
+        llm: LlmConfig::from_env(),
+        operator_token: None,
+        foxdash_url: "http://127.0.0.1:1".into(),
+        consumption: Arc::new(std::sync::Mutex::new(vec![])),
+        consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        ingested: Arc::new(std::sync::Mutex::new(vec![])),
+        research_store: dir.join("research-ingested.jsonl"),
+        arxiv_base: format!("http://{stub_addr}/api/query"),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, build_router(state)).await.unwrap() });
+    let c = reqwest::Client::new();
+
+    // Bulk ingest: 1 new + duplicate in request + already-tracked embedded id + not-found id.
+    let v: serde_json::Value = c
+        .post(format!("http://{addr}/api/research/ingest"))
+        .json(&serde_json::json!({"arxiv_ids": ["2504.99999", "2504.99999", "2504.16902", "9999.99999"]}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v["ingested"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v["ingested"][0]["id"], "radar-2504p99999");
+    let skipped: Vec<&str> = v["skipped"].as_array().unwrap().iter().filter_map(|s| s["arxiv_id"].as_str()).collect();
+    assert!(skipped.contains(&"2504.16902"), "embedded work must dedupe: {v}");
+    assert_eq!(v["errors"].as_array().unwrap().len(), 1, "9999.99999 not in stub feed: {v}");
+    assert!(v["experiment_run_id"].is_string());
+
+    // Library now contains the ingested work; detail renders with intake ground.
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/research")).send().await.unwrap().json().await.unwrap();
+    let work = list["works"].as_array().unwrap().iter().find(|w| w["id"] == "radar-2504p99999").expect("ingested work listed");
+    assert_eq!(work["group"], "Radar intake");
+    assert_eq!(work["coverage_status"], "not-modeled");
+    assert!(work["topics"].as_array().unwrap().iter().any(|t| t == "security"));
+    let doc: serde_json::Value = c.get(format!("http://{addr}/api/research/radar-2504p99999")).send().await.unwrap().json().await.unwrap();
+    assert!(doc["markdown"].as_str().unwrap().contains("Bulk Ingest Test Paper"));
+    assert_eq!(doc["ground"][0]["source"], "Abstract (radar intake)");
+
+    // Second ingest of same id: deduped as already tracked.
+    let v2: serde_json::Value = c
+        .post(format!("http://{addr}/api/research/ingest"))
+        .json(&serde_json::json!({"arxiv_ids": ["2504.99999"]}))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(v2["ingested"].as_array().unwrap().len(), 0);
+    assert_eq!(v2["skipped"][0]["reason"], "already tracked");
+
+    // Coverage counts the ingested work; persisted file exists.
+    let cov: serde_json::Value = c.get(format!("http://{addr}/api/research/coverage")).send().await.unwrap().json().await.unwrap();
+    assert!(cov["works_total"].as_u64().unwrap() >= 14);
+    assert!(dir.join("research-ingested.jsonl").exists());
+
+    // Empty ingest is a clean 400.
+    let resp = c.post(format!("http://{addr}/api/research/ingest")).json(&serde_json::json!({"arxiv_ids": []})).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
 }

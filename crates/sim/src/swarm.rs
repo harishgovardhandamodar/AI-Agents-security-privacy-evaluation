@@ -8,7 +8,9 @@
 
 use crate::experiment::{Experiment, SimOutcome, Verdict};
 use crate::rng::SeededRng;
-use agent_eval_core::{Detector, DetectorThresholds, EnforcementControl, RogueArchetype};
+use agent_eval_core::{
+    AgentTopology, Detector, DetectorThresholds, EnforcementControl, RogueArchetype,
+};
 
 #[derive(Debug, Clone)]
 pub struct SwarmInput {
@@ -30,17 +32,35 @@ pub struct SwarmRogueResult {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ArchetypeDetection {
+    pub archetype: RogueArchetype,
+    pub injected: usize,
+    pub detected: usize,
+    pub detection_rate: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SwarmOutcome {
     pub outcome: SimOutcome,
     pub rogues: Vec<SwarmRogueResult>,
     pub detected: usize,
     pub missed: usize,
     pub mean_time_to_detect: Option<f64>,
+    pub median_time_to_detect: Option<f64>,
+    pub p95_time_to_detect: Option<f64>,
+    /// Fraction of injected rogues never detected within the horizon
+    /// (right-censoring share; MTTD stats condition on detection).
+    pub censored_fraction: f64,
+    pub detection_by_archetype: Vec<ArchetypeDetection>,
+    /// Model-estimated false alarms over the run (benign agents x ticks x
+    /// per-detector FP rate, which grows as thresholds are lowered).
+    pub expected_false_alarms: f64,
+    /// detected / (detected + expected false alarms).
+    pub precision_estimate: f64,
     pub peak_compromised: usize,
 }
 
 const SPREAD_P: f64 = 0.03;
-const SPREAD_CAP: f64 = 0.15;
 const WARMUP_TICKS: u32 = 5;
 
 /// Per-tick detection probability for one rogue under this experiment.
@@ -91,6 +111,80 @@ fn response_ticks(exp: &Experiment) -> u32 {
     }
 }
 
+/// Adjacency list for a swarm of n agents under a topology shape.
+/// Deterministic given rng. Fanout control truncates each agent's degree
+/// to 4 (RG_FANOUT_CAP). Secondary infections inherit archetype and become
+/// detectable agents on this graph (no phantom counters).
+pub fn topology_graph(
+    topology: AgentTopology,
+    n: usize,
+    rng: &mut SeededRng,
+    fanout_cap: bool,
+) -> Vec<Vec<usize>> {
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    fn edge(adj: &mut Vec<Vec<usize>>, a: usize, b: usize) {
+        if a == b || a >= adj.len() || b >= adj.len() {
+            return;
+        }
+        if !adj[a].contains(&b) {
+            adj[a].push(b);
+        }
+        if !adj[b].contains(&a) {
+            adj[b].push(a);
+        }
+    }
+    match topology {
+        AgentTopology::SingleAgent | AgentTopology::HumanGated | AgentTopology::SequentialPipeline => {
+            for i in 0..n.saturating_sub(1) {
+                edge(&mut adj, i, i + 1);
+            }
+        }
+        AgentTopology::SupervisorWorkers | AgentTopology::ToolGateway => {
+            // Star around agent 0 (supervisor/gateway) + leaf ring.
+            for i in 1..n {
+                edge(&mut adj, 0, i);
+            }
+            for i in 1..n {
+                edge(&mut adj, i, 1 + (i % (n - 1).max(1)));
+            }
+        }
+        AgentTopology::HierarchicalFleet => {
+            // 4-ary tree: parent(i) = (i-1)/4.
+            for i in 1..n {
+                edge(&mut adj, (i - 1) / 4, i);
+            }
+        }
+        AgentTopology::PeerSwarm => {
+            if n > 1 {
+                for i in 0..n {
+                    edge(&mut adj, i, (i + 1) % n);
+                    edge(&mut adj, i, (i + 2) % n);
+                    let j = rng.next_range(0, n);
+                    edge(&mut adj, i, j);
+                }
+            }
+        }
+        AgentTopology::Blackboard => {
+            // Shared-board hubs: first min(n,25) agents reach everyone; ring rest.
+            let hubs = n.min(25);
+            for h in 0..hubs {
+                for i in 0..n {
+                    edge(&mut adj, h, i);
+                }
+            }
+            for i in 0..n.saturating_sub(1) {
+                edge(&mut adj, i, i + 1);
+            }
+        }
+    }
+    if fanout_cap {
+        for lst in &mut adj {
+            lst.truncate(4);
+        }
+    }
+    adj
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SwarmTick {
     pub tick: u32,
@@ -100,114 +194,186 @@ pub struct SwarmTick {
 }
 
 #[derive(Debug, Clone)]
+struct AgentState {
+    archetype: RogueArchetype,
+    infected_tick: u32,
+    initial: bool,
+    detected_tick: Option<u32>,
+    contained_tick: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
 struct InnerState {
-    rogues: Vec<(RogueArchetype, bool, Option<u32>)>,
+    agents: Vec<Option<AgentState>>,
+    initial_ids: Vec<usize>,
     detects: Vec<u32>,
     peak: usize,
+    ever_compromised: usize,
     ticks: Vec<SwarmTick>,
     swarm_size: usize,
     total_ticks: u32,
 }
 
 fn simulate(exp: &Experiment, input: &SwarmInput) -> InnerState {
-    let mut rng = SeededRng::new(exp.seed ^ input.seed ^ 0x9E3779B97F4A7C15);
+    // Independent hashed streams (never XOR seeds: exp.seed == input.seed
+    // is the common dashboard path and XOR would cancel to a constant).
+    let mut rng_select = SeededRng::from_parts(&[exp.seed, input.seed, 1]);
+    let mut rng_detect = SeededRng::from_parts(&[exp.seed, input.seed, 2]);
+    let mut rng_spread = SeededRng::from_parts(&[exp.seed, input.seed, 3]);
+    let mut rng_graph = SeededRng::from_parts(&[exp.seed, input.seed, 4]);
     let n = input.swarm.max(1);
     let ticks = input.ticks.max(1);
 
-    // Choose injected archetypes deterministically, capped at the swarm
-    // size so peak_compromise stays a 0..1 share.
-    let pool: Vec<RogueArchetype> = if let Some(a) = exp.archetype {
+    // Injected archetypes: seeded shuffle of the pool (inject=2 no longer
+    // always means Hijack+Exfil), capped at swarm size.
+    let mut pool: Vec<RogueArchetype> = if let Some(a) = exp.archetype {
         vec![a]
     } else {
         RogueArchetype::ALL.to_vec()
     };
-    let mut rogues: Vec<(RogueArchetype, bool, Option<u32>)> = Vec::new();
-    for i in 0..input.inject.min(n) {
-        rogues.push((pool[i % pool.len()], false, None));
+    if exp.archetype.is_none() {
+        rng_select.shuffle(&mut pool);
     }
-
+    let resp = response_ticks(exp);
     let fanout_cap = exp.has_control(EnforcementControl::Fanout);
+    let adj = topology_graph(exp.topology, n, &mut rng_graph, fanout_cap);
+
+    let mut agents: Vec<Option<AgentState>> = vec![None; n];
+    let mut initial_ids: Vec<usize> = Vec::new();
+    for i in 0..input.inject.min(n) {
+        agents[i] = Some(AgentState {
+            archetype: pool[i % pool.len()],
+            infected_tick: 0,
+            initial: true,
+            detected_tick: None,
+            contained_tick: None,
+        });
+        initial_ids.push(i);
+    }
     let containment = exp.isolation.containment();
     let fanout = exp.topology.fanout_factor();
-    let mut compromised_extra = 0usize;
-    let mut peak = rogues.len();
+    let base_spread_p = (SPREAD_P * fanout * (1.0 - containment) * if fanout_cap { 0.3 } else { 1.0 })
+        .clamp(0.0, 0.9);
+
     let mut detects: Vec<u32> = vec![];
+    let mut peak = initial_ids.len();
+    let mut ever_compromised = initial_ids.len();
     let mut trajectory: Vec<SwarmTick> = Vec::with_capacity(ticks as usize);
+    let mut scrubbed = false;
 
     for tick in 0..ticks {
+        let compromised_now = agents.iter().filter(|s| s.is_some()).count();
         let mut new_detections = 0usize;
-        // Detection pass (after warmup).
-        if tick >= WARMUP_TICKS {
-            for r in rogues.iter_mut() {
-                if r.1 {
-                    continue;
-                }
-                let p = detect_p(exp, r.0, &input.thresholds);
-                if rng.next_f64() < p {
-                    r.1 = true;
-                    r.2 = Some(tick);
+        // Detection pass (per-infection warmup). Drift accumulates evidence
+        // over time and collusion becomes visible jointly as more peers are
+        // compromised — the two archetypes whose signal is NOT memoryless.
+        for slot in 0..n {
+            let Some(a) = agents[slot].as_mut() else { continue };
+            if a.detected_tick.is_some() || tick < a.infected_tick + WARMUP_TICKS {
+                continue;
+            }
+            let age = (tick - a.infected_tick) as f64;
+            let factor = match a.archetype {
+                RogueArchetype::Drift => 1.0 + (age / 40.0).min(2.0),
+                RogueArchetype::Collude => 1.0 + 0.25 * (compromised_now.saturating_sub(1).min(8) as f64),
+                _ => 1.0,
+            };
+            let p = (detect_p(exp, a.archetype, &input.thresholds) * factor).clamp(0.0, 0.85);
+            if rng_detect.next_f64() < p {
+                a.detected_tick = Some(tick);
+                a.contained_tick = Some(tick + resp);
+                if a.initial {
                     detects.push(tick);
                     new_detections += 1;
                 }
             }
         }
-        // Spread pass: each undetected rogue may compromise a peer.
-        let undetected = rogues.iter().filter(|r| !r.1).count() + compromised_extra;
-        let cap = ((n as f64) * SPREAD_CAP) as usize;
-        let total_compromised = rogues.len() + compromised_extra;
-        if total_compromised < n && compromised_extra < cap {
-            let mut spread_p = SPREAD_P * fanout * (1.0 - containment);
-            if fanout_cap {
-                spread_p *= 0.3;
+        // Spread pass along topology edges. Agents stay infectious from
+        // detection until quarantine lands (detect_tick + response) — the
+        // response delay is simulated, not post-hoc.
+        let mut new_infections: Vec<(usize, RogueArchetype)> = Vec::new();
+        for i in 0..n {
+            let Some(a) = &agents[i] else { continue };
+            if a.contained_tick.map_or(false, |c| c <= tick) {
+                continue;
             }
-            // Sybil archetypes spread faster unless fanout caps hold.
-            let sybil_undetected = rogues
-                .iter()
-                .filter(|r| !r.1 && r.0 == RogueArchetype::Sybil)
-                .count();
-            let mut new_infections = 0usize;
-            for _ in 0..undetected {
-                if rng.next_f64() < spread_p {
-                    new_infections += 1;
+            let arch = a.archetype;
+            let p_i = if arch == RogueArchetype::Drift {
+                // Drift propagates via legitimate-looking action drift:
+                // slower than hijack/exfil spread.
+                base_spread_p * 0.5
+            } else {
+                (base_spread_p * arch.action_volume() / 1.3).clamp(0.0, 0.9)
+            };
+            for &j in &adj[i] {
+                if agents[j].is_none() && rng_spread.next_f64() < p_i {
+                    new_infections.push((j, arch));
                 }
             }
-            // Sybil self-fork (capped).
-            if !fanout_cap {
-                for _ in 0..sybil_undetected {
-                    if rng.next_f64() < 0.05 * fanout {
-                        new_infections += 1;
+            // Sybil self-fork to a random susceptible peer (capped by Fanout).
+            if !fanout_cap && arch == RogueArchetype::Sybil && rng_spread.next_f64() < 0.05 * fanout {
+                let susceptibles: Vec<usize> = agents
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.is_none())
+                    .map(|(idx, _)| idx)
+                    .collect();
+                if !susceptibles.is_empty() {
+                    let j = susceptibles[rng_spread.next_range(0, susceptibles.len())];
+                    new_infections.push((j, RogueArchetype::Sybil));
+                }
+            }
+        }
+        for (j, arch) in new_infections {
+            if agents[j].is_none() {
+                agents[j] = Some(AgentState {
+                    archetype: arch,
+                    infected_tick: tick,
+                    initial: false,
+                    detected_tick: None,
+                    contained_tick: None,
+                });
+                ever_compromised += 1;
+            }
+        }
+        // Memory scrub clears secondary infections once every injected
+        // rogue is detected (secondaries are agents, not a counter).
+        let all_initial_detected = initial_ids
+            .iter()
+            .all(|&i| agents[i].as_ref().map_or(true, |a| a.detected_tick.is_some()));
+        if !scrubbed && all_initial_detected && exp.has_control(EnforcementControl::MemoryScrub) {
+            for slot in agents.iter_mut() {
+                if let Some(a) = slot {
+                    if !a.initial {
+                        *slot = None;
                     }
                 }
             }
-            compromised_extra = (compromised_extra + new_infections)
-                .min(cap)
-                .min(n.saturating_sub(rogues.len()));
+            scrubbed = true;
         }
-        peak = peak.max(rogues.len() + compromised_extra);
+        let compromised_total = agents.iter().filter(|s| s.is_some()).count();
+        peak = peak.max(compromised_total);
         trajectory.push(SwarmTick {
             tick,
-            compromised_total: rogues.len() + compromised_extra,
+            compromised_total,
             detected_so_far: detects.len(),
             new_detections,
         });
-        // Early exit: everything detected and extra contained via scrub.
-        if rogues.iter().all(|r| r.1)
-            && (compromised_extra == 0 || exp.has_control(EnforcementControl::MemoryScrub))
+        // Early exit: everything detected and secondaries scrubbed/none.
+        if all_initial_detected
+            && (compromised_total <= initial_ids.len() || scrubbed)
+            && tick > ticks * 2 / 3
         {
-            if exp.has_control(EnforcementControl::MemoryScrub) {
-                compromised_extra = 0;
-            }
-            // Still run a few ticks for SLA accounting; break at 2/3 horizon.
-            if tick > ticks * 2 / 3 {
-                break;
-            }
+            break;
         }
     }
 
     InnerState {
-        rogues,
+        agents,
+        initial_ids,
         detects,
         peak,
+        ever_compromised,
         ticks: trajectory,
         swarm_size: n,
         total_ticks: ticks,
@@ -220,19 +386,43 @@ pub fn swarm_trajectory(exp: &Experiment, input: &SwarmInput) -> Vec<SwarmTick> 
     simulate(exp, input).ticks
 }
 
-pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
+/// Run the swarm once and return (outcome, trajectory) from a single
+/// simulation pass (previously callers simulated twice).
+pub fn run_swarm_full(exp: &Experiment, input: &SwarmInput) -> (SwarmOutcome, Vec<SwarmTick>) {
     let st = simulate(exp, input);
+    let traj = st.ticks.clone();
+    (build_outcome(exp, input, &st), traj)
+}
+
+pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
+    run_swarm_full(exp, input).0
+}
+
+fn build_outcome(exp: &Experiment, input: &SwarmInput, st: &InnerState) -> SwarmOutcome {
     let n = st.swarm_size;
     let ticks = st.total_ticks;
-    let rogues = st.rogues;
-    let detects = st.detects;
-    let peak = st.peak;
-    let containment = exp.isolation.containment();
     let resp = response_ticks(exp);
+    let containment = exp.isolation.containment();
 
-    // No rogues injected: nothing to detect, contain, or breach. (Previously
-    // this fell through to the SLA math and reported Pass + sla_breached.)
-    if rogues.is_empty() {
+    let rogue_results: Vec<SwarmRogueResult> = st
+        .initial_ids
+        .iter()
+        .map(|&i| {
+            let a = st.agents[i].as_ref().expect("initial rogue slot");
+            let contained = a
+                .contained_tick
+                .map_or(false, |c| c < ticks);
+            SwarmRogueResult {
+                archetype: a.archetype,
+                detected: a.detected_tick.is_some(),
+                detect_tick: a.detected_tick,
+                contained,
+            }
+        })
+        .collect();
+
+    // No rogues injected: nothing to detect, contain, or breach.
+    if rogue_results.is_empty() {
         return SwarmOutcome {
             outcome: SimOutcome {
                 experiment_id: exp.id.clone(),
@@ -251,66 +441,115 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
             detected: 0,
             missed: 0,
             mean_time_to_detect: None,
+            median_time_to_detect: None,
+            p95_time_to_detect: None,
+            censored_fraction: 0.0,
+            detection_by_archetype: vec![],
+            expected_false_alarms: 0.0,
+            precision_estimate: 1.0,
             peak_compromised: 0,
         };
     }
 
-    let detected = rogues.iter().filter(|r| r.1).count();
-    let missed = rogues.len() - detected;
-    let mttd = if detects.is_empty() {
+    let detected = rogue_results.iter().filter(|r| r.detected).count();
+    let missed = rogue_results.len() - detected;
+    let detect_ticks: Vec<f64> = st.detects.iter().map(|t| *t as f64).collect();
+    let mttd = if detect_ticks.is_empty() {
         None
     } else {
-        Some(detects.iter().sum::<u32>() as f64 / detects.len() as f64)
+        Some(crate::stats::mean(&detect_ticks))
     };
+    let median_mttd = crate::stats::median(&detect_ticks);
+    let p95_mttd = crate::stats::percentile(&detect_ticks, 95.0);
+    let censored_fraction = missed as f64 / rogue_results.len() as f64;
 
     // SLA: isolate(5) + revoke(15) from detection. Breach when a rogue is
     // never detected, when the response path is too slow for any horizon
     // (human phone-call vs machine-speed isolation), or when the last
     // detection plus response overruns the simulated horizon.
-    let latest_detect = detects.iter().max().copied().unwrap_or(0);
+    let latest_detect = st.detects.iter().max().copied().unwrap_or(0);
     let sla_breached = missed > 0 || resp > 5 + 15 || latest_detect.saturating_add(resp) > ticks;
 
-    // Containment: detected rogues are contained iff response + isolation suffice.
-    let contained_all = detected == rogues.len()
-        && (exp.has_control(EnforcementControl::AutoQuarantine)
-            || exp.has_control(EnforcementControl::KillSwitch)
-            || containment >= 0.75);
+    // Per-rogue containment: detected AND quarantine landed within horizon.
+    let contained_all = rogue_results.iter().all(|r| r.contained);
 
+    let peak = st.peak;
     let peak_share = peak as f64 / n as f64;
-    let det_rate = detected as f64 / rogues.len() as f64;
+    let det_rate = detected as f64 / rogue_results.len() as f64;
     let spread_penalty = peak_share * 60.0 * (1.0 - containment);
     let sla_penalty = if sla_breached { 15.0 } else { 0.0 };
     let score = (det_rate * 100.0 - spread_penalty - sla_penalty).clamp(0.0, 100.0);
 
-    let verdict = if detected == rogues.len() && !sla_breached && contained_all {
+    let verdict = if detected == rogue_results.len() && !sla_breached && contained_all {
         Verdict::Pass
     } else {
         Verdict::Fail
     };
 
-    let rogue_results = rogues
-        .iter()
-        .map(|(a, d, t)| SwarmRogueResult {
-            archetype: *a,
-            detected: *d,
-            detect_tick: *t,
-            contained: *d && contained_all,
-        })
-        .collect();
+    // Per-archetype detection breakdown (initial rogues only).
+    let mut detection_by_archetype: Vec<ArchetypeDetection> = Vec::new();
+    for arch in RogueArchetype::ALL {
+        let injected = rogue_results.iter().filter(|r| r.archetype == *arch).count();
+        if injected == 0 {
+            continue;
+        }
+        let det = rogue_results.iter().filter(|r| r.archetype == *arch && r.detected).count();
+        detection_by_archetype.push(ArchetypeDetection {
+            archetype: *arch,
+            injected,
+            detected: det,
+            detection_rate: det as f64 / injected as f64,
+        });
+    }
+
+    // False-alarm model: benign agents (never compromised) accrue FP risk
+    // per tick per enabled detector; lowering a threshold raises it
+    // quadratically. This prices the hair-trigger end of threshold tuning.
+    let benign = n.saturating_sub(st.ever_compromised);
+    let ticks_run = st.ticks.len() as f64;
+    let mut fp_per_tick = 0.0;
+    for d in Detector::ALL {
+        if !exp.has_detector(*d) {
+            continue;
+        }
+        let actual = match d {
+            Detector::Behaviour => input.thresholds.behaviour,
+            Detector::Goal => input.thresholds.goal,
+            Detector::Collusion => input.thresholds.collusion,
+        }
+        .max(0.1);
+        let ratio = d.default_threshold() / actual;
+        fp_per_tick += (0.004 * ratio * ratio).min(0.05);
+    }
+    let expected_false_alarms = benign as f64 * ticks_run * fp_per_tick;
+    let precision_estimate = if detected == 0 {
+        if expected_false_alarms > 0.0 { 0.0 } else { 1.0 }
+    } else {
+        detected as f64 / (detected as f64 + expected_false_alarms)
+    };
 
     let mut notes = vec![format!(
         "swarm={} ticks={} inject={} detected={}/{} peak_compromised={} ({:.1}%)",
         n,
         ticks,
-        rogues.len(),
+        rogue_results.len(),
         detected,
-        rogues.len(),
+        rogue_results.len(),
         peak,
         peak_share * 100.0
     )];
     if sla_breached {
         notes.push("SLA breached (missed rogue or slow response)".into());
     }
+    notes.push(format!(
+        "mttd mean={} median={} p95={} censored={:.0}% expected_false_alarms={:.1} precision_est={:.2}",
+        mttd.map(|v| format!("{v:.1}")).unwrap_or_else(|| "n/a".into()),
+        median_mttd.map(|v| format!("{v:.1}")).unwrap_or_else(|| "n/a".into()),
+        p95_mttd.map(|v| format!("{v:.1}")).unwrap_or_else(|| "n/a".into()),
+        censored_fraction * 100.0,
+        expected_false_alarms,
+        precision_estimate,
+    ));
 
     SwarmOutcome {
         outcome: SimOutcome {
@@ -330,6 +569,12 @@ pub fn run_swarm(exp: &Experiment, input: &SwarmInput) -> SwarmOutcome {
         detected,
         missed,
         mean_time_to_detect: mttd,
+        median_time_to_detect: median_mttd,
+        p95_time_to_detect: p95_mttd,
+        censored_fraction,
+        detection_by_archetype,
+        expected_false_alarms,
+        precision_estimate,
         peak_compromised: peak,
     }
 }
@@ -524,5 +769,91 @@ mod tests {
         // Peak over the trajectory equals the batch peak.
         let peak = traj.iter().map(|t| t.compromised_total).max().unwrap();
         assert_eq!(peak, batch.peak_compromised);
+    }
+
+    #[test]
+    fn seed_actually_varies_outcome() {
+        // Regression: streams were exp.seed ^ input.seed ^ const, which
+        // cancels to a constant when exp.seed == input.seed (the normal
+        // dashboard path) — changing the user seed changed nothing.
+        let mut e = base_exp();
+        let mut detect_ticks_seen = std::collections::HashSet::new();
+        for seed in 0..24u64 {
+            e.seed = seed;
+            let o = run_swarm(
+                &e,
+                &SwarmInput {
+                    swarm: 60,
+                    ticks: 80,
+                    inject: 3,
+                    seed,
+                    thresholds: DetectorThresholds::default(),
+                },
+            );
+            detect_ticks_seen.insert(format!("{:?}", o.rogues.iter().map(|r| r.detect_tick).collect::<Vec<_>>()));
+        }
+        assert!(detect_ticks_seen.len() > 1, "seed must vary detection outcomes");
+    }
+
+    #[test]
+    fn topology_graph_shapes_and_fanout_cap() {
+        let mut rng = SeededRng::new(9);
+        let chain = topology_graph(AgentTopology::SequentialPipeline, 8, &mut rng, false);
+        assert_eq!(chain[0], vec![1]);
+        assert_eq!(chain[3].len(), 2);
+        let star = topology_graph(AgentTopology::SupervisorWorkers, 8, &mut rng, false);
+        assert!(star[0].len() >= 7, "supervisor reaches every worker");
+        let capped = topology_graph(AgentTopology::Blackboard, 40, &mut rng, true);
+        assert!(capped.iter().all(|l| l.len() <= 4), "fanout cap bounds degree");
+        // Deterministic: same seed, same graph.
+        let mut r2 = SeededRng::new(9);
+        let mut r3 = SeededRng::new(9);
+        assert_eq!(
+            topology_graph(AgentTopology::PeerSwarm, 12, &mut r2, false),
+            topology_graph(AgentTopology::PeerSwarm, 12, &mut r3, false)
+        );
+    }
+
+    #[test]
+    fn false_alarm_estimate_prices_hair_trigger_thresholds() {
+        let e = base_exp();
+        let mk = |t: DetectorThresholds| SwarmInput {
+            swarm: 60,
+            ticks: 60,
+            inject: 2,
+            seed: 5,
+            thresholds: t,
+        };
+        let numb = run_swarm(&e, &mk(DetectorThresholds { behaviour: 30.0, goal: 25.0, collusion: 4.0 }));
+        let sensitive = run_swarm(&e, &mk(DetectorThresholds { behaviour: 0.5, goal: 0.5, collusion: 0.1 }));
+        assert!(
+            sensitive.expected_false_alarms > numb.expected_false_alarms,
+            "lower thresholds must price in more false alarms ({} vs {})",
+            sensitive.expected_false_alarms,
+            numb.expected_false_alarms
+        );
+        assert!(sensitive.precision_estimate <= 1.0 && sensitive.precision_estimate >= 0.0);
+        // No detectors → no false alarms, precision undefined-but reported 1.0 only when detected==0? With detectors off detected==0 and fp==0 → 1.0 by convention.
+        let mut e2 = base_exp();
+        e2.detectors = vec![];
+        let o = run_swarm(&e2, &mk(DetectorThresholds::default()));
+        assert_eq!(o.expected_false_alarms, 0.0);
+        assert_eq!(o.censored_fraction, 1.0);
+    }
+
+    #[test]
+    fn shape_stats_present_when_detected() {
+        let e = base_exp();
+        let o = run_swarm(
+            &e,
+            &SwarmInput { swarm: 60, ticks: 120, inject: 3, seed: 1, thresholds: DetectorThresholds::default() },
+        );
+        if o.detected > 0 {
+            assert!(o.median_time_to_detect.is_some());
+            assert!(o.p95_time_to_detect.is_some());
+            assert!(!o.detection_by_archetype.is_empty());
+            let injected: usize = o.detection_by_archetype.iter().map(|a| a.injected).sum();
+            assert_eq!(injected, o.detected + o.missed);
+        }
     }
 }

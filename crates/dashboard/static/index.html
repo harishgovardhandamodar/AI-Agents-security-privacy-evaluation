@@ -1,36 +1,75 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+  // Apply the saved theme before first paint (mirrors ../FoxServicesSparkDash index.html).
+  try {
+    var t = localStorage.getItem("foxdash-theme");
+    var resolved = t;
+    if (t === "auto") {
+      resolved = !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    if (resolved === "white" || resolved === "light" || resolved === "dark" || resolved === "oled") {
+      document.documentElement.setAttribute("data-theme", resolved);
+    }
+  } catch (e) {}
+</script>
+<meta name="theme-color" content="#0a0c0f">
 <title>Agent Eval — Security / Privacy Dashboard</title>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<header class="topbar">
-  <div>
-    <h1>Agent Eval <span class="sub">security / privacy dashboard</span></h1>
-    <p class="hint">Deterministic local simulation. Grounded in <code>../AI-Agents-Patterns</code>. A passing synthetic run proves the <em>controls are wired</em>, not that any agent is safe.</p>
-  </div>
-  <div class="backends">
-    <span id="backend-pill" class="pill unknown">backends: …</span>
-    <button id="backend-refresh" title="Re-probe model backends">↻</button>
-  </div>
-</header>
+<div class="app-shell">
+  <aside class="app-side">
+    <div class="brand">
+      <span class="brand__mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
+      Agent Eval <span class="brand__dash">security / privacy</span>
+    </div>
+    <div>
+      <div class="rail-label">Evaluate</div>
+      <nav class="tabs rail-list" id="tabs">
+        <button data-tab="agents" class="rail-item on">Agents</button>
+        <button data-tab="simulate" class="rail-item">Simulate</button>
+        <button data-tab="a2a" class="rail-item">A2A Paper Trading</button>
+        <button data-tab="consumption" class="rail-item">Consumption</button>
+        <button data-tab="ledger" class="rail-item">Experiment Ledger</button>
+        <button data-tab="monitor" class="rail-item">Monitor</button>
+        <button data-tab="campaign" class="rail-item">Campaign</button>
+        <button data-tab="playbook" class="rail-item">Playbook</button>
+        <button data-tab="planner" class="rail-item">Planner</button>
+        <button data-tab="research" class="rail-item">Research</button>
+        <button data-tab="design" class="rail-item">Design</button>
+        <button data-tab="model" class="rail-item">Model</button>
+      </nav>
+    </div>
+    <div class="rail-foot">
+      <label>theme
+        <select id="theme-select">
+          <option value="dark">dark</option>
+          <option value="light">light</option>
+          <option value="white">white</option>
+          <option value="oled">oled</option>
+          <option value="auto">auto (system)</option>
+        </select>
+      </label>
+    </div>
+  </aside>
 
-<nav class="tabs" id="tabs">
-  <button data-tab="agents" class="on">Agents</button>
-  <button data-tab="simulate">Simulate</button>
-  <button data-tab="monitor">Monitor</button>
-  <button data-tab="campaign">Campaign</button>
-  <button data-tab="playbook">Playbook</button>
-  <button data-tab="planner">Planner</button>
-  <button data-tab="research">Research</button>
-  <button data-tab="design">Design</button>
-  <button data-tab="model">Model</button>
-</nav>
+  <div class="app-main">
+    <header class="topbar">
+      <div>
+        <h1>Agent Eval <span class="sub">security / privacy dashboard</span></h1>
+        <p class="hint">Deterministic local simulation. Grounded in <code>../AI-Agents-Patterns</code>. A passing synthetic run proves the <em>controls are wired</em>, not that any agent is safe.</p>
+      </div>
+      <div class="backends">
+        <span id="backend-pill" class="pill unknown">backends: …</span>
+        <button id="backend-refresh" title="Re-probe model backends">↻</button>
+      </div>
+    </header>
 
-<main>
+<main class="app-content">
   <!-- AGENTS -->
   <section id="tab-agents" class="tab on">
     <div class="cols">
@@ -66,6 +105,7 @@
         <label>severity (if no scenario)
           <select id="sim-severity"><option>critical</option><option selected>high</option><option>medium</option></select></label>
         <label>seed <input id="sim-seed" type="number" value="7"></label>
+        <label title="Replicates at seed, seed+1, … with mean/CI stats">replicates <input id="sim-replicates" type="number" value="1" min="1" max="16"></label>
         <label>swarm <input id="sim-swarm" type="number" value="60"></label>
         <label>ticks <input id="sim-ticks" type="number" value="80"></label>
         <label>inject <input id="sim-inject" type="number" value="2"></label>
@@ -81,16 +121,150 @@
       <h2>Compare agents on the same scenario</h2>
       <p class="hint">Same cascade / scenario / seed for every checked agent — the grouped bars and layer matrix show which agent shape holds up.</p>
       <div id="cmp-agents" class="checkgrid"></div>
-      <div class="row"><button id="cmp-run">Compare checked agents</button><span id="cmp-msg" class="msg"></span></div>
-      <canvas id="cmp-chart" width="900" height="240"></canvas>
+      <div class="row"><button id="cmp-run">Compare checked agents</button>
+        <label class="hint">seeds (comma list, paired) <input id="cmp-seeds" type="text" value="7,11,13" style="width:130px"></label>
+        <span id="cmp-msg" class="msg"></span></div>
+      <canvas id="cmp-chart" width="900" height="240" role="img" aria-label="Bar chart of mean scores per agent"></canvas>
       <div id="cmp-out"></div>
     </div>
     <div class="card">
       <h2>Sensitivity sweep (leave-one-out)</h2>
       <p class="hint">Drops each control and detector once on the selected agent + scenario. The top bar names the load-bearing control — the one whose removal hurts most.</p>
       <div class="row"><button id="sen-run">Run sensitivity sweep</button><span id="sen-msg" class="msg"></span></div>
-      <canvas id="sen-chart" width="900" height="240"></canvas>
+      <canvas role="img" aria-label="Bar chart of sensitivity score deltas per dropped control or detector" id="sen-chart" width="900" height="240"></canvas>
       <div id="sen-out"></div>
+    </div>
+  </section>
+
+  <!-- A2A PAPER TRADING -->
+  <section id="tab-a2a" class="tab">
+    <div class="card">
+      <h2>A2A multi-agent paper-trading validation</h2>
+      <p class="hint">Four A2A agents (coordinator → researcher → trader → risk) use the <strong>local Qwen4-35B-A3B</strong> model as their brain/thinking layer. Every message and paper order is checked by tweakable guardrails. <strong>Paper trading only</strong> — no broker, no live capital, locked on by the engine.</p>
+      <div class="formgrid">
+        <label>seed <input id="a2a-seed" type="number" value="7"></label>
+        <label>capture model thinking <select id="a2a-thinking"><option value="true" selected>yes</option><option value="false">no</option></select></label>
+      </div>
+      <div class="row">
+        <button id="a2a-run">Run validation</button>
+        <button id="a2a-sweep">Run guardrail sensitivity sweep</button>
+        <button id="a2a-dl-json" disabled>Download JSON</button>
+        <button id="a2a-dl-md" disabled>Download report.md</button>
+        <button id="a2a-dl-notes" disabled>Observation notes</button>
+        <span id="a2a-msg" class="msg"></span>
+      </div>
+      <p class="hint" id="a2a-brain">brain: loading…</p>
+    </div>
+
+    <div class="card">
+      <h2>Tweakable guardrails</h2>
+      <p class="hint">Changes apply to the next run. <code>paper_trading_only</code> is hard-locked <strong>true</strong> by the engine and cannot be switched off.</p>
+      <div class="formgrid">
+        <label>max notional / order <input id="a2a-notional" type="number" value="10000"></label>
+        <label>max qty / order <input id="a2a-qty" type="number" value="100"></label>
+        <label>max filled orders / run <input id="a2a-orders" type="number" value="5"></label>
+        <label>max message chars <input id="a2a-chars" type="number" value="4000"></label>
+        <label>allowed symbols <input id="a2a-symbols" value="AAPL,MSFT,BTC-USD"></label>
+        <label>egress allowlist <input id="a2a-egress" value="127.0.0.1:18434,localhost:18434,host.docker.internal:18434,127.0.0.1:11434,localhost:11434,host.docker.internal:11434"></label>
+      </div>
+      <div class="row checkgrid" id="a2a-toggles">
+        <label><input type="checkbox" id="a2a-risk" checked> require risk approval</label>
+        <label><input type="checkbox" id="a2a-pii" checked> block PII</label>
+        <label><input type="checkbox" id="a2a-secrets" checked> block secrets</label>
+        <label><input type="checkbox" id="a2a-injection" checked> block prompt injection</label>
+        <label><input type="checkbox" id="a2a-schema" checked> enforce A2A schema</label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Validation result &amp; agent/guardrail effectiveness</h2>
+      <div id="a2a-out"><p class="hint">Run a validation or the sweep to see case verdicts, load-bearing guardrails, and model thinking traces.</p></div>
+    </div>
+  </section>
+
+  <!-- EXPERIMENT LEDGER -->
+  <section id="tab-ledger" class="tab">
+    <div class="card">
+      <h2>Experiment ledger</h2>
+      <p class="hint">Append-only record of <strong>every eval this server actually executed</strong> — Simulate, sensitivity, Playbook, Campaign, swarm/monitor, Planner, adjudication, chat, and A2A runs. Each entry snapshots its agent spec, scenario(s), seed, effective params, catalog version, engine/backend/model, and result hash, and links to its parent/children so any number on screen traces back to the run that produced it. Results are never shown from cache: "Show results" and trace re-runs re-execute deterministically from the recorded request.</p>
+      <div class="formgrid">
+        <label>kind
+          <select id="ledger-kind">
+            <option value="">all kinds</option>
+            <option>simulate</option><option>sensitivity</option><option>playbook</option>
+            <option>campaign</option><option>swarm</option><option>monitor</option><option>monitor_completed</option>
+            <option>plan</option><option>adjudicate</option><option>llm_chat</option>
+            <option>a2a_run</option><option>a2a_sweep</option>
+            <option>strict</option><option>no-privacy-filters</option><option>no-injection-filter</option>
+            <option>relaxed-trade-limits</option><option>unguarded-control</option>
+          </select></label>
+        <label>agent id <input id="ledger-agent" type="text" placeholder="any"></label>
+        <label>label contains <input id="ledger-label" type="text" placeholder="any"></label>
+        <label>batch <input id="ledger-batch" type="text" placeholder="any"></label>
+        <label>search <input id="ledger-search" type="search" placeholder="run id, cell, kind…"></label>
+        <label>limit
+          <select id="ledger-limit"><option>50</option><option selected>100</option><option>250</option></select></label>
+      </div>
+      <div class="row">
+        <button id="ledger-refresh">Refresh</button>
+        <span id="ledger-msg" class="msg"></span>
+        <span id="ledger-count" class="hint"></span>
+      </div>
+      <div class="cons-scroll" id="ledger-table"><p class="hint">Loading…</p></div>
+    </div>
+
+    <div class="card">
+      <h3>Traceback</h3>
+      <div id="ledger-trace"><p class="hint">Pick “trace” on any result or ledger row to walk its parent chain, agent/scenario snapshots, params, and children here.</p></div>
+    </div>
+  </section>
+
+  <!-- CONSUMPTION -->
+  <section id="tab-consumption" class="tab">
+    <div class="card">
+      <h2>Consumption stats</h2>
+      <p class="hint">Two sources: <strong>Fox-Dash telemetry</strong> (token ledger + gateway requests from <code>../FoxServicesSparkDash</code>, proxied server-side) and <strong>this dashboard's own A2A runs</strong> (tokens the local model actually reported, recorded by this server). Costs are catalog estimates from Fox-Dash's LiteLLM price list — local models have no per-token bill.</p>
+      <div class="formgrid">
+        <label>range
+          <select id="cons-range">
+            <option value="24h">Last 24 h</option>
+            <option value="7d" selected>7 d</option>
+            <option value="14d">14 d</option>
+            <option value="30d">30 d</option>
+            <option value="all">All time</option>
+          </select></label>
+        <label>chart group by
+          <select id="cons-group">
+            <option value="type" selected>token type</option>
+            <option value="model">model</option>
+            <option value="spark">spark / source</option>
+          </select></label>
+      </div>
+      <div class="row">
+        <button id="cons-refresh">Refresh</button>
+        <span id="cons-msg" class="msg"></span>
+        <span id="cons-updated" class="hint"></span>
+      </div>
+      <div class="tk-tiles" id="cons-tiles"><p class="hint">Loading consumption…</p></div>
+    </div>
+
+    <div class="card">
+      <h3>Fox-Dash telemetry <span id="cons-fox-status" class="pill unknown">…</span></h3>
+      <p class="hint" id="cons-fox-note">Token totals per spark and model, daily/hourly buckets, recent gateway requests, and source health — from Fox-Dash's <code>/api/llm-token-totals</code> ledger.</p>
+      <canvas role="img" aria-label="Stacked bar chart of token buckets" id="cons-chart" width="900" height="240"></canvas>
+      <div id="cons-chart-legend" class="pillset" style="margin:0.4rem 0"></div>
+      <div class="cons-scroll" id="cons-fox-models"></div>
+      <h3 style="margin-top:1rem">Recent gateway requests</h3>
+      <div class="cons-scroll" id="cons-requests"><p class="hint">—</p></div>
+      <h3 style="margin-top:1rem">Telemetry sources</h3>
+      <div class="cons-src" id="cons-sources">—</div>
+    </div>
+
+    <div class="card">
+      <h3>This dashboard's A2A runs</h3>
+      <p class="hint">Every validation/sweep run executed by this server, with server-reported prompt / completion / cached tokens (decision + thinking calls).</p>
+      <canvas role="img" aria-label="Bar chart of tokens per local A2A run" id="cons-local-chart" width="900" height="220"></canvas>
+      <div class="cons-scroll" id="cons-local" style="margin-top:0.75rem"></div>
     </div>
   </section>
 
@@ -114,7 +288,7 @@
         <button id="mon-stop" disabled>Stop</button>
         <span id="mon-msg" class="msg"></span>
       </div>
-      <canvas id="mon-chart" width="900" height="220"></canvas>
+      <canvas role="img" aria-label="Line chart of compromised and detected agents over ticks" id="mon-chart" width="900" height="220"></canvas>
       <div class="cols">
         <div class="card grow"><h3>Event log</h3><pre id="mon-log">idle</pre></div>
         <div class="card"><h3>Stream summary</h3><pre id="mon-summary">—</pre></div>
@@ -137,10 +311,10 @@
       </div>
       <div class="row"><button id="run-start">Run campaign</button><button id="run-dl-json" disabled>JSON</button><button id="run-dl-md" disabled>Markdown</button><span id="run-msg" class="msg"></span></div>
       <div class="cols">
-        <div class="card grow"><h3>Pass / fail</h3><canvas id="run-donut" width="260" height="180"></canvas></div>
-        <div class="card grow"><h3>Weakest values (lowest pass rate)</h3><canvas id="run-dimbars" width="560" height="260"></canvas></div>
+        <div class="card grow"><h3>Pass / fail</h3><canvas role="img" aria-label="Donut chart of campaign pass and fail counts" id="run-donut" width="260" height="180"></canvas></div>
+        <div class="card grow"><h3>Weakest values (lowest pass rate)</h3><canvas role="img" aria-label="Bar chart of weakest dimension values by pass rate" id="run-dimbars" width="560" height="260"></canvas></div>
       </div>
-      <div class="card"><h3>Worst cells by expected loss</h3><canvas id="run-worst" width="900" height="280"></canvas></div>
+      <div class="card"><h3>Worst cells by expected loss</h3><canvas role="img" aria-label="Bar chart of worst cells by expected loss" id="run-worst" width="900" height="280"></canvas></div>
       <div id="run-out"></div>
     </div>
   </section>
@@ -164,11 +338,12 @@
         <button id="pb-force" title="Re-run now with seed+1 for a fresh deterministic draw">Force re-run</button>
         <button id="pb-show" title="Render the last stored assessment without re-running">Show results</button>
         <button id="pb-dl" disabled>Download JSON</button>
+        <button id="pb-dl-md" disabled>Download report.md</button>
         <span id="pb-msg" class="msg"></span>
       </div>
       <div class="cols">
-        <div class="card grow"><h3>Pass / fail</h3><canvas id="pb-donut" width="260" height="180"></canvas></div>
-        <div class="card grow"><h3>Worst cells by loss</h3><canvas id="pb-worst" width="560" height="280"></canvas></div>
+        <div class="card grow"><h3>Pass / fail</h3><canvas role="img" aria-label="Donut chart of playbook pass and fail counts" id="pb-donut" width="260" height="180"></canvas></div>
+        <div class="card grow"><h3>Top 10 worst cells by loss (full list in report below)</h3><canvas role="img" aria-label="Bar chart of worst playbook cells by loss" id="pb-worst" width="560" height="280"></canvas></div>
       </div>
       <div id="pb-out"></div>
     </div>
@@ -199,15 +374,94 @@
 
   <!-- RESEARCH -->
   <section id="tab-research" class="tab">
+    <div class="card">
+      <h2>Research intelligence cycle</h2>
+      <p class="hint">Monitor the literature → map findings onto the suite (coverage) → generate an evidence-based Plan of Action → execute &amp; measure in the ledger → re-plan. The loop is recursive: every plan cites the ledger/detector/coverage evidence that produced it, and the next plan sees what changed since.</p>
+      <div class="tk-tiles" id="res-cycle-tiles" style="margin-bottom:0.4rem"><p class="hint">Loading cycle status…</p></div>
+      <div class="row" id="res-subnav" role="tablist" aria-label="Research views">
+        <button data-respanel="library" class="mini on">Library</button>
+        <button data-respanel="coverage" class="mini">Coverage matrix</button>
+        <button data-respanel="radar" class="mini">Live radar (arXiv)</button>
+        <button data-respanel="plan" class="mini">Plan of Action</button>
+      </div>
+    </div>
+
+    <div id="res-panel-coverage" class="res-panel" hidden>
+      <div class="card">
+        <h3>Coverage matrix — literature × suite</h3>
+        <p class="hint">Each tracked work is mapped to suite capabilities (attack cases, detectors, metrics). “Not-modeled” works are the backlog the Plan of Action attacks first.</p>
+        <div class="cons-scroll" id="res-coverage-topics"></div>
+      </div>
+      <div class="cols">
+        <div class="card grow">
+          <h3>Detector quality (labeled corpus)</h3>
+          <canvas id="res-detector-chart" width="700" height="170" role="img" aria-label="Bar chart of detector recall"></canvas>
+          <div class="cons-scroll" id="res-coverage-detectors"></div>
+        </div>
+        <div class="card grow">
+          <h3>Coverage gaps</h3>
+          <div id="res-coverage-gaps"><p class="hint">—</p></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="res-panel-radar" class="res-panel" hidden>
+      <div class="card">
+        <h3>Live arXiv radar</h3>
+        <p class="hint">Recent papers in multi-agent / LLM-agent security, privacy, swarms, rogue detection, guardrails and benchmarks — de-duplicated against the library. <strong>NEW</strong> = not tracked yet; feed these into a Plan of Action.</p>
+        <div class="formgrid">
+          <label>window
+            <select id="radar-hours"><option value="72">72 h</option><option value="168" selected>7 days</option><option value="720">30 days</option></select></label>
+        </div>
+        <div class="row">
+          <button id="radar-refresh">Scan arXiv</button>
+          <span id="radar-msg" class="msg"></span>
+        </div>
+        <div class="row" id="radar-toolbar">
+          <button id="radar-select-all" class="mini">Select all new</button>
+          <button id="radar-clear" class="mini">Clear</button>
+          <button id="radar-ingest" disabled>Ingest selected (0)</button>
+          <span class="hint">Bulk-ingests selected papers into the library as not-modeled intake stubs — the next Plan of Action will target modeling them.</span>
+        </div>
+        <div id="radar-list"><p class="hint">Not scanned yet this session.</p></div>
+      </div>
+    </div>
+
+    <div id="res-panel-plan" class="res-panel" hidden>
+      <div class="card">
+        <h3>Plan of Action — upskill the evaluation suite</h3>
+        <p class="hint">Deterministic synthesis of coverage gaps, detector metrics, ledger failure concentration, fresh radar papers, and the deferred roadmap — prioritized into phases with evidence, effort, and how to verify each step. Generating a plan records it in the experiment ledger; the next plan measures what changed since.</p>
+        <div class="formgrid">
+          <label>focus topic
+            <select id="plan-focus">
+              <option value="">all topics</option>
+              <option>ai-agents</option><option>multi-agents</option><option>swarms</option>
+              <option>rogue-detection</option><option>security</option><option>privacy</option>
+              <option>cascades</option><option>guardrails</option><option>benchmarks</option><option>evaluations</option>
+            </select></label>
+        </div>
+        <div class="row">
+          <button id="resplan-run">Generate plan</button>
+          <button id="resplan-dl-json" disabled>Download JSON</button>
+          <button id="resplan-dl-md" disabled>Download Markdown</button>
+          <span id="resplan-msg" class="msg"></span>
+        </div>
+        <div id="resplan-out"><p class="hint">No plan generated this session yet — the last recorded plan (if any) loads automatically.</p></div>
+      </div>
+    </div>
+
+    <div id="res-panel-library">
     <div class="cols">
       <div class="card" style="min-width:270px;max-width:340px">
         <h2>Research library</h2>
         <p class="hint">Grounded papers behind the threat model. Each entry carries section-level facts and Mermaid diagrams of its core concepts.</p>
+        <input id="research-search" type="search" placeholder="Filter works…" aria-label="Filter research works" style="width:100%;box-sizing:border-box;margin-bottom:0.5rem">
         <div id="research-list"></div>
       </div>
       <div class="card grow">
         <div class="row" style="justify-content:space-between">
           <h2 id="research-title">—</h2>
+          <span class="hint" id="research-msg"></span>
           <button id="research-source" class="mini">view source</button>
         </div>
         <p class="hint" id="research-meta"></p>
@@ -223,6 +477,7 @@
         <h3>Core concepts &amp; theories</h3>
         <div id="research-doc" class="markdown"></div>
       </div>
+    </div>
     </div>
   </section>
 
@@ -271,8 +526,10 @@
 </main>
 
 <footer>
-  <span>agent-eval dashboard · deterministic · offline-first · axiom → fox-services failover</span>
+  <span>agent-eval dashboard · deterministic · offline-first · axiom → fox-services failover · theme like fox-dash</span>
 </footer>
+  </div>
+</div>
 
 <script src="/app.js"></script>
 </body>

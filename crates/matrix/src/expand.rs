@@ -12,7 +12,8 @@ pub enum Strategy {
     Exhaustive,
     /// Seeded shuffle, first N.
     Sampled,
-    /// Greedy pair covering: every value-pair across dims appears ≥ once.
+    /// Targeted pairs: seeded sampled core + deterministic top-up for the
+    /// key dimension pairs only (not a full covering array — see `pairwise`).
     Pairwise,
 }
 

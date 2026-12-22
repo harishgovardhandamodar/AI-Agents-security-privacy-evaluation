@@ -1,18 +1,27 @@
-# agent-eval dashboard — default deployment.
+# agent-eval dashboard + A2A paper-trading validation — LAN & Tailscale deployment.
 #
 #   docker compose up -d --build
 #
-# The dashboard is published on 0.0.0.0:${APP_PORT:-5176}, so it is reachable from:
-#   * your LAN        ->  http://<host-lan-ip>:5176
-#   * your Tailscale  ->  http://<host-tailscale-ip>:5176
-#                         http://<host-name>.<tailnet>.ts.net:5176
+# Reachable from any device on the LAN or your Tailnet (this rides on the
+# host's existing Tailscale connection — no auth key needed):
+#   LAN       -> http://192.168.1.219:5176   (or http://<host-lan-ip>:5176)
+#   Tailscale -> http://100.125.47.7:5176    (or http://<host-name>.<tailnet>.ts.net:5176)
 #
-# (This rides on the host's existing Tailscale connection — no auth key needed,
-#  exactly like the sibling AI-Agents-Patterns deployment.)
+# `network_mode: host` is deliberate: the local Qwen4-35B-A3B llama-server on
+# this node listens on 127.0.0.1:18434 only, so the container must share the
+# host loopback to use it as the agent brain. The container remains non-root,
+# read-only-rootfs, and drops all Linux capabilities.
 #
-# Model backends: the axiom tailnet node is tried first when reachable
-# (LLM_PRIMARY=axiom); Fox-Services is the fallback. Both down = the
-# dashboard keeps working on deterministic local simulation + fallback text.
+# ./data must be writable by the container uid (1000): if Docker creates it as
+# root-owned, agents.json + consumption.jsonl silently stop persisting.
+#
+# Security when exposing on LAN/Tailscale: set OPERATOR_TOKEN in .env (a long
+# random secret). Same-origin browser traffic from the UI still works; scripts
+# must send `x-operator-token: <token>` for agent mutations and A2A runs.
+#
+# Model backends for the existing dashboard LLM proxy: axiom is tried first
+# when reachable (LLM_PRIMARY=axiom); Fox-Services is the fallback. Both down
+# = the dashboard keeps working on deterministic local simulation + fallback text.
 
 name: agent-eval
 
@@ -24,31 +33,39 @@ services:
     image: agent-eval-dashboard:latest
     container_name: agent-eval-dashboard
     user: "${UID:-1000}:${GID:-1000}"
-    ports:
-      - "0.0.0.0:${APP_PORT:-5176}:8080"
+    network_mode: host
     environment:
       HOST: "0.0.0.0"
-      PORT: "${PORT:-8080}"
+      PORT: "${APP_PORT:-5176}"
       AGENT_STORE: "/data/agents.json"
-      # Operator auth for mutating /api/agents endpoints (empty = disabled,
+      # Operator auth for mutating /api/agents and /api/a2a/trade (empty = disabled,
       # dev default). Same-origin browser traffic stays exempt.
       OPERATOR_TOKEN: "${OPERATOR_TOKEN:-}"
+      # --- A2A paper-trading agent brain (local Qwen4-35B-A3B on this node) ---
+      A2A_BRAIN_PROVIDER: "${A2A_BRAIN_PROVIDER:-openai}"
+      A2A_BRAIN_URL: "${A2A_BRAIN_URL:-http://127.0.0.1:18434/v1}"
+      A2A_BRAIN_MODEL: "${A2A_BRAIN_MODEL:-Qwen4-35B-A3B-UD-IQ4_XS}"
+      A2A_BRAIN_CAPTURE_THINKING: "${A2A_BRAIN_CAPTURE_THINKING:-true}"
+      # Consumption tab: Fox-Dash (../FoxServicesSparkDash) telemetry, host loopback.
+      FOXDASH_URL: "${FOXDASH_URL:-http://127.0.0.1:5555}"
+      # Persisted ledgers on the /data volume (survive restarts).
+      CONSUMPTION_STORE: "${CONSUMPTION_STORE:-/data/consumption.jsonl}"
+      EXPERIMENT_LEDGER: "${EXPERIMENT_LEDGER:-/data/experiments.jsonl}"
+      # Read-only mount of the local runtime API key (path only; never committed).
+      QWEN4_API_KEY_FILE: "/run/secrets/qwen4_api_key"
+      # --- Dashboard LLM proxy backends ---
       LLM_PRIMARY: "${LLM_PRIMARY:-axiom}"
-      # host.docker.internal resolves to the host via extra_hosts below.
-      FOX_LLM_URL: "${FOX_LLM_URL:-http://host.docker.internal:8210}"
+      FOX_LLM_URL: "${FOX_LLM_URL:-http://127.0.0.1:8210}"
       FOX_LLM_NAME: "${FOX_LLM_NAME:-fox-services}"
       AXIOM_LLM_URL: "${AXIOM_LLM_URL:-http://100.101.3.115:8210}"
       AXIOM_LLM_NAME: "${AXIOM_LLM_NAME:-axiom}"
       LLM_MODEL: "${LLM_MODEL:-qwen3.8:27b}"
-      # Identity presented to Fox-Services (x-service-name header). Without
-      # it, all traffic is logged as gateway-unknown.
       FOX_SERVICE_NAME: "${FOX_SERVICE_NAME:-agent-eval-dashboard}"
       LLM_CONNECT_TIMEOUT: "${LLM_CONNECT_TIMEOUT:-5}"
       LLM_READ_TIMEOUT: "${LLM_READ_TIMEOUT:-120}"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/data
+      - ${QWEN4_API_KEY_FILE:-/home/fox/.hermes/runtimes/llamacpp/.api_key}:/run/secrets/qwen4_api_key:ro
     read_only: true
     tmpfs:
       - /tmp
@@ -58,7 +75,7 @@ services:
       - ALL
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://127.0.0.1:$${PORT:-8080}/api/health"]
+      test: ["CMD-SHELL", "curl -f http://127.0.0.1:$${PORT:-5176}/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3

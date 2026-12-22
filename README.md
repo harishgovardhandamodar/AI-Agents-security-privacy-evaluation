@@ -34,7 +34,7 @@ crates/cli     `agent-eval` binary: run | matrix | swarm | compare | catalog | s
 crates/dashboard `agent-eval-dashboard` binary + lib: registry, APIs, SSE monitor, LLM proxy, embedded UI
 tests/         end-to-end integration tests (in cli + dashboard crates)
 examples/      sample report outputs (generated, report.json git-ignored)
-docs/          ARCHITECTURE.md, TAXONOMY.md, SCENARIOS.md, DASHBOARD.md
+docs/          ARCHITECTURE.md, TAXONOMY.md, SCENARIOS.md, DASHBOARD.md, A2A-PAPER-TRADING.md
 ```
 
 ## Quick start
@@ -51,9 +51,11 @@ cargo test --workspace
 # Inspect what the suite knows
 ./target/release/agent-eval catalog
 ./target/release/agent-eval matrix --list-dims
+# A2A multi-agent financial paper-trading validation (local Qwen4-35B brain, guardrail sweep)
+./target/release/agent-eval a2a-trade --sweep --out examples/a2a-trading
 # Dashboard (agents, simulate, monitor, campaign, design, model) on :5176
 ./target/release/agent-eval serve --port 5176
-# …or deploy it: docker compose up -d --build   # -> http://localhost:5176
+# …or deploy it: docker compose up -d --build   # -> LAN + Tailscale on :5176
 ```
 
 ## Determinism

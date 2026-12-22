@@ -14,17 +14,26 @@ docker compose up -d --build   # -> http://localhost:5176
 Configuration is all environment (see `.env.example`); CLI flags override
 `HOST` / `PORT` / `AGENT_STORE`.
 
+**Theme:** the UI uses the fox-dash theme from `../FoxServicesSparkDash`
+(design tokens + sidebar rail shell, amber accent). The rail-foot theme
+switcher picks dark / light / white / oled / auto (system); the preference is
+stored under the same `foxdash-theme` localStorage key Fox-Dash uses, and
+applied before first paint.
+
 ## Pages
 
 | Tab | What it does |
 |---|---|
 | Agents | Load agent specs (JSON, validated), list/delete, reset the presets (unmanaged-baseline, detect-only, guarded-fleet, card-purchaser, finance-settlement-fleet). Registry persists to `AGENT_STORE` (`./data/agents.json` in compose). |
 | Simulate | Pick a loaded agent + scenario → guardrail + cascade + swarm verdict, score gauge, blast ladder, trajectory sparkline, rogue table, SLA state. Compare mode + sensitivity sweep included. |
+| A2A Paper Trading | End-to-end A2A financial validation with the local Qwen4-35B-A3B brain. Tweak guardrails (notional/qty/order caps, symbol + egress allowlists, PII/secret/injection/schema filters, risk approval; `paper_trading_only` locked), run a single validation or the 5-arm guardrail sensitivity sweep, inspect case effectiveness and model thinking traces, download JSON / report.md / observation notes. |
+| Consumption | Token/cost consumption from two sources: Fox-Dash telemetry (`../FoxServicesSparkDash` ledger — per-spark/model prompt/cached/generated tokens, bucketed chart, recent gateway requests, source health, LiteLLM catalog cost estimates) and this dashboard's own recorded A2A runs (exact server-reported tokens per run, persisted as JSONL next to the agent store). Range 24h/7d/14d/30d/all; Fox-Dash offline degrades gracefully. |
+| Experiment Ledger | Append-only provenance for every eval this server executes (simulate, sensitivity, playbook, campaign, swarm/monitor, plan, adjudication, chat, A2A). Each entry snapshots the agent spec (+hash), scenario(s), seed, effective params, catalog live/fallback + counts, engine/backend/model, input/result hashes, and outcome summary, linked parent→children (sensitivity→simulate, phase→plan, judge→phase, sweep arms→sweep, monitor completion→start). Every result surface stamps `experiment_run_id`/`ledger_seq`/`result_hash` with a traceback shortcut; deterministic kinds can be **re-run from the ledger** and hash-verified. Playbook "Show results" now replays the last recorded playbook experiment from the ledger instead of rendering a localStorage cache. Persisted to `experiments.jsonl` next to the agent store (`EXPERIMENT_LEDGER` overrides). |
 | Monitor | Live tick stream (SSE) with compromised-vs-detected chart, warmup shading, detection markers, MTTD line, event log, done summary (verdict, score, MTTD, peak, SLA). |
 | Campaign | Bounded combinatorial run (sample/seed/strategy) → summary, worst cells, per-dimension table, donut + bar charts. Cap: 2000 cells / 100M cell-ticks per request. |
 | Playbook | One-click end-to-end assessment: one agent × every scenario (× cascade classes) on the target setup, with verdict table, worst-cells chart, pass/fail donut, and JSON download. Domain/cascade filters + thresholds supported. **Show results** re-renders the last stored assessment (survives reload via localStorage); **Force re-run** bumps the seed for a fresh draw. |
 | Planner | Fox agentic planner (Qwen): drafts a phased plan of action covering every scenario for the agent, ordered by risk; per-phase “Run this phase” executes a scoped playbook run and “Judge with axiom” gets an independent model verdict on the executed cells. Large sets are split into severity waves (single long prompts exceed the router's reliable window); per-wave deterministic fallback if a backend is down. |
-| Research | Grounded research library behind the threat model: A2ABreak (the A2A protocol security paper) plus 12 similar works — A2A defensive/privacy papers, MCP security audits, FSM-from-specification lineage (Pacheco, Hermes), multi-agent/agentic-web surveys, assurance and verification work, and the PSMBench benchmark. Each work shows bibliographic metadata, section-level ground facts with their source location, a Mermaid visualization of its core concepts/theories, and a source toggle. All content is embedded at build time (offline-safe). |
+| Research | **Research intelligence cycle**: grounded library (A2ABreak + 12 works, filterable) with section-level facts, Mermaid core-concept diagrams, and per-work coverage metadata (topics × implemented/partial/not-modeled × linked attack cases). Sub-views: **Library** (docs + diagrams, theme-aware), **Coverage matrix** (literature × suite table, detector-quality chart/table, gap list with open-in-library links), **Live radar** (arXiv scan across multi-agent/LLM-agent security queries, de-duplicated against the library, NEW badges), **Plan of Action** (deterministic synthesis of gaps + detector metrics + ledger failures + radar intake + deferred roadmap into phased, evidence-cited actions; recorded in the ledger so the next plan measures what changed). All library content is embedded at build time (offline-safe); diagrams follow the active UI theme and re-render on theme change, with failed diagrams keeping flagged source visible. |
 | Design | Design & Architecture docs with live Mermaid diagrams (sibling-style tab): system context, runtime flows, data model, threat model, matrix & reporting. Source toggle per doc. |
 | Model | Backend health (axiom / fox-services), failover chat with backend pin. |
 
@@ -43,6 +52,19 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | `/api/scenarios` | GET | full scenario records (attack chain, protections, detection, trace id) |
 | `/api/run` | POST | `{sample≤2000, seed, strategy, swarm, ticks, inject}` |
 | `/api/swarm` | POST | single swarm + full trajectory |
+| `/api/a2a/info` | GET | default guardrails, local brain config (API key redacted), agent cards, attack cases, sweep profile names |
+| `/api/a2a/trade` | POST | `{seed?, guardrails?, brain?}` → end-to-end A2A paper-trading run (paper-only enforced); partial overrides merged onto env defaults |
+| `/api/a2a/sweep` | POST | `{seed?, brain?}` → 5-arm natural experiment (guardrail sensitivity + causal notes) |
+| `/api/compare` | POST | `{agent_ids\|specs, seeds[], scenario…, swarm/ticks/inject}` → paired comparison with common random numbers: per-agent stats (mean±95% CI, Wilson pass-rate CI) + paired Δ vs first agent with CIs; records a `compare` parent + per-run `simulate` children in the ledger |
+| `/api/simulate` (replicates) | POST | optional `replicates: 1..=16` → seeds seed..seed+n-1 with `replicate_stats` (mean/sd/median/CI95/Wilson) and per-seed ledger children |
+| `/api/experiments` | GET | `?kind=&agent_id=&label=&limit=` → `{total_recorded, experiments:[…]}` newest first (full records incl. agent spec snapshot + stored replay request) |
+| `/api/experiments/{run_id}` | GET | traceback `{record, ancestors:[…root-first], children:[…]}`; 404 unknown id. Eval POSTs accept optional `parent_run_id`/`batch_id`/`label` and stamp `experiment_run_id`/`ledger_seq`/`result_hash` onto responses |
+| `/api/experiments/{run_id}/bundle` | GET | publication export `{record, ancestors, children, replay hint}` |
+| `/api/research/coverage` | GET | coverage matrix: per-work topics/status/case_ids, per-topic coverage %, detector metrics, attack-case inventory, cycle state (last plan + experiments since) |
+| `/api/research/radar` | GET | `?hours=&max=` live arXiv scan (3 topic queries, de-duplicated vs library, per-query status; `ARXIV_API_BASE` overrides) — degrades per-query when offline |
+| `/api/research/plan` | POST | `{focus?, radar_hours?, parent_run_id?}` → deterministic Plan of Action (phases/actions/evidence/verify), recorded as kind `research_plan` |
+| `/api/research/ingest` | POST | `{arxiv_ids[1..=50], parent_run_id?}` → bulk-ingest radar papers into the library (server-side arXiv fetch by id_list, de-duplicated vs embedded + ingested, persisted to `research-ingested.jsonl` as not-modeled intake stubs); recorded as kind `research_ingest`. Radar UI has per-card checkboxes + select-all/clear + count-gated Ingest button |
+| `/api/consumption` | GET | `?range=24h\|7d\|14d\|30d\|all&group=type\|model\|spark` → `{foxdash:{online,error,totals,series,models,chart,history,requests,sources,prices}, local:{runs,totals,by_model}}`. Fox-Dash proxied from `FOXDASH_URL` (default `http://127.0.0.1:5555`); A2A summaries now carry exact `prompt_tokens`/`completion_tokens`/`cached_tokens`/`total_tokens` + `thinking_calls` |
 | `GET /api/monitor/stream?agent_id=…` | GET (SSE) | `agent` → `tick`* → `done`; optional `bt/gt/ct` threshold overrides (0.1..=10) |
 | `/api/swarm`, `/api/simulate`, `/api/sensitivity` | POST | optional `thresholds: {behaviour, goal, collusion}` (defaults = sibling `RG_DETECTORS` tuning; lower = more sensitive) |
 | `/api/plan` | POST | `{agent_id\|spec, goal?, domains?, model?, backend?}` → Fox-authored phased plan over every scenario (validated exact-once coverage, auto-repair disclosed) or deterministic fallback; per-phase `suggested` swarm config |
@@ -89,3 +111,22 @@ instead of `gateway-unknown`.
 
 `LLM_READ_TIMEOUT` is the total per-backend budget (connect + read); the
 primary health probe is capped at 6 s, secondaries at 2.5 s.
+
+## LAN & Tailscale (Docker Compose)
+
+`docker compose up -d --build` publishes the dashboard on `0.0.0.0:${APP_PORT:-5176}`
+via `network_mode: host` (Linux), so it is reachable from the LAN and over
+Tailscale:
+
+- LAN: `http://<host-lan-ip>:5176`
+- Tailscale: `http://<host-tailscale-ip>:5176` or `http://<host>.<tailnet>.ts.net:5176`
+
+Host networking is deliberate: the local Qwen4-35B-A3B llama-server listens on
+`127.0.0.1:18434` only, so the container shares host loopback to use it as the
+A2A agent brain. The API key file is bind-mounted read-only and never written
+into reports (`BrainConfig.api_key` is skipped on serialization).
+
+Set `OPERATOR_TOKEN` in `.env` (git-ignored) before exposing on LAN/Tailscale:
+browser UI traffic from the same origin stays exempt, while scripts hitting
+`/api/agents` mutations or `/api/a2a/trade` / `/api/a2a/sweep` must send
+`x-operator-token: <token>`.

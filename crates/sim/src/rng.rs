@@ -19,6 +19,20 @@ impl SeededRng {
         Self { state: z }
     }
 
+    /// Hash several seed parts (SplitMix-style mix per part) into one stream.
+    /// Use this instead of XOR-ing seeds: when two parts are equal (the
+    /// common case exp.seed == input.seed), XOR cancels to a constant and
+    /// the "seed" parameter silently does nothing.
+    pub fn from_parts(parts: &[u64]) -> Self {
+        let mut h: u64 = 0x9E3779B97F4A7C15;
+        for p in parts {
+            h ^= p.wrapping_add(0x9E3779B97F4A7C15);
+            h = h.wrapping_mul(0xBF58476D1CE4E5B9);
+            h ^= h >> 27;
+        }
+        Self::new(h)
+    }
+
     fn next_u64(&mut self) -> u64 {
         // xorshift64*
         let mut x = self.state;

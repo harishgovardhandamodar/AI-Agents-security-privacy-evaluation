@@ -37,6 +37,17 @@ pub struct CampaignResult {
     pub outcomes: Vec<SimOutcome>,
     pub coverage: Coverage,
     pub seed: u64,
+    /// Provenance: sampling strategy + swarm shape actually used.
+    pub strategy: String,
+    pub sample: usize,
+    pub swarm: usize,
+    pub ticks: u32,
+    pub inject: usize,
+    /// Per-engine pass counts (merged verdict above remains worst-case;
+    /// these attribute failures to a specific engine).
+    pub guardrail_passed: usize,
+    pub cascade_passed: usize,
+    pub swarm_passed: usize,
 }
 
 /// Worst-case merge: fail if ANY engine fails; score = min of engines.
@@ -107,6 +118,7 @@ pub fn run_campaign(dims: &CampaignDims, cfg: &RunnerConfig) -> CampaignResult {
     let mut coverage = Coverage::default();
     let experiments = expand(dims, cfg.strategy, cfg.sample, cfg.seed, &mut coverage);
     let mut outcomes = Vec::with_capacity(experiments.len());
+    let (mut guardrail_passed, mut cascade_passed, mut swarm_passed) = (0usize, 0usize, 0usize);
     for exp in &experiments {
         let g = run_guardrail(GuardrailInput { exp }).outcome;
         let c = run_cascade(CascadeInput { exp }).outcome;
@@ -127,6 +139,15 @@ pub fn run_campaign(dims: &CampaignDims, cfg: &RunnerConfig) -> CampaignResult {
         .outcome;
         // Silence unused-variant warning in a way that documents intent.
         let _ = RogueArchetype::Drift.signal(agent_eval_core::Detector::Behaviour);
+        if g.verdict == Verdict::Pass {
+            guardrail_passed += 1;
+        }
+        if c.verdict == Verdict::Pass {
+            cascade_passed += 1;
+        }
+        if s.verdict == Verdict::Pass {
+            swarm_passed += 1;
+        }
         outcomes.push(merge_outcomes(&exp.id, &[g, c, s]));
     }
     CampaignResult {
@@ -134,6 +155,19 @@ pub fn run_campaign(dims: &CampaignDims, cfg: &RunnerConfig) -> CampaignResult {
         outcomes,
         coverage,
         seed: cfg.seed,
+        strategy: match cfg.strategy {
+            Strategy::Sampled => "sampled",
+            Strategy::Exhaustive => "exhaustive",
+            Strategy::Pairwise => "pairwise",
+        }
+        .into(),
+        sample: cfg.sample,
+        swarm: cfg.swarm,
+        ticks: cfg.ticks,
+        inject: cfg.inject,
+        guardrail_passed,
+        cascade_passed,
+        swarm_passed,
     }
 }
 

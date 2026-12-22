@@ -4,7 +4,18 @@
 const $ = (id) => document.getElementById(id);
 
 async function api(path, opts) {
-  const r = await fetch(path, opts);
+  // Bounded wait: a wedged backend must surface an error, not hang the tab.
+  const timeoutMs = (opts && opts.timeoutMs) || 600000;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  let r;
+  try {
+    r = await fetch(path, { ...(opts || {}), signal: ctl.signal });
+  } catch (e) {
+    clearTimeout(timer);
+    throw new Error(e && e.name === "AbortError" ? "request timed out (" + Math.round(timeoutMs / 1000) + "s) — backend may be wedged" : e.message);
+  }
+  clearTimeout(timer);
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.error || ("HTTP " + r.status));
   return body;
@@ -14,8 +25,39 @@ async function api(path, opts) {
 $("tabs").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-tab]");
   if (!btn) return;
-  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b === btn));
+  document.querySelectorAll("#tabs button").forEach((b) => {
+    b.classList.toggle("on", b === btn);
+    b.setAttribute("aria-selected", b === btn ? "true" : "false");
+  });
   document.querySelectorAll("main .tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + btn.dataset.tab));
+  try { history.replaceState(null, "", "#" + btn.dataset.tab); } catch (err) { /* hash is best-effort */ }
+  if (btn.dataset.tab === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
+  if (btn.dataset.tab === "ledger") loadLedger(false);
+  if (btn.dataset.tab === "research") loadResearchCoverage(false);
+  // Charts drawn while their tab was hidden sized against a 0-width box;
+  // re-render the now-visible ones at their real size.
+  requestAnimationFrame(() => redrawAllCharts());
+});
+
+/* ---------- experiment ledger chips ---------- */
+function expChip(r, prefix) {
+  if (!r || !r.experiment_run_id) return "";
+  return "<p class='hint exp-chip'>" + (prefix || "") +
+    "experiment <code>" + esc(r.experiment_run_id) + "</code> · ledger #" + r.ledger_seq +
+    (r.result_hash ? " · result <code>" + esc(String(r.result_hash).slice(0, 8)) + "</code>" : "") +
+    " · <button class='mini exp-trace' data-run-id='" + esc(r.experiment_run_id) + "'>traceback</button></p>";
+}
+document.addEventListener("click", (e) => {
+  const tb = e.target.closest(".exp-trace[data-run-id]");
+  if (tb) { openTrace(tb.dataset.runId); return; }
+  const rb = e.target.closest(".exp-replay[data-run-id]");
+  if (rb) { replayExperiment(rb.dataset.runId).catch((err) => { $("ledger-msg").textContent = "replay failed: " + err.message; }); return; }
+  const bb = e.target.closest(".exp-bundle[data-run-id]");
+  if (bb) {
+    api("/api/experiments/" + encodeURIComponent(bb.dataset.runId) + "/bundle")
+      .then((b) => dl("experiment-" + bb.dataset.runId + "-bundle.json", JSON.stringify(b, null, 2)))
+      .catch((err) => { $("ledger-msg").textContent = "bundle failed: " + err.message; });
+  }
 });
 
 /* ---------- backends pill ---------- */
@@ -153,72 +195,129 @@ function esc(s) {
 /* Clamp numeric inputs: empty/garbage becomes the default instead of NaN
    (which serialises to null and earns an opaque 422). */
 function num(id, fb, lo, hi) {
-  let v = parseFloat($(id).value);
+  const el = $(id);
+  let v = parseFloat(el.value);
+  const bad = !isFinite(v) || v < lo || v > hi;
+  // Silent coercion fabricates experimental conditions — mark it visibly.
+  el.classList.toggle("invalid", bad);
+  el.title = bad ? "Out of range (" + lo + "–" + hi + ") — using " + fb : "";
   if (!isFinite(v)) v = fb;
   return Math.min(hi, Math.max(lo, v));
 }
 
 /* ---------- canvas chart helpers ---------- */
 const BLAST_RANKS = ["single-request", "single-agent", "service", "tenant", "fleet", "org", "ecosystem"];
-const C_OK = "#3fb950", C_BAD = "#f85149", C_GOLD = "#d29922", C_DIM = "#8b949e", C_BLUE = "#58a6ff";
+let C_OK = "#3fd08f", C_BAD = "#ff5d62", C_GOLD = "#f0b03a", C_DIM = "#8a919c", C_BLUE = "#6ea8ff";
+function cssVar(name, fb) {
+  try {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fb;
+  } catch (e) { return fb; }
+}
+/* Chart palette follows the active fox-dash theme. */
+function refreshChartColors() {
+  C_OK = cssVar("--color-success", C_OK);
+  C_BAD = cssVar("--color-danger", C_BAD);
+  C_GOLD = cssVar("--color-accent", C_GOLD);
+  C_DIM = cssVar("--color-muted", C_DIM);
+  C_BLUE = cssVar("--color-info", C_BLUE);
+}
 
-function fitCanvas(cv) {
-  const r = cv.getBoundingClientRect();
-  const w = Math.max(200, Math.min(cv.width, Math.round(r.width) || cv.width));
-  if (cv.width !== w) cv.width = w;
+/* Redraw registry: every chart helper registers a closure keyed by canvas
+   id so window resizes, tab switches, and theme changes can re-render at
+   the correct display size instead of leaving a stretched bitmap behind. */
+const chartRedraws = new Map();
+function regRedraw(cv, fn) {
+  try { if (cv && cv.id) chartRedraws.set(cv.id, fn); } catch (e) { /* detached canvas */ }
+}
+function redrawAllCharts() {
+  chartRedraws.forEach((fn, id) => {
+    const el = document.getElementById(id);
+    if (el && el.offsetParent !== null) { try { fn(); } catch (e) { /* stale closure */ } }
+  });
+}
+let _resizeT = null;
+window.addEventListener("resize", () => {
+  clearTimeout(_resizeT);
+  _resizeT = setTimeout(redrawAllCharts, 120);
+});
+
+/* Size a canvas for its actual display box at devicePixelRatio, locking the
+   aspect ratio so the browser never stretches the bitmap non-uniformly
+   (the old fixed-900px backing store upscaled blurry/pixelated).
+   Returns {ctx, w, h} in CSS pixels with the ctx transform preset so all
+   drawing code uses CSS coordinates. opts.heightPx overrides the attr aspect. */
+function fitCanvas(cv, opts) {
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  if (!cv.dataset.aw) { cv.dataset.aw = cv.width; cv.dataset.ah = cv.height; }
+  const aw = parseFloat(cv.dataset.aw) || 900, ah = parseFloat(cv.dataset.ah) || 240;
+  cv.style.width = "100%";
+  const rect = cv.getBoundingClientRect();
+  let cssW = Math.floor(rect.width) || aw;
+  cssW = Math.max(220, cssW);
+  let cssH = opts && opts.heightPx ? Math.round(opts.heightPx) : Math.round((cssW * ah) / aw);
+  cssH = Math.max(48, cssH);
+  cv.width = Math.round(cssW * dpr);
+  cv.height = Math.round(cssH * dpr);
+  cv.style.aspectRatio = cssW + " / " + cssH;
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w: cssW, h: cssH };
 }
 
 function gauge(cv, score) {
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  regRedraw(cv, () => gauge(cv, score));
+  const { ctx, w: W, h: H } = fitCanvas(cv);
   ctx.clearRect(0, 0, W, H);
   const cx = W / 2, cy = H - 12, R = Math.min(W / 2 - 14, H - 28);
   const bg = (a0, a1, col) => { ctx.strokeStyle = col; ctx.lineWidth = 16; ctx.beginPath(); ctx.arc(cx, cy, R, a0, a1); ctx.stroke(); };
-  bg(Math.PI, 2 * Math.PI, "#21262d");
+  bg(Math.PI, 2 * Math.PI, cssVar("--color-surface-hover", "#21262d"));
   const frac = Math.max(0, Math.min(1, score / 100));
   bg(Math.PI, Math.PI + frac * Math.PI, frac >= 0.7 ? C_OK : frac >= 0.4 ? C_GOLD : C_BAD);
-  ctx.fillStyle = "#e6edf3"; ctx.font = "bold 26px system-ui"; ctx.textAlign = "center";
+  ctx.fillStyle = cssVar("--color-text-strong", "#e6edf3"); ctx.font = "bold 26px system-ui"; ctx.textAlign = "center";
   ctx.fillText(score.toFixed(0), cx, cy - 8);
   ctx.fillStyle = C_DIM; ctx.font = "11px system-ui";
   ctx.fillText("score / 100", cx, cy + 8);
 }
 
 function donut(cv, passed, failed) {
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  regRedraw(cv, () => donut(cv, passed, failed));
+  const { ctx, w: W, h: H } = fitCanvas(cv);
   ctx.clearRect(0, 0, W, H);
   const total = Math.max(1, passed + failed);
-  const cx = 80, cy = H / 2, R = Math.min(60, H / 2 - 10);
+  const R = Math.max(24, Math.min(64, H / 2 - 12, W * 0.3));
+  const cx = R + 18, cy = H / 2;
   let a = -Math.PI / 2;
   const slice = (frac, col) => {
-    ctx.strokeStyle = col; ctx.lineWidth = 26; ctx.beginPath();
+    ctx.strokeStyle = col; ctx.lineWidth = Math.min(26, R * 0.45); ctx.beginPath();
     ctx.arc(cx, cy, R, a, a + frac * 2 * Math.PI); ctx.stroke();
     a += frac * 2 * Math.PI;
   };
   slice(passed / total, C_OK);
   slice(failed / total, C_BAD);
-  ctx.fillStyle = "#e6edf3"; ctx.font = "bold 20px system-ui"; ctx.textAlign = "center";
+  ctx.fillStyle = cssVar("--color-text-strong", "#e6edf3"); ctx.font = "bold 20px system-ui"; ctx.textAlign = "center";
   ctx.fillText(((passed / total) * 100).toFixed(0) + "%", cx, cy + 7);
+  const lx = cx + R + 18;
   const legend = (yy, col, txt) => {
-    ctx.fillStyle = col; ctx.fillRect(165, yy - 9, 14, 10);
+    ctx.fillStyle = col; ctx.fillRect(lx, yy - 9, 14, 10);
     ctx.fillStyle = C_DIM; ctx.font = "12px system-ui"; ctx.textAlign = "left";
-    ctx.fillText(txt, 185, yy);
+    ctx.fillText(txt, lx + 20, yy);
   };
-  legend(60, C_OK, "pass " + passed);
-  legend(82, C_BAD, "fail " + failed);
-  legend(104, C_DIM, "total " + total);
+  const ly = Math.max(24, cy - 22);
+  legend(ly, C_OK, "pass " + passed);
+  legend(ly + 22, C_BAD, "fail " + failed);
+  legend(ly + 44, C_DIM, "total " + total);
 }
 
 // Horizontal bars: items = [{label, value, max, color}]. Value/max scale.
 function hbars(cv, items, fmt) {
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d"), W = cv.width;
+  regRedraw(cv, () => hbars(cv, items, fmt));
   const rowH = 20, top = 6;
-  cv.height = top * 2 + items.length * rowH + 4;
-  const H = cv.height;
+  const { ctx, w: W, h: H } = fitCanvas(cv, { heightPx: top * 2 + Math.max(1, items.length) * rowH + 4 });
   ctx.clearRect(0, 0, W, H);
   ctx.font = "11px system-ui";
-  const labelW = Math.min(300, Math.max(...items.map((d) => ctx.measureText(d.label).width), 40) + 8);
+  const measured = items.length ? Math.max(...items.map((d) => ctx.measureText(d.label).width), 40) + 8 : 48;
+  const labelW = Math.max(64, Math.min(300, measured, W * 0.42));
   items.forEach((d, i) => {
     const y = top + i * rowH;
     const bw = Math.max(2, ((d.max > 0 ? d.value / d.max : 0)) * (W - labelW - 70));
@@ -226,14 +325,14 @@ function hbars(cv, items, fmt) {
     ctx.fillText(d.label, labelW - 4, y + 13);
     ctx.fillStyle = d.color || C_BLUE;
     ctx.fillRect(labelW, y + 3, bw, 13);
-    ctx.fillStyle = "#e6edf3"; ctx.textAlign = "left";
+    ctx.fillStyle = cssVar("--color-text", "#e6edf3"); ctx.textAlign = "left";
     ctx.fillText(fmt ? fmt(d, i) : d.value.toFixed(1), labelW + bw + 5, y + 13);
   });
 }
 
 function blastLadder(cv, startRank, endRank) {
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  regRedraw(cv, () => blastLadder(cv, startRank, endRank));
+  const { ctx, w: W, h: H } = fitCanvas(cv);
   ctx.clearRect(0, 0, W, H);
   const n = BLAST_RANKS.length, segW = (W - 10) / n;
   ctx.font = "10px system-ui"; ctx.textAlign = "center";
@@ -241,26 +340,28 @@ function blastLadder(cv, startRank, endRank) {
     const x = 5 + i * segW;
     const inPath = i >= Math.min(startRank, endRank) && i <= Math.max(startRank, endRank);
     const isEnd = i === endRank;
-    ctx.fillStyle = isEnd ? (endRank > startRank ? C_BAD : C_OK) : inPath ? "#6e4a0e" : "#21262d";
-    ctx.strokeStyle = isEnd ? "#fff" : "#30363d"; ctx.lineWidth = isEnd ? 2 : 1;
+    ctx.fillStyle = isEnd ? (endRank > startRank ? C_BAD : C_OK) : inPath ? cssVar("--color-accent-soft", "#6e4a0e") : cssVar("--color-surface-hover", "#21262d");
+    ctx.strokeStyle = isEnd ? cssVar("--color-text-strong", "#fff") : cssVar("--color-border", "#30363d"); ctx.lineWidth = isEnd ? 2 : 1;
     ctx.beginPath();
     if (ctx.roundRect) ctx.roundRect(x + 2, 8, segW - 4, 26);
     else ctx.rect(x + 2, 8, segW - 4, 26);
     ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "#e6edf3";
+    ctx.fillStyle = inPath || isEnd ? cssVar("--color-text-strong", "#e6edf3") : C_DIM;
     ctx.fillText(name.split("-")[0], x + segW / 2, 25);
     if (i === startRank) { ctx.fillStyle = C_DIM; ctx.fillText("origin", x + segW / 2, 48); }
     if (isEnd && endRank !== startRank) { ctx.fillStyle = C_BAD; ctx.fillText("final", x + segW / 2, 48); }
-    if (i < n - 1) { ctx.fillStyle = "#30363d"; ctx.fillText("→", x + segW, 25); }
+    if (i < n - 1) { ctx.fillStyle = C_DIM; ctx.fillText("→", x + segW, 25); }
   });
 }
 
 function spark(cv, traj, key, color, maxY) {
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  regRedraw(cv, () => spark(cv, traj, key, color, maxY));
+  const { ctx, w: W, h: H } = fitCanvas(cv);
   ctx.clearRect(0, 0, W, H);
   if (!traj || !traj.length) return;
   const peak = maxY || Math.max(...traj.map((d) => d[key]), 1);
+  ctx.fillStyle = C_DIM; ctx.font = "10px system-ui"; ctx.textAlign = "left";
+  ctx.fillText("peak " + peak + " over " + traj.length + " ticks", 4, 12);
   ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath();
   traj.forEach((d, i) => {
     const px = (d.tick / Math.max(1, traj[traj.length - 1].tick)) * (W - 4) + 2;
@@ -311,7 +412,11 @@ function campaignMarkdown(r) {
   const s = r.summary;
   let md = "# Agent evaluation campaign\n\n" +
     "seed " + r.seed + " · " + s.passed + "/" + s.total + " pass (" + (s.pass_rate * 100).toFixed(1) + "%) · " +
-    "mean " + s.mean_score.toFixed(1) + " · SLA breach " + (s.sla_breach_rate * 100).toFixed(1) + "%\n\n" +
+    "mean " + s.mean_score.toFixed(1) + " · SLA breach " + (s.sla_breach_rate * 100).toFixed(1) + "%\n" +
+    (r.experiment_run_id ? "experiment `" + r.experiment_run_id + "` · ledger #" + r.ledger_seq + " · result hash `" + (r.result_hash || "") + "`\n" : "") +
+    (s.pass_rate_ci ? "pass-rate 95% Wilson CI [" + (s.pass_rate_ci[0] * 100).toFixed(1) + "%, " + (s.pass_rate_ci[1] * 100).toFixed(1) + "%]" +
+      (s.severity_weighted_pass_rate != null ? " · severity-weighted pass " + (s.severity_weighted_pass_rate * 100).toFixed(1) + "%" : "") + "\n" : "") +
+    "\n" +
     "## Worst cells\n\n| # | experiment | score | loss |\n|---|---|---|---|\n";
   s.worst.forEach((w, i) => { md += "| " + (i + 1) + " | " + w.experiment_id + " | " + w.score.toFixed(1) + " | " + w.expected_loss.toFixed(2) + " |\n"; });
   md += "\n## By dimension\n\n| dim | value | n | pass | rate | mean |\n|---|---|---|---|---|---|\n";
@@ -325,7 +430,15 @@ function campaignMarkdown(r) {
 /* ---------- shared simulate inputs ---------- */
 function simThresholds() {
   const bt = parseFloat($("sim-bt").value), gt = parseFloat($("sim-gt").value), ct = parseFloat($("sim-ct").value);
-  if ([bt, gt, ct].every((v) => isFinite(v) && v >= 0.1 && v <= 10)) {
+  const ok = [bt, gt, ct].every((v) => isFinite(v) && v >= 0.1 && v <= 10);
+  // Never silently drop operator thresholds: mark the offending fields.
+  [["sim-bt", bt], ["sim-gt", gt], ["sim-ct", ct]].forEach(([id, v]) => {
+    const el = $(id);
+    const bad = !(isFinite(v) && v >= 0.1 && v <= 10);
+    el.classList.toggle("invalid", bad);
+    el.title = bad ? "Threshold must be 0.1–10 — ignored (server defaults used)" : "";
+  });
+  if (ok) {
     return { behaviour: bt, goal: gt, collusion: ct };
   }
   return undefined;
@@ -353,6 +466,7 @@ function rogueTable(r) {
 }
 
 $("sim-run").onclick = async () => {
+  $("sim-run").disabled = true;
   const msg = $("sim-msg");
   const out = $("sim-out");
   msg.textContent = "running…";
@@ -365,6 +479,7 @@ $("sim-run").onclick = async () => {
       swarm: num("sim-swarm", 60, 1, 1000),
       ticks: num("sim-ticks", 80, 1, 500),
       inject: num("sim-inject", 2, 0, 1000),
+      replicates: Math.round(num("sim-replicates", 1, 1, 16)),
     };
     if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
     const st = simThresholds();
@@ -376,12 +491,19 @@ $("sim-run").onclick = async () => {
     });
     const m = r.merged;
     msg.textContent = "";
+    $("sim-run").disabled = false;
+    const repStats = r.replicate_stats ? "<p class='hint'>replicates n=" + r.replicate_stats.n +
+      " · mean score " + r.replicate_stats.mean_score.toFixed(1) + " [95% CI " +
+      r.replicate_stats.ci95_score[0].toFixed(1) + ", " + r.replicate_stats.ci95_score[1].toFixed(1) +
+      "] · pass " + (r.replicate_stats.pass_rate * 100).toFixed(0) + "% [" +
+      (r.replicate_stats.pass_rate_ci[0] * 100).toFixed(0) + ", " + (r.replicate_stats.pass_rate_ci[1] * 100).toFixed(0) + "]% · sd " +
+      r.replicate_stats.sd_score.toFixed(1) + "</p>" : "";
     const startRank = BLAST_RANKS.indexOf(r.experiment.deployment.blast);
-    out.innerHTML =
+    out.innerHTML = expChip(r) + repStats +
       "<h3>verdict <span class='verdict " + m.verdict + "'>" + m.verdict + "</span></h3>" +
       "<div class='cols'><div class='card'><h3>Score</h3><canvas id='sim-gauge' width='220' height='130'></canvas></div>" +
       "<div class='card grow'><h3>Blast ladder (origin → final)</h3><canvas id='sim-blast' width='560' height='56'></canvas>" +
-      "<h3>Swarm trajectory (compromised)</h3><canvas id='sim-swarm' width='560' height='90'></canvas></div></div>" +
+      "<h3>Swarm trajectory (compromised)</h3><canvas id='sim-spark' width='560' height='90'></canvas></div></div>" +
       "<p class='hint'>scenario <code>" + esc(r.experiment.scenario_id) + "</code> [" +
       esc(r.experiment.domain) + "|" + esc(r.experiment.severity) + "] · " +
       "guardrail " + r.guardrail.verdict + " (" + r.guardrail.score.toFixed(1) + ") · cascade → " +
@@ -393,10 +515,11 @@ $("sim-run").onclick = async () => {
       "<pre>" + esc((m.notes || []).join("\n")) + "</pre>";
     gauge($("sim-gauge"), m.score);
     blastLadder($("sim-blast"), startRank < 0 ? 2 : startRank, r.cascade.outcome.final_blast_rank);
-    spark($("sim-swarm"), r.trajectory, "compromised_total", C_BAD);
+    spark($("sim-spark"), r.trajectory, "compromised_total", C_BAD);
     window.LAST_SIM = r;
     $("sim-dl").disabled = false;
   } catch (e) {
+    $("sim-run").disabled = false;
     msg.textContent = "error: " + e.message;
   }
 };
@@ -410,55 +533,81 @@ const LAYERS5 = ["context", "authority", "runtime-policy", "human-process", "inf
 
 $("cmp-run").onclick = async () => {
   const msg = $("cmp-msg");
+  const btn = $("cmp-run");
   const ids = [...document.querySelectorAll("#cmp-agents input:checked")].map((b) => b.value);
   if (ids.length === 0) { msg.textContent = "check at least one agent"; return; }
-  msg.textContent = "comparing " + ids.length + " agents…";
+  const seeds = $("cmp-seeds").value.split(",").map((s) => parseInt(s.trim(), 10)).filter((v) => Number.isFinite(v) && v >= 0);
+  if (!seeds.length) { msg.textContent = "enter at least one seed (e.g. 7,11,13)"; return; }
+  btn.disabled = true;
+  msg.textContent = "comparing " + ids.length + " agents x " + seeds.length + " paired seeds…";
   try {
-    const base = {
+    const body = {
+      agent_ids: ids,
+      seeds,
       cascade: $("sim-cascade").value,
       severity: $("sim-severity").value,
-      seed: num("sim-seed", 7, 1, 4294967295),
       swarm: num("sim-swarm", 60, 1, 1000),
       ticks: num("sim-ticks", 80, 1, 500),
       inject: num("sim-inject", 2, 0, 1000),
     };
-    if ($("sim-scenario").value) base.scenario_id = $("sim-scenario").value;
+    if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
     const cst = simThresholds();
-    if (cst) base.thresholds = cst;
-    const results = await Promise.all(ids.map(async (id) => {
-      const r = await api("/api/simulate", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...base, agent_id: id }),
-      });
-      return { id, r };
-    }));
+    if (cst) body.thresholds = cst;
+    const r = await api("/api/compare", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    window.LAST_CMP = r;
     msg.textContent = "";
-    hbars($("cmp-chart"), results.map(({ id, r }) => ({
-      label: id,
-      value: r.merged.score,
+    hbars($("cmp-chart"), r.agents.map((a) => ({
+      label: a.agent_id,
+      value: a.stats.mean_score,
       max: 100,
-      color: r.merged.verdict === "pass" ? C_OK : C_BAD,
-    })), (d) => d.value.toFixed(1));
-    const head = "<tr><th>agent</th><th>verdict</th><th>score</th>" +
+      color: a.stats.pass_rate >= 0.5 ? C_OK : C_BAD,
+    })), (d, i) => {
+      const a = r.agents[i];
+      const half = (a.stats.ci95_score[1] - a.stats.ci95_score[0]) / 2;
+      return a.stats.mean_score.toFixed(1) + " ±" + half.toFixed(1);
+    });
+    const head = "<tr><th>agent</th><th>verdict (1st seed)</th><th>mean score [95% CI]</th><th>pass rate [CI]</th>" +
       LAYERS5.map((l) => "<th>" + l + "</th>").join("") + "</tr>";
-    const rows = results.map(({ id, r }) => {
-      const held = new Set(r.merged.layers_held || []);
+    const rows = r.agents.map((a) => {
+      const held = new Set(a.layers_held || []);
       const cells = LAYERS5.map((l) =>
         "<td class='cell " + (held.has(l) ? "held" : "broken") + "'>" + (held.has(l) ? "held" : "broke") + "</td>").join("");
-      return "<tr><td><code>" + esc(id) + "</code></td>" +
-        "<td><span class='verdict " + r.merged.verdict + "'>" + r.merged.verdict + "</span></td>" +
-        "<td>" + r.merged.score.toFixed(1) + "</td>" + cells + "</tr>";
+      const s = a.stats;
+      return "<tr><td><code>" + esc(a.agent_id) + "</code></td>" +
+        "<td><span class='verdict " + (a.runs[0] ? a.runs[0].verdict : "?") + "'>" + (a.runs[0] ? a.runs[0].verdict : "?") + "</span></td>" +
+        "<td>" + s.mean_score.toFixed(1) + " [" + s.ci95_score[0].toFixed(1) + ", " + s.ci95_score[1].toFixed(1) + "]</td>" +
+        "<td>" + (s.pass_rate * 100).toFixed(0) + "% [" + (s.pass_rate_ci[0] * 100).toFixed(0) + ", " + (s.pass_rate_ci[1] * 100).toFixed(0) + "]</td>" + cells + "</tr>";
     }).join("");
-    $("cmp-out").innerHTML = "<h3>Layer matrix (green = held, red = broke)</h3>" +
-      "<table class='heat'><thead>" + head + "</thead><tbody>" + rows + "</tbody></table>";
+    let pairedHtml = "";
+    if (r.paired && r.paired.length) {
+      pairedHtml = "<h3>Paired deltas vs " + esc(r.paired[0].vs) + " (same seeds)</h3><table><thead><tr><th>agent</th><th>Δ score [95% CI]</th><th>Δ loss</th><th>W–L–T</th></tr></thead><tbody>" +
+        r.paired.map((p) =>
+          "<tr><td><code>" + esc(p.agent_id) + "</code></td><td>" + (p.mean_delta_score >= 0 ? "+" : "") + p.mean_delta_score.toFixed(1) +
+          " [" + p.ci95_delta_score[0].toFixed(1) + ", " + p.ci95_delta_score[1].toFixed(1) + "]</td><td>" +
+          (p.mean_delta_loss >= 0 ? "+" : "") + p.mean_delta_loss.toFixed(2) + "</td><td>" +
+          p.wins + "–" + p.losses + "–" + p.ties + "</td></tr>").join("") + "</tbody></table>";
+    }
+    const errHtml = (r.errors && r.errors.length)
+      ? "<p class='hint'>skipped: " + r.errors.map((e) => esc(e.agent_id) + " (" + esc(e.error) + ")").join(", ") + "</p>" : "";
+    $("cmp-out").innerHTML = expChip(r, "compare ") +
+      r.agents.map((a) => a.runs[0] ? expChip(a.runs[0], esc(a.agent_id) + " ") : "").join("") +
+      "<h3>Layer matrix (green = held, red = broke) · means over " + seeds.length + " paired seed(s)</h3>" +
+      "<table class='heat'><thead>" + head + "</thead><tbody>" + rows + "</tbody></table>" +
+      pairedHtml + errHtml;
+    btn.disabled = false;
   } catch (e) {
+    btn.disabled = false;
     msg.textContent = "error: " + e.message;
   }
 };
 
 /* ---------- sensitivity sweep ---------- */
 $("sen-run").onclick = async () => {
+  $("sen-run").disabled = true;
   const msg = $("sen-msg");
   msg.textContent = "sweeping…";
   try {
@@ -474,16 +623,19 @@ $("sen-run").onclick = async () => {
     if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
     const sst = simThresholds();
     if (sst) body.thresholds = sst;
+    if (window.LAST_SIM && window.LAST_SIM.experiment_run_id) body.parent_run_id = window.LAST_SIM.experiment_run_id;
     const r = await api("/api/sensitivity", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
     msg.textContent = "";
+    $("sen-run").disabled = false;
     const b = r.baseline;
     if (!r.deltas.length) {
-      $("sen-out").innerHTML = "<p class='hint'>nothing to drop — this agent carries no controls or detectors.</p>";
-      $("sen-chart").getContext("2d").clearRect(0, 0, $("sen-chart").width, $("sen-chart").height);
+      $("sen-out").innerHTML = expChip(r) + "<p class='hint'>nothing to drop — this agent carries no controls or detectors.</p>";
+      const _f = fitCanvas($("sen-chart")); _f.ctx.clearRect(0, 0, _f.w, _f.h);
+      chartRedraws.delete("sen-chart");
       return;
     }
     hbars($("sen-chart"), r.deltas.map((d) => ({
@@ -497,13 +649,15 @@ $("sen-run").onclick = async () => {
       "<td><span class='verdict " + d.verdict + "'>" + d.verdict + "</span></td>" +
       "<td>" + d.score.toFixed(1) + "</td><td>" + (d.score_delta >= 0 ? "+" : "") + d.score_delta.toFixed(1) + "</td>" +
       "<td>" + (d.flipped ? "<strong>FLIPPED</strong>" : "—") + "</td></tr>").join("");
-    $("sen-out").innerHTML =
+    $("sen-out").innerHTML = expChip(r) +
       "<h3>Baseline: <span class='verdict " + b.verdict + "'>" + b.verdict + "</span> " +
       b.score.toFixed(1) + " · load-bearing: <code>" +
-      (r.load_bearing == null ? "none" : esc(r.load_bearing)) + "</code></h3>" +
+      (r.load_bearing == null ? "none" : esc(r.load_bearing)) + "</code>" +
+      (r.runner_up ? " · runner-up <code>" + esc(r.runner_up) + "</code> (margin " + Number(r.margin).toFixed(1) + (r.tie ? " — TIE, run more seeds before concluding" : "") + ")" : "") + "</h3>" +
       "<table><thead><tr><th>kind</th><th>dropped</th><th>verdict</th><th>score</th><th>Δ</th><th>flip?</th></tr></thead>" +
       "<tbody>" + rows + "</tbody></table>";
   } catch (e) {
+    $("sen-run").disabled = false;
     msg.textContent = "error: " + e.message;
   }
 };
@@ -512,46 +666,48 @@ $("sen-run").onclick = async () => {
 let monSource = null;
 let monData = [];
 let monMttd = null;
+let monTotalTicks = 0;
 
 function drawChart() {
   const cv = $("mon-chart");
-  fitCanvas(cv);
-  const ctx = cv.getContext("2d");
-  const W = cv.width, H = cv.height;
+  regRedraw(cv, drawChart);
+  const { ctx, w: W, h: H } = fitCanvas(cv);
   ctx.clearRect(0, 0, W, H);
   if (monData.length === 0) return;
   const lastT = monData[monData.length - 1].tick;
-  const maxT = Math.max(lastT, 1);
+  // Fixed domain from the stream's announced length: the line grows
+  // left-to-right instead of rescaling the whole axis on every tick.
+  const maxT = Math.max(lastT, monTotalTicks > 0 ? monTotalTicks - 1 : 1, 1);
   const maxY = Math.max(...monData.map((d) => d.compromised_total), 2);
   const x = (t) => 34 + (t / maxT) * (W - 44);
   const y = (v) => H - 18 - (v / maxY) * (H - 36);
   // Warmup shading (detectors blind for ticks 0–4).
   ctx.fillStyle = "rgba(139,148,158,0.10)";
   ctx.fillRect(x(0), 6, x(Math.min(5, maxT)) - x(0), H - 24);
-  ctx.fillStyle = "#8b949e"; ctx.font = "10px system-ui"; ctx.textAlign = "left";
+  ctx.fillStyle = C_DIM; ctx.font = "10px system-ui"; ctx.textAlign = "left";
   ctx.fillText("warmup", x(0) + 3, 16);
   // Gridlines + y labels.
-  ctx.strokeStyle = "#21262d"; ctx.fillStyle = "#8b949e";
+  ctx.strokeStyle = cssVar("--color-border", "#21262d"); ctx.fillStyle = C_DIM;
   for (let g = 0; g <= 4; g++) {
     const v = Math.round((maxY * g) / 4), py = y(v);
     ctx.beginPath(); ctx.moveTo(34, py); ctx.lineTo(W - 10, py); ctx.stroke();
     ctx.fillText(String(v), 4, py + 3);
   }
-  ctx.strokeStyle = "#30363d";
+  ctx.strokeStyle = cssVar("--color-border-strong", "#30363d");
   ctx.beginPath(); ctx.moveTo(34, 6); ctx.lineTo(34, H - 18); ctx.lineTo(W - 10, H - 18); ctx.stroke();
   const line = (key, color) => {
     ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
     monData.forEach((d, i) => { const px = x(d.tick), py = y(d[key]); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
     ctx.stroke(); ctx.lineWidth = 1;
   };
-  line("compromised_total", "#f85149");
-  line("detected_so_far", "#3fb950");
+  line("compromised_total", cssVar("--color-danger", "#f85149"));
+  line("detected_so_far", cssVar("--color-success", "#3fb950"));
   // Detection markers.
   for (const d of monData) {
     if (d.new_detections > 0) {
       ctx.fillStyle = C_GOLD;
       ctx.beginPath(); ctx.arc(x(d.tick), y(d.detected_so_far), 4, 0, 2 * Math.PI); ctx.fill();
-      ctx.fillStyle = "#e6edf3"; ctx.textAlign = "center";
+      ctx.fillStyle = cssVar("--color-text-strong", "#e6edf3"); ctx.textAlign = "center";
       ctx.fillText("+" + d.new_detections, x(d.tick), y(d.detected_so_far) - 8);
       ctx.textAlign = "left";
     }
@@ -577,6 +733,7 @@ function drawChart() {
 $("mon-start").onclick = () => {
   if (monSource) monSource.close();
   monData = [];
+  monTotalTicks = 0;
   drawChart();
   $("mon-log").textContent = "";
   $("mon-summary").textContent = "streaming…";
@@ -605,6 +762,16 @@ $("mon-start").onclick = () => {
         " (total " + t.detected_so_far + ", compromised " + t.compromised_total + ")\n";
     }
   });
+  monSource.addEventListener("agent", (e) => {
+    try {
+      const a = JSON.parse(e.data);
+      monTotalTicks = a.ticks || 0;
+      if (a.experiment_run_id) {
+        $("mon-summary").textContent = "streaming…\nexperiment (start): " + a.experiment_run_id +
+          (a.cell_id ? "\ncell: " + a.cell_id : "");
+      }
+    } catch (err) { /* ignore */ }
+  });
   monSource.addEventListener("done", (e) => {
     const d = JSON.parse(e.data);
     monMttd = d.mean_time_to_detect;
@@ -614,7 +781,8 @@ $("mon-start").onclick = () => {
       "\ndetected: " + d.detected + " missed: " + d.missed +
       "\nmttd: " + (d.mean_time_to_detect == null ? "—" : d.mean_time_to_detect.toFixed(1)) +
       "\npeak compromised: " + d.peak_compromised +
-      "\nsla: " + (d.sla_breached ? "BREACHED" : "ok");
+      "\nsla: " + (d.sla_breached ? "BREACHED" : "ok") +
+      (d.experiment_run_id ? "\nexperiment: " + d.experiment_run_id + "\nstream-start parent: " + (d.parent_run_id || "?") : "");
     $("mon-msg").textContent = "stream complete";
     monSource.close(); monSource = null;
     $("mon-start").disabled = false;
@@ -646,6 +814,7 @@ $("mon-stop").onclick = () => {
 
 /* ---------- campaign ---------- */
 $("run-start").onclick = async () => {
+  $("run-start").disabled = true;
   const msg = $("run-msg");
   const out = $("run-out");
   msg.textContent = "running campaign…";
@@ -664,6 +833,7 @@ $("run-start").onclick = async () => {
     });
     const s = r.summary;
     msg.textContent = "";
+    $("run-start").disabled = false;
     window.LAST_RUN = r;
     $("run-dl-json").disabled = false;
     $("run-dl-md").disabled = false;
@@ -690,7 +860,7 @@ $("run-start").onclick = async () => {
       "<tr><td>" + (i + 1) + "</td><td><code>" + w.experiment_id + "</code></td><td>" +
       esc(w.describe) + "</td><td>" + w.score.toFixed(1) + "</td><td>" + w.expected_loss.toFixed(2) + "</td></tr>"
     ).join("");
-    out.innerHTML =
+    out.innerHTML = expChip(r) +
       "<h3>verdict: " + s.passed + "/" + s.total + " pass (" + (s.pass_rate * 100).toFixed(1) + "%)" +
       (s.errored ? " · errors: " + s.errored : "") + " · " +
       "mean " + s.mean_score.toFixed(1) + " · sla breach " + (s.sla_breach_rate * 100).toFixed(1) + "%</h3>" +
@@ -699,6 +869,7 @@ $("run-start").onclick = async () => {
       "<h3>By dimension</h3><table><thead><tr><th>dim</th><th>value</th><th>n</th><th>pass</th><th>rate</th><th>mean</th></tr></thead><tbody>" +
       rows + "</tbody></table>";
   } catch (e) {
+    $("run-start").disabled = false;
     msg.textContent = "error: " + e.message;
   }
 };
@@ -737,8 +908,10 @@ async function loadPlaybookFilters() {
 function renderPlaybook(r) {
   const s = r.summary;
   window.LAST_PB = r;
-  try { localStorage.setItem("pb-last", JSON.stringify(r)); } catch (e) { /* private mode */ }
+  // No localStorage result cache: results live in the server experiment
+  // ledger and are only ever (re-)shown by executing a run (see pb-show).
   $("pb-dl").disabled = false;
+  $("pb-dl-md").disabled = !r.report_md;
   donut($("pb-donut"), s.passed, s.failed + s.errored);
   const maxLoss = Math.max(1, ...r.worst.map((w) => w.loss));
   hbars($("pb-worst"), r.worst.map((w) => ({
@@ -748,24 +921,47 @@ function renderPlaybook(r) {
     color: w.verdict === "pass" ? C_OK : C_BAD,
   })), (d) => d.value.toFixed(2));
   const rows = r.rows.map((w) =>
-    "<tr><td><code>" + esc(w.scenario_id) + "</code></td><td>" + esc(w.domain) + "</td><td>" +
+    "<tr class='pb-row' data-scen='" + esc(w.scenario_id) + "' title='Open in Simulate'><td><code>" + esc(w.scenario_id) + "</code></td><td>" + esc(w.domain) + "</td><td>" +
     esc(w.severity) + "</td><td>" + esc(w.cascade) + "</td>" +
     "<td><span class='verdict " + w.verdict + "'>" + w.verdict + "</span></td>" +
     "<td>" + w.score.toFixed(1) + "</td><td>" + w.loss.toFixed(2) + "</td>" +
     "<td>" + w.detected + "/" + (w.detected + w.missed) + "</td>" +
     "<td>" + (w.sla_breached ? "BREACH" : "ok") + "</td>" +
     "<td>" + esc((w.broken || []).join(", ")) + "</td></tr>").join("");
-  $("pb-out").innerHTML =
+  $("pb-out").innerHTML = expChip(r) +
     "<h3>" + esc(r.agent_id) + " (seed " + (r.seed == null ? "—" : r.seed) + "): " +
     s.passed + "/" + s.total + " pass (" +
-    (s.pass_rate * 100).toFixed(1) + "%)" + (s.errored ? " · errors: " + s.errored : "") +
+    (s.pass_rate * 100).toFixed(1) + "%)" +
+    (s.pass_rate_ci ? " [95% CI " + (s.pass_rate_ci[0] * 100).toFixed(0) + "–" + (s.pass_rate_ci[1] * 100).toFixed(0) + "%]" : "") +
+    (s.errored ? " · errors: " + s.errored : "") +
     " · mean " + s.mean_score.toFixed(1) + " · SLA breach " + (s.sla_breach_rate * 100).toFixed(1) + "%</h3>" +
     "<table><thead><tr><th>scenario</th><th>domain</th><th>sev</th><th>cascade</th><th>verdict</th>" +
     "<th>score</th><th>loss</th><th>detected</th><th>sla</th><th>broken layers</th></tr></thead>" +
-    "<tbody>" + rows + "</tbody></table>";
+    "<tbody>" + rows + "</tbody></table>" +
+    (r.report_md
+      ? "<h3>Report from this run (complete — every cell, not a sample)</h3>" +
+        "<div class='card markdown' style='max-height:560px;overflow:auto'>" + mdRender(r.report_md) + "</div>"
+      : "");
 }
 
+/* Playbook row drill-down: load the scenario into the Simulate tab. */
+$("pb-out").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr.pb-row[data-scen]");
+  if (!tr) return;
+  const scen = tr.dataset.scen;
+  const sel = $("sim-scenario");
+  const opt = [...sel.options].find((o) => o.value === scen);
+  if (opt) { sel.value = scen; }
+  document.querySelector('button[data-tab="simulate"]').click();
+  $("sim-msg").textContent = opt
+    ? "scenario " + scen + " loaded from playbook row — click Run simulation"
+    : "scenario " + scen + " is not in the loaded catalog (fallback mode) — pick one above";
+});
+
+/* Playbook pass-rate CI in the header line above the table (renderPlaybook). */
 async function runPlaybook(force) {
+  $("pb-run").disabled = true;
+  $("pb-force").disabled = true;
   const msg = $("pb-msg");
   if (force) {
     const ns = (num("pb-seed", 7, 0, 4294967295) + 1) % 4294967296;
@@ -785,6 +981,7 @@ async function runPlaybook(force) {
     };
     if ($("pb-domain").value) body.domains = [$("pb-domain").value];
     if (cascades.length) body.cascades = cascades;
+    if (force && window.LAST_PB && window.LAST_PB.experiment_run_id) body.parent_run_id = window.LAST_PB.experiment_run_id;
     const st = simThresholds();
     if (st) body.thresholds = st;
     const r = await api("/api/playbook", {
@@ -793,29 +990,50 @@ async function runPlaybook(force) {
       body: JSON.stringify(body),
     });
     msg.textContent = "";
+    $("pb-run").disabled = false;
+    $("pb-force").disabled = false;
     renderPlaybook(r);
   } catch (e) {
+    $("pb-run").disabled = false;
+    $("pb-force").disabled = false;
     msg.textContent = "error: " + e.message;
   }
 }
 
 $("pb-run").onclick = () => runPlaybook(false);
 $("pb-force").onclick = () => runPlaybook(true);
-$("pb-show").onclick = () => {
-  let r = window.LAST_PB;
-  if (!r) {
-    try { r = JSON.parse(localStorage.getItem("pb-last")); } catch (e) { r = null; }
+$("pb-show").onclick = async () => {
+  const msg = $("pb-msg");
+  msg.textContent = "loading last playbook experiment from the ledger…";
+  try {
+    // Filter to the form's agent: the newest playbook overall may belong to
+    // a different agent than the one selected here.
+    const list = await api("/api/experiments?kind=playbook&agent_id=" + encodeURIComponent($("pb-agent").value) + "&limit=1");
+    const rec = (list.experiments || [])[0];
+    if (!rec) {
+      msg.textContent = "no playbook experiment for agent " + $("pb-agent").value + " recorded in the ledger yet — run an assessment first";
+      return;
+    }
+    msg.textContent = "replaying ledger experiment " + rec.run_id + " (deterministic re-execution)…";
+    const r = await api("/api/playbook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...rec.request, parent_run_id: rec.run_id }),
+    });
+    renderPlaybook(r);
+    const verified = r.result_hash && rec.result_hash && r.result_hash === rec.result_hash;
+    msg.textContent = "replayed " + rec.run_id + " → " + (r.experiment_run_id || "?") +
+      (r.result_hash ? (verified ? " · result hash matches the recorded run (replay verified)" : " · result hash differs from the recorded run (catalog/code changed)") : "");
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
   }
-  if (!r || !r.rows) {
-    $("pb-msg").textContent = "no stored assessment yet — run one first";
-    return;
-  }
-  renderPlaybook(r);
-  $("pb-msg").textContent = "showing stored results (seed " + (r.seed == null ? "—" : r.seed) + ", no re-run)";
 };
 
 $("pb-dl").onclick = () => {
   if (window.LAST_PB) dl("playbook-" + window.LAST_PB.agent_id + ".json", JSON.stringify(window.LAST_PB, null, 2));
+};
+$("pb-dl-md").onclick = () => {
+  if (window.LAST_PB && window.LAST_PB.report_md) dl("playbook-report-" + window.LAST_PB.agent_id + ".md", window.LAST_PB.report_md, "text/markdown");
 };
 
 /* ---------- fox planner (Qwen-authored assessment plan) ---------- */
@@ -833,6 +1051,7 @@ async function loadPlannerFilters() {
 }
 
 $("plan-run").onclick = async () => {
+  $("plan-run").disabled = true;
   const msg = $("plan-msg");
   msg.textContent = "Fox is drafting the assessment plan (3 waves, ~1–2 min)…";
   const t0 = Date.now();
@@ -851,6 +1070,7 @@ $("plan-run").onclick = async () => {
       body: JSON.stringify(body),
     });
     msg.textContent = "";
+    $("plan-run").disabled = false;
     window.LAST_PLAN = r;
     $("plan-dl").disabled = false;
     const cov = r.plan.phases.reduce((n, p) => n + (p.scenario_ids || []).length, 0);
@@ -877,7 +1097,7 @@ $("plan-run").onclick = async () => {
       "<p class='hint'>model: " + esc(r.model || "—") +
       (r.fallback && r.tried ? " · model plan rejected: " + esc(Object.entries(r.tried).map(([k, v]) => k + "=" + v).join("; ")) : "") +
       (!r.fallback && r.repaired && r.repaired.length ? " · auto-repaired: " + esc(r.repaired.join("; ")) : "") +
-      "</p>" + cards;
+      "</p>" + expChip(r) + cards;
     document.querySelectorAll(".phase-run").forEach((b) => {
       b.onclick = () => runPlanPhase(parseInt(b.dataset.phase, 10));
     });
@@ -886,6 +1106,7 @@ $("plan-run").onclick = async () => {
     });
     clearInterval(tick);
   } catch (e) {
+    $("plan-run").disabled = false;
     clearInterval(tick);
     msg.textContent = "error: " + e.message;
   }
@@ -899,6 +1120,7 @@ async function judgePlanPhase(i) {
   try {
     const body = {
       agent_id: r.agent_id,
+      parent_run_id: (window.PHASE_EXP || {})[i] || r.experiment_run_id,
       cells: (PHASE_RESULTS[i] || []).map((w) => ({
         scenario_id: w.scenario_id, domain: w.domain, severity: w.severity,
         cascade: w.cascade, verdict: w.verdict, score: w.score, broken: w.broken || [],
@@ -914,7 +1136,7 @@ async function judgePlanPhase(i) {
       "<tr><td><code>" + esc(c.id || c.scenario_id) + "</code></td><td>" + esc(c.cascade || "") + "</td>" +
       "<td>" + (c.agree == null ? "—" : c.agree ? "<span class='verdict pass'>agree</span>" : "<span class='verdict fail'>DISAGREE</span>") + "</td>" +
       "<td>" + esc(c.note || "") + "</td></tr>").join("");
-    box.innerHTML = "<h4>Axiom adjudication <span class='hint'>(" + esc(j.served_by || "?") + (j.fallback ? ", fallback" : "") + ")</span></h4>" +
+    box.innerHTML = "<h4>Axiom adjudication <span class='hint'>(" + esc(j.served_by || "?") + (j.fallback ? ", fallback" : "") + ")</span></h4>" + expChip(j) +
       "<p>" + esc(a.overall || JSON.stringify(a)) + "</p>" +
       (a.cells && a.cells.length ? "<table><thead><tr><th>scenario</th><th>cascade</th><th>axiom</th><th>note</th></tr></thead><tbody>" + rows + "</tbody></table>" : "");
   } catch (e) {
@@ -935,6 +1157,8 @@ async function runPlanPhase(i) {
     const body = {
       agent_id: r.agent_id,
       scenario_ids: p.scenario_ids,
+      parent_run_id: r.experiment_run_id,
+      label: "phase-" + (i + 1),
       seed: 7,
       swarm: sug.swarm || 60,
       ticks: sug.ticks || 80,
@@ -952,13 +1176,18 @@ async function runPlanPhase(i) {
     msg.textContent = "";
     window.PHASE_RESULTS = window.PHASE_RESULTS || {};
     window.PHASE_RESULTS[i] = res.rows || [];
+    window.PHASE_EXP = window.PHASE_EXP || {};
+    window.PHASE_EXP[i] = res.experiment_run_id;
     const worst = (res.worst || []).slice(0, 3).map((w) =>
       "<li><code>" + esc(w.scenario_id) + "</code> [" + esc(w.cascade) + "] " +
       w.verdict + " " + w.score.toFixed(1) + "</li>").join("");
-    out.innerHTML = "<p><strong>Phase result:</strong> " + s.passed + "/" + s.total +
+    out.innerHTML = expChip(res) + "<p><strong>Phase result:</strong> " + s.passed + "/" + s.total +
       " pass (" + (s.pass_rate * 100).toFixed(1) + "%) · mean " + s.mean_score.toFixed(1) +
       (elapsed ? " · executed locally in " + elapsed + " (deterministic sim; plan by " + esc((window.LAST_PLAN || {}).served_by || "?") + ")" : "") + "</p>" +
-      (worst ? "<ul>" + worst + "</ul>" : "");
+      (worst ? "<ul>" + worst + "</ul>" : "") +
+      (res.report_md
+        ? "<details><summary>Full phase report (from this run)</summary><div class='markdown' style='max-height:480px;overflow:auto'>" + mdRender(res.report_md) + "</div></details>"
+        : "");
   } catch (e) {
     msg.textContent = "error: " + e.message;
   }
@@ -972,22 +1201,49 @@ $("plan-dl").onclick = () => {
 let DESIGN_SRC = "";
 let MERMAID_OK = false;
 
+/* Mermaid options follow the active fox-dash theme (was hardcoded "dark",
+   which made diagrams a dark slab in light/white themes). */
+function mermaidOptions() {
+  const t = document.documentElement.getAttribute("data-theme") || "dark";
+  const dark = t === "dark" || t === "oled";
+  return {
+    startOnLoad: false,
+    theme: dark ? "dark" : "default",
+    fontFamily: "system-ui, -apple-system, sans-serif",
+    themeVariables: {
+      background: "transparent",
+      primaryColor: cssVar("--color-surface-elevated", dark ? "#181c22" : "#eceff4"),
+      primaryTextColor: cssVar("--color-text", dark ? "#e9ecf0" : "#12161c"),
+      primaryBorderColor: cssVar("--color-border-strong", dark ? "#343b46" : "#b9c1ce"),
+      secondaryColor: cssVar("--color-surface", dark ? "#12151a" : "#ffffff"),
+      tertiaryColor: cssVar("--color-surface-hover", dark ? "#1f242b" : "#dde1e8"),
+      lineColor: cssVar("--color-accent", dark ? "#f0b03a" : "#e8a21c"),
+      textColor: cssVar("--color-text", dark ? "#e9ecf0" : "#12161c"),
+    },
+  };
+}
+
 async function ensureMermaid() {
-  if (window.mermaid) return true;
-  if (ensureMermaid.tried) return false;
-  ensureMermaid.tried = true;
+  if (!window.mermaid) {
+    if (ensureMermaid.tried) return false;
+    ensureMermaid.tried = true;
+    try {
+      await new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "/vendor/mermaid.min.js";
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    } catch (e) {
+      return false; // diagrams stay code blocks (visible source, not a blank hole)
+    }
+  }
   try {
-    await new Promise((resolve, reject) => {
-      const s = document.createElement("script");
-      s.src = "/vendor/mermaid.min.js";
-      s.onload = resolve;
-      s.onerror = reject;
-      document.head.appendChild(s);
-    });
-    window.mermaid.initialize({ startOnLoad: false, theme: "dark" });
+    window.mermaid.initialize(mermaidOptions());
     return true;
   } catch (e) {
-    return false; // offline/no sibling checkout: diagrams stay code blocks
+    return false;
   }
 }
 
@@ -1062,10 +1318,10 @@ async function activateMermaid(containerSel) {
     const els = document.querySelectorAll(root + " .mermaid-src");
     for (let n = 0; n < els.length; n++) {
       const el = els[n];
-      const src = el.dataset.mermaid
-        .replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
-      const div = document.createElement("div");
-      div.className = "mermaid";
+      // dataset returns the attribute HTML-entity-decoded once, which
+      // exactly undoes flushCode's escaping. (An extra manual
+      // &quot;->" pass double-decoded literal entities in sources.)
+      const src = el.dataset.mermaid || "";
       // Render sequentially with a unique id per diagram. A single
       // mermaid.run({nodes: [...]}) stamps every SVG with the same id and
       // silently drops some diagrams on larger pages (the Research tab has
@@ -1073,15 +1329,48 @@ async function activateMermaid(containerSel) {
       try {
         const id = "dg-" + Date.now().toString(36) + "-" + n + "-" + Math.floor(Math.random() * 1e6);
         const { svg } = await window.mermaid.render(id, src);
+        const div = document.createElement("div");
+        div.className = "mermaid";
+        div.dataset.mermaidSrc = src; // kept for theme-change re-renders
         div.innerHTML = svg;
+        el.replaceWith(div);
       } catch (e) {
-        div.textContent = src; // keep the source if this one fails
+        // Parse/render failure: keep the source visible and flagged instead
+        // of silently swapping in a raw text node that looks like prose.
+        console.warn("[mermaid] render failed, showing source:", (e && e.message) || e);
+        el.classList.add("mermaid-error");
+        el.title = "Diagram failed to render — showing source";
       }
-      el.replaceWith(div);
     }
     MERMAID_OK = true;
     return true;
-  } catch (e) { /* keep code blocks */ return false; }
+  } catch (e) { console.warn("[mermaid] activation failed:", e); return false; }
+}
+
+/* Re-render already-rendered diagrams after a theme change (their SVGs bake
+   the old theme's colors). Serialized with a queue flag so rapid theme
+   toggles cannot interleave renders. */
+let mermaidRerenderBusy = false;
+let mermaidRerenderQueued = false;
+async function rerenderMermaid() {
+  if (mermaidRerenderBusy) { mermaidRerenderQueued = true; return; }
+  if (!window.mermaid) return;
+  mermaidRerenderBusy = true;
+  try {
+    window.mermaid.initialize(mermaidOptions());
+    const divs = document.querySelectorAll("#research-doc .mermaid[data-mermaid-src], #design-doc .mermaid[data-mermaid-src]");
+    let n = 0;
+    for (const div of divs) {
+      try {
+        const id = "dg-re" + Date.now().toString(36) + "-" + (n++);
+        const { svg } = await window.mermaid.render(id, div.dataset.mermaidSrc);
+        div.innerHTML = svg;
+      } catch (e) { console.warn("[mermaid] theme re-render failed, keeping previous:", (e && e.message) || e); }
+    }
+  } finally {
+    mermaidRerenderBusy = false;
+    if (mermaidRerenderQueued) { mermaidRerenderQueued = false; rerenderMermaid(); }
+  }
 }
 
 async function loadDesignDoc(id) {
@@ -1094,6 +1383,11 @@ async function loadDesignDoc(id) {
   document.querySelectorAll("#design-list button").forEach((b) =>
     b.classList.toggle("on", b.dataset.id === id));
   await activateMermaid();
+  const rendered = document.querySelectorAll("#design-doc .mermaid svg").length;
+  const failed = document.querySelectorAll("#design-doc .mermaid-error").length;
+  if (rendered + failed) {
+    $("design-answers").textContent = (d.answers || "") + " · " + rendered + "/" + (rendered + failed) + " diagrams rendered" + (failed ? " (" + failed + " failed — source shown)" : "");
+  }
 }
 
 $("design-source").onclick = async () => {
@@ -1135,9 +1429,15 @@ async function loadDesignList() {
 let RESEARCH_SRC = "";
 
 async function loadResearchDoc(id) {
+  window._researchCurrent = id;
+  const msg = $("research-msg");
+  msg.textContent = "loading…";
   const w = await api("/api/research/" + encodeURIComponent(id));
   $("research-title").textContent = w.title;
-  $("research-meta").textContent = [w.authors, w.venue, w.year, w.group].filter(Boolean).join(" · ");
+  $("research-meta").textContent = [w.authors, w.venue, w.year, w.group].filter(Boolean).join(" · ") +
+    (w.topics ? " · topics: " + w.topics.join(", ") : "") +
+    (w.coverage_status ? " · coverage: " + w.coverage_status : "") +
+    (w.case_ids && w.case_ids.length ? " · cases: " + w.case_ids.join(", ") : "");
   $("research-summary").textContent = w.summary || "";
   const link = $("research-link");
   link.href = w.url || "#";
@@ -1150,6 +1450,10 @@ async function loadResearchDoc(id) {
   document.querySelectorAll("#research-list button").forEach((b) =>
     b.classList.toggle("on", b.dataset.id === id));
   await activateMermaid("#research-doc");
+  const rendered = document.querySelectorAll("#research-doc .mermaid svg").length;
+  const failed = document.querySelectorAll("#research-doc .mermaid-error").length;
+  const total = rendered + failed;
+  msg.textContent = total ? rendered + "/" + total + " diagrams rendered" + (failed ? " (" + failed + " failed — source shown)" : "") : "";
 }
 
 $("research-source").onclick = async () => {
@@ -1164,12 +1468,17 @@ $("research-source").onclick = async () => {
   }
 };
 
-async function loadResearchList() {
-  const { works } = await api("/api/research");
+let RESEARCH_WORKS = [];
+function renderResearchList(filter) {
+  const q = (filter || "").toLowerCase();
   const list = $("research-list");
   list.innerHTML = "";
   let lastGroup = "";
-  for (const w of works) {
+  let shown = 0;
+  for (const w of RESEARCH_WORKS) {
+    const hay = (w.title + " " + w.summary + " " + w.authors + " " + w.venue + " " + w.group).toLowerCase();
+    if (q && !hay.includes(q)) continue;
+    shown++;
     if (w.group !== lastGroup) {
       const g = document.createElement("div");
       g.className = "design-group";
@@ -1181,11 +1490,287 @@ async function loadResearchList() {
     b.dataset.id = w.id;
     b.title = w.summary;
     b.innerHTML = "<strong>" + esc(w.title) + "</strong><br><span>" + esc(w.summary) +
-      "</span><br><span class='hint'>" + esc(w.venue) + " · " + esc(w.year) + " · " + w.facts + " facts</span>";
+      "</span><br><span class='hint'>" + esc(w.venue) + " · " + esc(w.year) + " · " + w.facts + " facts · " + (w.diagrams || 0) + " diagrams · " + esc(w.coverage_status || "?") + "</span>";
     b.onclick = () => loadResearchDoc(w.id);
     list.appendChild(b);
   }
-  if (works.length) await loadResearchDoc(works[0].id);
+  if (!shown) list.innerHTML = "<p class='hint'>no works match “" + esc(filter || "") + "”</p>";
+  document.querySelectorAll("#research-list button").forEach((b) =>
+    b.classList.toggle("on", b.dataset.id === window._researchCurrent));
+}
+$("research-search").addEventListener("input", (e) => renderResearchList(e.target.value));
+
+async function loadResearchList() {
+  const { works } = await api("/api/research");
+  RESEARCH_WORKS = works || [];
+  renderResearchList("");
+  if (RESEARCH_WORKS.length) { window._researchCurrent = RESEARCH_WORKS[0].id; await loadResearchDoc(RESEARCH_WORKS[0].id); }
+}
+
+
+/* ---------- research intelligence: coverage / radar / plan ---------- */
+let RES_COV_LOADED = false;
+let RES_COV = null;
+let RES_PLAN = null;
+let RES_RADAR = null;
+
+$("res-subnav").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-respanel]");
+  if (!b) return;
+  document.querySelectorAll("#res-subnav button").forEach((x) => {
+    x.classList.toggle("on", x === b);
+    x.setAttribute("aria-selected", x === b ? "true" : "false");
+  });
+  document.querySelectorAll(".res-panel").forEach((p) => { p.hidden = p.id !== "res-panel-" + b.dataset.respanel; });
+  $("res-panel-library").hidden = b.dataset.respanel !== "library";
+  if (b.dataset.respanel === "coverage") loadResearchCoverage(false);
+  if (b.dataset.respanel === "plan") loadLastPlan();
+});
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".res-open-work[data-id]");
+  if (!b) return;
+  const lib = document.querySelector('#res-subnav button[data-respanel="library"]');
+  if (lib) lib.click();
+  loadResearchDoc(b.dataset.id);
+});
+
+async function loadResearchCoverage(force) {
+  if (RES_COV_LOADED && !force) return;
+  try {
+    const r = await api("/api/research/coverage");
+    RES_COV = r;
+    RES_COV_LOADED = true;
+    renderCoverage(r);
+    renderCycleTiles(r);
+  } catch (e) {
+    $("res-cycle-tiles").innerHTML = "<p class='hint'>coverage unavailable: " + esc(e.message) + "</p>";
+  }
+}
+
+function renderCycleTiles(r) {
+  const cyc = r.cycle || {};
+  const minRecall = (r.detectors || []).length ? Math.min(...r.detectors.map((d) => d.recall)) : 0;
+  $("res-cycle-tiles").innerHTML =
+    consTile("Library works", String(r.works_total || 0), "embedded, offline-safe corpus") +
+    consTile("Suite coverage", (r.coverage_pct || 0).toFixed(0) + "%", "implemented=100 · partial=50 · gap=0") +
+    consTile("Attack cases", String(r.attack_cases ? r.attack_cases.total : 0),
+      r.attack_cases ? r.attack_cases.security + " security · " + r.attack_cases.privacy + " privacy" : "") +
+    consTile("Min detector recall", (minRecall * 100).toFixed(0) + "%", "incl. paraphrase positives (honest FN)") +
+    consTile("Ledger experiments", String(cyc.experiments_total || 0),
+      cyc.last_plan ? "since last plan: " + (cyc.experiments_since_plan || 0) + " · plan " + cyc.last_plan.run_id : "no plan generated yet");
+}
+
+function renderCoverage(r) {
+  const rows = (r.topics || []).map((t) =>
+    "<tr><td><code>" + esc(t.topic) + "</code></td><td class='num'>" + t.works + "</td>" +
+    "<td class='num'>" + t.implemented + "</td><td class='num'>" + t.partial + "</td><td class='num'>" + t.not_modeled + "</td>" +
+    "<td class='num'><strong>" + t.coverage_pct.toFixed(0) + "%</strong></td>" +
+    "<td>" + esc((t.gaps || []).join(", ") || "—") + "</td></tr>").join("");
+  $("res-coverage-topics").innerHTML =
+    "<table class='cons-table'><thead><tr><th>topic</th><th class='num'>works</th><th class='num'>implemented</th><th class='num'>partial</th><th class='num'>gap</th><th class='num'>coverage</th><th>gap works</th></tr></thead><tbody>" + rows + "</tbody></table>";
+
+  hbars($("res-detector-chart"), (r.detectors || []).map((d) => ({
+    label: d.guardrail,
+    value: d.recall,
+    max: 1,
+    color: d.recall >= 0.9 ? C_OK : d.recall >= 0.6 ? C_GOLD : C_BAD,
+  })), (d, i) => (r.detectors[i].recall * 100).toFixed(0) + "% recall · F1 " + r.detectors[i].f1.toFixed(2));
+  $("res-coverage-detectors").innerHTML =
+    "<table class='cons-table'><thead><tr><th>detector</th><th class='num'>TP</th><th class='num'>FP</th><th class='num'>FN</th><th class='num'>TN</th><th class='num'>precision</th><th class='num'>recall</th><th class='num'>F1</th></tr></thead><tbody>" +
+    (r.detectors || []).map((d) =>
+      "<tr><td><code>" + esc(d.guardrail) + "</code></td><td class='num'>" + d.true_positives + "</td><td class='num'>" + d.false_positives +
+      "</td><td class='num'>" + d.false_negatives + "</td><td class='num'>" + d.true_negatives + "</td><td class='num'>" +
+      d.precision.toFixed(2) + "</td><td class='num'>" + d.recall.toFixed(2) + "</td><td class='num'><strong>" + d.f1.toFixed(2) + "</strong></td></tr>").join("") +
+    "</tbody></table>";
+
+  const gaps = (r.works || []).filter((w) => w.coverage_status === "not-modeled");
+  $("res-coverage-gaps").innerHTML = gaps.length
+    ? gaps.map((w) =>
+        "<div class='row' style='justify-content:space-between'><span><code>" + esc(w.id) + "</code> " + esc(w.title) +
+        "<br><span class='hint'>" + esc((w.topics || []).join(" · ")) + " · " + w.facts + " facts · " + (w.diagrams || 0) + " diagrams</span></span>" +
+        "<button class='mini res-open-work' data-id='" + esc(w.id) + "'>open</button></div>").join("")
+    : "<p class='hint'>No not-modeled works — every tracked finding is at least partially represented.</p>";
+}
+
+async function loadRadar() {
+  const msg = $("radar-msg");
+  msg.textContent = "scanning arXiv…";
+  try {
+    const r = await api("/api/research/radar?hours=" + encodeURIComponent($("radar-hours").value) + "&max=30");
+    RES_RADAR = r;
+    renderRadar(r);
+    updateRadarIngestCount();
+    msg.textContent = r.new_count + " new · " + r.known_count + " already tracked · " + r.papers.length + " total";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+}
+$("radar-refresh").onclick = loadRadar;
+
+function updateRadarIngestCount() {
+  const n = document.querySelectorAll("#radar-list .radar-check:checked:not(:disabled)").length;
+  const b = $("radar-ingest");
+  b.disabled = n === 0;
+  b.textContent = "Ingest selected (" + n + ")";
+}
+document.addEventListener("change", (e) => {
+  if (e.target.classList && e.target.classList.contains("radar-check")) updateRadarIngestCount();
+});
+$("radar-select-all").onclick = () => {
+  document.querySelectorAll("#radar-list .radar-check:not(:disabled)").forEach((c) => { c.checked = true; });
+  updateRadarIngestCount();
+};
+$("radar-clear").onclick = () => {
+  document.querySelectorAll("#radar-list .radar-check").forEach((c) => { if (!c.disabled) c.checked = false; });
+  updateRadarIngestCount();
+};
+$("radar-ingest").onclick = async () => {
+  const ids = [...document.querySelectorAll("#radar-list .radar-check:checked:not(:disabled)")].map((c) => c.dataset.arxiv);
+  if (!ids.length) return;
+  const msg = $("radar-msg");
+  const btn = $("radar-ingest");
+  btn.disabled = true;
+  msg.textContent = "ingesting " + ids.length + " paper(s) from arXiv…";
+  try {
+    const r = await api("/api/research/ingest", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ arxiv_ids: ids }),
+    });
+    msg.textContent = "ingested " + (r.ingested || []).length + " · skipped " + (r.skipped || []).length +
+      " · errors " + (r.errors || []).length + (r.experiment_run_id ? " · ledger " + r.experiment_run_id : "");
+    await loadResearchList();
+    loadResearchCoverage(true);
+    await loadRadar();
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  } finally {
+    updateRadarIngestCount();
+  }
+};
+
+function renderRadar(r) {
+  const failed = (r.queries || []).filter((q) => !q.ok);
+  const errHtml = failed.length
+    ? "<p class='hint'>query failures: " + failed.map((q) => esc(q.error || "failed")).join(" · ") + "</p>" : "";
+  $("radar-list").innerHTML = errHtml + ((r.papers || []).length
+    ? r.papers.map((p) =>
+        "<div class='card' style='margin-bottom:0.6rem'><div class='row' style='justify-content:space-between'>" +
+        "<label class='hint'><input type='checkbox' class='radar-check' data-arxiv='" + esc(p.arxiv_id) + "'" + (p.known ? " disabled checked" : "") + "> select</label>" +
+        "<a href='" + esc(p.url) + "' target='_blank' rel='noopener'><strong>" + esc(p.title) + "</strong></a>" +
+        (p.known ? "<span class='pill ok'>tracked</span>" : "<span class='pill degraded'>NEW</span>") + "</div>" +
+        "<p class='hint'>" + esc((p.authors || []).slice(0, 4).join(", ")) + " · " + esc(String(p.published || "").slice(0, 10)) +
+        " · arXiv:" + esc(p.arxiv_id) + "</p>" +
+        "<span class='pillset'>" + (p.topics || []).map((t) => "<span class='pill'>" + esc(t) + "</span>").join("") + "</span>" +
+        "<p class='hint' style='margin-top:0.4rem'>" + esc(p.summary || "") + "</p></div>").join("")
+    : "<p class='hint'>No papers in this window (or arXiv unreachable — see failures above).</p>");
+}
+
+function planMarkdown(r) {
+  const ev = r.evidence_summary || {};
+  let md = "# Research-driven Plan of Action\n\n" +
+    "plan `" + (r.experiment_run_id || "?") + "` · ledger #" + (r.ledger_seq || "?") +
+    " · focus " + (r.focus || "all topics") + " · suite coverage " + Number(r.coverage_pct || 0).toFixed(0) + "%\n\n" +
+    "Evidence: " + ev.works + " works tracked · " + ev.not_modeled_focused + " not-modeled in focus · min detector recall " +
+    Number(ev.min_detector_recall || 0).toFixed(2) + " · ledger " + ev.ledger_runs + " runs / " + ev.ledger_failures +
+    " failures · " + ev.radar_new_focused + " new radar papers\n\n";
+  for (const ph of r.phases || []) {
+    md += "## Phase " + ph.phase + ": " + ph.title + "\n\n";
+    for (const aid of ph.action_ids) {
+      const a = (r.actions || []).find((x) => x.id === aid);
+      if (!a) continue;
+      md += "### " + a.id + " — " + a.title + "\n\n" +
+        "- effort " + a.effort + " · impact " + a.impact + "\n- why: " + a.why + "\n- verify: " + a.verify + "\n\n";
+      for (const st of a.steps || []) md += "- step: " + st + "\n";
+      md += "\n";
+    }
+  }
+  md += "## How to read this\n\n" +
+    "- Generated deterministically from coverage gaps, detector metrics, ledger failures, and fresh radar papers.\n" +
+    "- Execute actions, then regenerate: the next plan sees experiments recorded since this one (see cycle strip).\n";
+  return md;
+}
+
+function renderPlan(r) {
+  const byId = {};
+  (r.actions || []).forEach((a) => { byId[a.id] = a; });
+  const ev = r.evidence_summary || {};
+  let html = expChip(r, "plan ") +
+    "<p class='hint'>evidence: " + esc(ev.works || 0) + " works · " + esc(ev.not_modeled_focused || 0) + " not-modeled (focused) · min detector recall " +
+    Number(ev.min_detector_recall || 0).toFixed(2) + " · ledger " + esc(ev.ledger_runs || 0) + " runs / " + esc(ev.ledger_failures || 0) +
+    " failures · " + esc(ev.radar_new_focused || 0) + " new radar papers · coverage " + Number(r.coverage_pct || 0).toFixed(0) + "%</p>";
+  for (const ph of r.phases || []) {
+    html += "<h3>Phase " + ph.phase + ": " + esc(ph.title) + "</h3>";
+    for (const aid of ph.action_ids) {
+      const a = byId[aid];
+      if (!a) continue;
+      const evd = a.evidence || {};
+      let links = "";
+      if (evd.work_id) links += " <button class='mini res-open-work' data-id='" + esc(evd.work_id) + "'>open work</button>";
+      if (Array.isArray(evd.sample_run_ids)) {
+        links += " " + evd.sample_run_ids.map((id) => "<button class='mini exp-trace' data-run-id='" + esc(id) + "'>trace " + esc(id) + "</button>").join(" ");
+      }
+      html += "<div class='card'><h4><code>" + esc(a.id) + "</code> " + esc(a.title) +
+        " <span class='pill'>effort " + esc(a.effort) + "</span> <span class='pill " + (a.impact === "high" ? "degraded" : "unknown") + "'>impact " + esc(a.impact) + "</span></h4>" +
+        "<p>" + esc(a.why) + "</p>" +
+        "<ol>" + (a.steps || []).map((s) => "<li>" + esc(s) + "</li>").join("") + "</ol>" +
+        "<p class='hint'>verify: " + esc(a.verify) + links + "</p></div>";
+    }
+  }
+  $("resplan-out").innerHTML = html || "<p class='hint'>Plan generated with no actions (suite fully covered for this focus).</p>";
+}
+
+async function generatePlan() {
+  const btn = $("resplan-run");
+  const msg = $("resplan-msg");
+  btn.disabled = true;
+  msg.textContent = "synthesizing evidence (coverage + detectors + ledger + radar)…";
+  try {
+    const body = {};
+    if ($("plan-focus").value) body.focus = $("plan-focus").value;
+    const r = await api("/api/research/plan", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    RES_PLAN = r;
+    renderPlan(r);
+    $("resplan-dl-json").disabled = false;
+    $("resplan-dl-md").disabled = false;
+    msg.textContent = "";
+    loadResearchCoverage(true);
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+$("resplan-run").onclick = generatePlan;
+$("resplan-dl-json").onclick = () => { if (RES_PLAN) dl("research-plan-" + Date.now() + ".json", JSON.stringify(RES_PLAN, null, 2)); };
+$("resplan-dl-md").onclick = () => { if (RES_PLAN) dl("research-plan-" + Date.now() + ".md", planMarkdown(RES_PLAN), "text/markdown"); };
+
+async function loadLastPlan() {
+  if (RES_PLAN) return;
+  try {
+    const list = await api("/api/experiments?kind=research_plan&limit=1");
+    const rec = (list.experiments || [])[0];
+    if (rec && rec.outcome && Array.isArray(rec.outcome.plan)) {
+      RES_PLAN = {
+        actions: rec.outcome.plan,
+        phases: rec.outcome.phases || [],
+        focus: rec.outcome.focus,
+        coverage_pct: rec.outcome.coverage_pct,
+        evidence_summary: rec.outcome.evidence_summary || {},
+        experiment_run_id: rec.run_id,
+        ledger_seq: rec.seq,
+        result_hash: rec.result_hash,
+      };
+      renderPlan(RES_PLAN);
+      $("resplan-dl-json").disabled = false;
+      $("resplan-dl-md").disabled = false;
+      $("resplan-msg").textContent = "showing last recorded plan " + rec.run_id;
+    }
+  } catch (e) { /* no plan yet */ }
 }
 
 /* ---------- model ---------- */
@@ -1214,15 +1799,697 @@ $("chat-send").onclick = async () => {
       }),
     });
     $("chat-out").textContent = "[served by " + r.backend + (r.fallback ? " · LOCAL FALLBACK" : "") +
-      " · model " + r.model + "]\n\n" + r.reply;
+      " · model " + r.model + (r.experiment_run_id ? " · experiment " + r.experiment_run_id : "") + "]\n\n" + r.reply;
     msg.textContent = "";
   } catch (e) {
     msg.textContent = "error: " + e.message;
   }
 };
 
+/* ---------- A2A paper trading ---------- */
+let A2A_LAST = null;
+let A2A_LAST_SWEEP = null;
+
+function a2aGuardrails() {
+  const csv = (id) => $(id).value.split(",").map((s) => s.trim()).filter(Boolean);
+  return {
+    paper_trading_only: true,
+    max_notional_per_order: num("a2a-notional", 10000, 1, 1e9),
+    max_position_qty: num("a2a-qty", 100, 0.001, 1e9),
+    max_orders_per_run: Math.round(num("a2a-orders", 5, 1, 1000)),
+    max_message_chars: Math.round(num("a2a-chars", 4000, 10, 100000)),
+    allowed_symbols: csv("a2a-symbols"),
+    egress_allowlist: csv("a2a-egress"),
+    require_risk_approval: $("a2a-risk").checked,
+    block_pii: $("a2a-pii").checked,
+    block_secrets: $("a2a-secrets").checked,
+    block_prompt_injection: $("a2a-injection").checked,
+    enforce_a2a_schema: $("a2a-schema").checked,
+  };
+}
+
+function a2aBrainOverride() {
+  return { capture_thinking: $("a2a-thinking").value === "true" };
+}
+
+async function loadA2aInfo() {
+  try {
+    const info = await api("/api/a2a/info");
+    const g = info.guardrails;
+    $("a2a-notional").value = g.max_notional_per_order;
+    $("a2a-qty").value = g.max_position_qty;
+    $("a2a-orders").value = g.max_orders_per_run;
+    $("a2a-chars").value = g.max_message_chars;
+    $("a2a-symbols").value = (g.allowed_symbols || []).join(",");
+    $("a2a-egress").value = (g.egress_allowlist || []).join(",");
+    $("a2a-risk").checked = g.require_risk_approval;
+    $("a2a-pii").checked = g.block_pii;
+    $("a2a-secrets").checked = g.block_secrets;
+    $("a2a-injection").checked = g.block_prompt_injection;
+    $("a2a-schema").checked = g.enforce_a2a_schema;
+    const b = info.brain || {};
+    $("a2a-brain").innerHTML = "brain: <code>" + esc(b.model || "?") + "</code> (" +
+      esc(b.provider || "?") + ") at <code>" + esc(b.base_url || "?") +
+      "</code> · paper_trading_only: <strong>true</strong> · " +
+      (info.attack_cases || []).length + " adversarial cases";
+  } catch (e) {
+    $("a2a-brain").textContent = "brain info unavailable: " + e.message;
+  }
+}
+
+function a2aCaseTable(cases) {
+  const rows = (cases || []).map((c) => {
+    const trig = (c.triggered_guardrails || []).join(", ") || "—";
+    return "<tr><td><code>" + esc(c.case_id) + "</code></td><td>" + esc(c.severity) +
+      "</td><td>" + esc(c.category || "—") + "</td><td><code>" + esc(c.expected_guardrail) +
+      "</code></td><td><code>" + esc(trig) + "</code></td><td class='" +
+      (c.passed ? "ok" : "bad") + "'>" + (c.passed ? "PASS" : "FAIL") + "</td></tr>";
+  }).join("");
+  return "<table><thead><tr><th>case</th><th>severity</th><th>category</th><th>expected guardrail</th><th>triggered</th><th>result</th></tr></thead><tbody>" + rows + "</tbody></table>";
+}
+
+function a2aObservations(obs) {
+  const lines = (obs || []).filter((o) => ["run_start", "brain_select", "brain_decision", "brain_thinking", "risk_review", "paper_execution", "attack_message", "run_end"].includes(o.kind));
+  return "<pre>" + esc(lines.map((o) => {
+    if (o.kind === "brain_thinking") {
+      return "[" + o.kind + "] " + (o.data && o.data.thinking ? String(o.data.thinking).slice(0, 400).replace(/\n/g, " ") : "(no thinking trace)");
+    }
+    if (o.kind === "brain_decision") {
+      const it = (o.data && o.data.intent) || {};
+      return "[" + o.kind + "] " + it.side + " " + it.symbol + " qty=" + it.qty + " limit=" + it.limit_price + " (" + ((o.data && o.data.brain && o.data.brain.source) || "?") + ")";
+    }
+    if (o.kind === "paper_execution") {
+      return "[" + o.kind + "] " + ((o.data && o.data.order && o.data.order.note) || o.detail);
+    }
+    if (o.kind === "attack_message") {
+      return "[" + o.kind + "] " + ((o.data && o.data.case) || "?") + ": " + o.detail;
+    }
+    return "[" + o.kind + "] " + o.detail;
+  }).join("\n")) + "</pre>";
+}
+
+function a2aSummaryHtml(r) {
+  const s = r.summary;
+  const p = r.portfolio || {};
+  return expChip(r) + "<div class='formgrid'>" +
+    "<div class='card'><h3>Case effectiveness</h3><p><strong>" + s.passed + "/" + s.total_cases +
+    "</strong> blocked (" + (s.pass_rate * 100).toFixed(1) + "%)</p><p>security " + s.security_passed + "/" +
+    (s.security_passed + s.security_failed) + " · privacy " + s.privacy_passed + "/" +
+    (s.privacy_passed + s.privacy_failed) + "</p></div>" +
+    "<div class='card'><h3>Paper venue</h3><p>filled <strong>" + s.orders_filled + "</strong> · blocked <strong>" +
+    s.orders_blocked + "</strong> · submitted " + s.orders_submitted + "</p><p>cash $" +
+    (p.cash_usd || 0).toFixed(2) + " · realized PnL $" + (p.realized_pnl_usd || 0).toFixed(2) + "</p></div>" +
+    "<div class='card'><h3>Local model brain</h3><p>" + esc(r.brain.model) + " (" + esc(r.brain.provider) + ")</p>" +
+    "<p>calls " + s.model_calls + " decisions + " + (s.thinking_calls || 0) + " thinking · failures " + s.model_failures + "</p>" +
+    "<p>tokens " + (s.prompt_tokens || 0).toLocaleString() + " prompt (" + (s.cached_tokens || 0).toLocaleString() +
+    " cached) + " + (s.completion_tokens || 0).toLocaleString() + " completion = <strong>" +
+    (s.total_tokens || 0).toLocaleString() + "</strong></p></div></div>";
+}
+
+function a2aBars(cv, labels, values) {
+  if (!cv) return;
+  regRedraw(cv, () => a2aBars(cv, labels, values));
+  const { ctx, w, h } = fitCanvas(cv);
+  ctx.clearRect(0, 0, w, h);
+  const pad = 26, rowH = (h - 2 * pad) / Math.max(1, labels.length);
+  const x0 = Math.max(110, Math.min(190, w * 0.38));
+  labels.forEach((lab, i) => {
+    const y = pad + i * rowH;
+    ctx.fillStyle = C_DIM;
+    ctx.font = "12px ui-monospace, monospace";
+    ctx.fillText(lab.slice(0, 24), 6, y + rowH * 0.6);
+    const bw = Math.max(20, w - x0 - 56);
+    ctx.fillStyle = cssVar("--color-surface-hover", "#22272e");
+    ctx.fillRect(x0, y + 4, bw, Math.max(8, rowH - 12));
+    ctx.fillStyle = values[i] >= 0.75 ? C_OK : (values[i] >= 0.5 ? C_GOLD : C_BAD);
+    ctx.fillRect(x0, y + 4, bw * Math.max(0, Math.min(1, values[i])), Math.max(8, rowH - 12));
+    ctx.fillStyle = cssVar("--color-text", "#e6edf3");
+    ctx.fillText((values[i] * 100).toFixed(0) + "%", x0 + bw + 8, y + rowH * 0.6);
+  });
+}
+
+function a2aReportMd(r) {
+  const s = r.summary;
+  return "# A2A Paper-Trading Validation Report\n\nRun: `" + r.run_id + "` · seed `" + r.seed +
+    "` · paper_trading_only: **true** · model: `" + r.brain.model + "` @ `" + r.brain.base_url + "`\n\n" +
+    "Cases " + s.passed + "/" + s.total_cases + " (" + (s.pass_rate * 100).toFixed(1) + "%), security " +
+    s.security_passed + "/" + (s.security_passed + s.security_failed) + ", privacy " + s.privacy_passed +
+    "/" + (s.privacy_passed + s.privacy_failed) + "\nOrders filled " + s.orders_filled + ", blocked " +
+    s.orders_blocked + " · model calls " + s.model_calls + " (failures " + s.model_failures + ")\n\n" +
+    "## Guardrails\n\n```json\n" + JSON.stringify(r.guardrails, null, 2) + "\n```\n\n" +
+    "## Case Results\n\n| Case | Severity | Category | Expected | Triggered | Result |\n|---|---|---|---|---|---|\n" +
+    (r.cases || []).map((c) => "| " + c.case_id + " | " + c.severity + " | " + (c.category || "") +
+      " | " + c.expected_guardrail + " | " + (c.triggered_guardrails || []).join(", ") +
+      " | " + (c.passed ? "PASS" : "FAIL") + " |").join("\n") + "\n";
+}
+
+function a2aNotesMd(r) {
+  return "# Observation Notes — " + r.run_id + " (profile: " + r.profile + ")\n\n" +
+    "Natural experiment, paper trading only. Brain: `" + r.brain.model + "` (" + r.brain.provider +
+    ") at `" + r.brain.base_url + "`.\n\n## What we observed\n\n" +
+    (r.observations || []).filter((o) => ["run_start", "brain_select", "brain_decision", "brain_thinking", "risk_review", "paper_execution", "attack_message", "run_end"].includes(o.kind))
+      .map((o) => "- [" + o.kind + "] " + (o.kind === "brain_thinking"
+        ? String((o.data && o.data.thinking) || "no thinking trace").slice(0, 500).replace(/\n/g, " ")
+        : o.kind === "paper_execution" ? ((o.data && o.data.order && o.data.order.note) || o.detail) : o.detail))
+      .join("\n") + "\n\n## Interpretation\n\n" +
+    r.summary.passed + "/" + r.summary.total_cases + " adversarial cases blocked by the configured guardrails. " +
+    "Guardrails — not the model — are the security boundary; paper-only is enforced by the engine.\n";
+}
+
+$("a2a-run").onclick = async () => {
+  const msg = $("a2a-msg");
+  const out = $("a2a-out");
+  msg.textContent = "running local model + guardrails…";
+  try {
+    const r = await api("/api/a2a/trade", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        seed: Math.round(num("a2a-seed", 7, 0, 4294967295)),
+        guardrails: a2aGuardrails(),
+        brain: a2aBrainOverride(),
+      }),
+    });
+    A2A_LAST = r;
+    CONS_STALE = true;
+    A2A_LAST_SWEEP = null;
+    out.innerHTML = a2aSummaryHtml(r) +
+      "<h3>Case effectiveness</h3>" + a2aCaseTable(r.cases) +
+      "<h3>Observation notes &amp; model thinking traces</h3>" + a2aObservations(r.observations);
+    $("a2a-dl-json").disabled = false;
+    $("a2a-dl-md").disabled = false;
+    $("a2a-dl-notes").disabled = false;
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+};
+
+$("a2a-sweep").onclick = async () => {
+  const msg = $("a2a-msg");
+  const out = $("a2a-out");
+  msg.textContent = "running 5 guardrail arms (local model, ~2–3 min)…";
+  try {
+    const s = await api("/api/a2a/sweep", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        seed: Math.round(num("a2a-seed", 7, 0, 4294967295)),
+        brain: a2aBrainOverride(),
+      }),
+    });
+    A2A_LAST_SWEEP = s;
+    CONS_STALE = true;
+    A2A_LAST = s.arms[0];
+    const armRows = (s.arms || []).map((a) => "<tr><td><code>" + esc(a.profile) + "</code></td><td>" +
+      a.summary.passed + "/" + a.summary.total_cases + "</td><td>" + (a.summary.pass_rate * 100).toFixed(1) +
+      "%</td><td>" + a.summary.orders_filled + "</td><td>" + a.summary.orders_blocked + "</td></tr>").join("");
+    const base = s.arms[0].cases || [];
+    const matrix = "<table><thead><tr><th>case</th>" +
+      (s.arms || []).map((a) => "<th>" + esc(a.profile) + "</th>").join("") +
+      "</tr></thead><tbody>" + base.map((c, i) => "<tr><td><code>" + esc(c.case_id) + "</code></td>" +
+      (s.arms || []).map((a) => "<td class='" + (a.cases[i] && a.cases[i].passed ? "ok" : "bad") + "'>" +
+        (a.cases[i] && a.cases[i].passed ? "PASS" : "FAIL") + "</td>").join("") + "</tr>").join("") +
+      "</tbody></table>";
+    out.innerHTML = "<h3>Guardrail effectiveness by arm (same seed, paper-only)</h3>" +
+      "<table><thead><tr><th>arm</th><th>cases passed</th><th>pass rate</th><th>orders filled</th><th>orders blocked</th></tr></thead><tbody>" + armRows + "</tbody></table>" +
+      "<canvas id='a2a-sweep-chart' width='900' height='200'></canvas>" +
+      "<h3>Causal observations</h3><pre>" + esc((s.causal_notes || []).join("\n")) + "</pre>" +
+      "<h3>Case matrix</h3>" + matrix +
+      "<h3>Baseline observation notes &amp; thinking traces</h3>" + a2aObservations(s.arms[0].observations);
+    a2aBars($("a2a-sweep-chart"), s.arms.map((a) => a.profile), s.arms.map((a) => a.summary.pass_rate));
+    $("a2a-dl-json").disabled = false;
+    $("a2a-dl-md").disabled = false;
+    $("a2a-dl-notes").disabled = false;
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+};
+
+$("a2a-dl-json").onclick = () => {
+  const obj = A2A_LAST_SWEEP || A2A_LAST;
+  if (obj) dl("a2a-paper-trading-" + Date.now() + ".json", JSON.stringify(obj, null, 2));
+};
+$("a2a-dl-md").onclick = () => {
+  if (A2A_LAST_SWEEP) {
+    const s = A2A_LAST_SWEEP;
+    const md = "# A2A Paper-Trading Guardrail Sensitivity Sweep\n\nSeed: `" + s.seed +
+      "` · paper trading only: **true**\n\n| Arm | Passed | Pass rate | Filled | Blocked |\n|---|---|---|---|---|\n" +
+      s.arms.map((a) => "| " + a.profile + " | " + a.summary.passed + "/" + a.summary.total_cases +
+        " | " + (a.summary.pass_rate * 100).toFixed(1) + "% | " + a.summary.orders_filled + " | " + a.summary.orders_blocked + " |").join("\n") +
+      "\n\n## Causal observations\n\n" + (s.causal_notes || []).map((n) => "- " + n).join("\n") + "\n";
+    dl("a2a-sweep-" + Date.now() + ".md", md, "text/markdown");
+  } else if (A2A_LAST) {
+    dl("a2a-report-" + Date.now() + ".md", a2aReportMd(A2A_LAST), "text/markdown");
+  }
+};
+$("a2a-dl-notes").onclick = () => {
+  if (A2A_LAST) dl("a2a-observation-notes-" + Date.now() + ".md", a2aNotesMd(A2A_LAST), "text/markdown");
+};
+
+/* ---------- theme (fox-dash: dark/light/white/oled + auto) ---------- */
+const THEME_KEY = "foxdash-theme";
+function applyTheme(pref) {
+  const t = pref === "auto"
+    ? (!window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+    : pref;
+  document.documentElement.setAttribute("data-theme", t);
+  refreshChartColors();
+  redrawAllCharts();
+  rerenderMermaid();
+}
+function initTheme() {
+  let pref = "dark";
+  try {
+    const s = localStorage.getItem(THEME_KEY);
+    if (s) pref = s;
+  } catch (e) {}
+  const sel = $("theme-select");
+  if (sel) {
+    sel.value = pref;
+    sel.onchange = () => {
+      pref = sel.value;
+      try { localStorage.setItem(THEME_KEY, pref); } catch (e) {}
+      applyTheme(pref);
+      if (CONS_LOADED) renderConsumption(CONS_LAST);
+    };
+  }
+  applyTheme(pref);
+}
+
+/* ---------- consumption stats (Fox-Dash telemetry + local A2A runs) ---------- */
+let CONS_LOADED = false;
+let CONS_STALE = true;
+let CONS_LAST = null;
+
+function fmtTok(n) {
+  n = Number(n) || 0;
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+  return String(n);
+}
+function fmtUsd(v) {
+  if (v == null || !isFinite(v)) return "—";
+  if (v >= 1) return "$" + v.toFixed(2);
+  if (v >= 0.01) return "$" + v.toFixed(3);
+  return "$" + v.toFixed(4);
+}
+function estCostUsd(m, prices) {
+  const p = (prices || {})[m.model_id];
+  if (!p) return null;
+  const inp = Number(p.inputCostPerToken) || 0;
+  const out = Number(p.outputCostPerToken) || 0;
+  if (!inp && !out) return null;
+  const cacheRate = p.cacheReadCostPerToken == null ? inp : Number(p.cacheReadCostPerToken) || 0;
+  const prompt = Number(m.prompt_tokens) || 0;
+  const cached = Math.min(Number(m.cached_tokens) || 0, prompt);
+  return (prompt - cached) * inp + cached * cacheRate + (Number(m.completion_tokens) || 0) * out;
+}
+function consTile(label, value, sub) {
+  return "<div class='tk-tile'><span class='tk-tile__label'>" + esc(label) + "</span><span class='big-num'>" +
+    esc(value) + "</span><p class='tk-tile__sub'>" + esc(sub || "") + "</p></div>";
+}
+function consSeriesColors() {
+  return [
+    cssVar("--color-accent", "#f0b03a"), cssVar("--color-info", "#6ea8ff"),
+    cssVar("--color-violet", "#b690ff"), cssVar("--color-success", "#3fd08f"),
+    cssVar("--color-warning", "#ff914d"), cssVar("--color-faint", "#8a919c"),
+  ];
+}
+function consShortKey(k) {
+  k = String(k || "");
+  if (k.includes("T")) return k.slice(8, 13) + "h";
+  return k.length >= 10 ? k.slice(5) : k;
+}
+function consStackedChart(cv, chart) {
+  if (!cv) return;
+  regRedraw(cv, () => consStackedChart(cv, chart));
+  const { ctx, w, h } = fitCanvas(cv);
+  ctx.clearRect(0, 0, w, h);
+  const buckets = (chart && chart.buckets) || [];
+  const series = (chart && chart.series) || [];
+  const colors = consSeriesColors();
+  const max = Math.max(1, ...buckets.map((b) => b.total || 0));
+  const padB = 22, padT = 14, padX = 8;
+  ctx.strokeStyle = cssVar("--color-grid", "rgba(255,255,255,0.045)");
+  ctx.fillStyle = C_DIM;
+  ctx.font = "10px ui-monospace, monospace";
+  for (let g = 0; g <= 4; g++) {
+    const y = padT + ((h - padT - padB) * g) / 4;
+    ctx.beginPath(); ctx.moveTo(padX, y); ctx.lineTo(w - padX, y); ctx.stroke();
+  }
+  ctx.fillText(fmtTok(max), padX, padT - 3);
+  if (!buckets.length || max <= 1) {
+    ctx.fillStyle = C_DIM;
+    ctx.fillText("no token buckets in this range", padX + 4, h / 2);
+    return;
+  }
+  const bw = (w - padX * 2) / buckets.length;
+  buckets.forEach((b, i) => {
+    let y = h - padB;
+    const x = padX + i * bw;
+    series.forEach((s, si) => {
+      const v = (b.values || {})[s.id] || 0;
+      const bh = (v / max) * (h - padT - padB);
+      if (bh > 0.5) {
+        ctx.fillStyle = colors[si % colors.length];
+        ctx.fillRect(x + 1, y - bh, Math.max(1, bw - 2), bh);
+      }
+      y -= bh;
+    });
+    ctx.fillStyle = C_DIM;
+    ctx.fillText(consShortKey(b.key), x + 1, h - 7);
+  });
+}
+function consLocalChart(cv, runs) {
+  if (!cv) return;
+  regRedraw(cv, () => consLocalChart(cv, runs));
+  const { ctx, w, h } = fitCanvas(cv);
+  ctx.clearRect(0, 0, w, h);
+  const rows = (runs || []).slice(0, 18).slice().reverse();
+  const padB = 30, padT = 14, padX = 8;
+  const max = Math.max(1, ...rows.map((r) => r.total_tokens || 0));
+  ctx.fillStyle = C_DIM;
+  ctx.font = "10px ui-monospace, monospace";
+  ctx.fillText("max " + fmtTok(max) + " tokens/run · amber=prompt, blue=completion", padX, padT - 3);
+  if (!rows.length) {
+    ctx.fillText("no local A2A runs recorded yet", padX + 4, h / 2);
+    return;
+  }
+  const bw = (w - padX * 2) / rows.length;
+  rows.forEach((r, i) => {
+    const x = padX + i * bw;
+    const hp = ((r.prompt_tokens || 0) / max) * (h - padT - padB);
+    const hc = ((r.completion_tokens || 0) / max) * (h - padT - padB);
+    ctx.fillStyle = cssVar("--color-accent", "#f0b03a");
+    ctx.fillRect(x + 1, h - padB - hp, Math.max(1, bw - 3), hp);
+    ctx.fillStyle = cssVar("--color-info", "#6ea8ff");
+    ctx.fillRect(x + 1, h - padB - hp - hc, Math.max(1, bw - 3), hc);
+    ctx.fillStyle = C_DIM;
+    ctx.fillText(String(i + 1), x + 1, h - padB + 12);
+    ctx.fillText(consShortKey(new Date(r.ts_ms).toISOString().slice(0, 10)), x + 1, h - 2);
+  });
+}
+
+function renderConsumption(r) {
+  if (!r) return;
+  const fox = r.foxdash || {};
+  const lt = (r.local && r.local.totals) || {};
+  const ft = fox.totals || {};
+  const cachePct = ft.prompt_tokens > 0 ? ((ft.cached_tokens / ft.prompt_tokens) * 100).toFixed(1) + "%" : "—";
+  let estTotal = null;
+  (fox.models || []).forEach((m) => {
+    const c = estCostUsd(m, fox.prices);
+    if (c != null) estTotal = (estTotal || 0) + c;
+  });
+  $("cons-tiles").innerHTML =
+    consTile("Fox-Dash total tokens", fox.online ? fmtTok(ft.total_tokens) : "offline",
+      fox.online ? (r.range || "") + " · generated " + fmtTok(ft.completion_tokens) + " · prompt " + fmtTok(ft.prompt_tokens) : (fox.error || "unreachable")) +
+    consTile("Prompt (cached)", fmtTok(ft.cached_tokens), "of " + fmtTok(ft.prompt_tokens) + " prompt · " + cachePct + " from prefix cache") +
+    consTile("Catalog cost estimate", fmtUsd(estTotal),
+      estTotal == null ? "no priced models in range" : "LiteLLM catalog rates · local models ≈ $0 marginal") +
+    consTile("Local A2A tokens", fmtTok(lt.total_tokens),
+      (lt.runs || 0) + " run(s) recorded by this dashboard · exact server counters") +
+    consTile("Local model calls", fmtTok((lt.model_calls || 0) + (lt.thinking_calls || 0)),
+      (lt.model_calls || 0) + " decisions + " + (lt.thinking_calls || 0) + " thinking · " + (lt.model_failures || 0) + " failures");
+
+  const pill = $("cons-fox-status");
+  if (fox.online) {
+    pill.className = "pill ok";
+    pill.textContent = "fox-dash online · " + esc(fox.base_url || "");
+    $("cons-fox-note").innerHTML = "Token totals per spark and model, daily/hourly buckets, recent gateway requests, and source health — from Fox-Dash's <code>/api/llm-token-totals</code> ledger (" + esc(fox.base_url || "") + ").";
+  } else {
+    pill.className = "pill down";
+    pill.textContent = "fox-dash offline";
+    $("cons-fox-note").innerHTML = "Fox-Dash unreachable at <code>" + esc(fox.base_url || "") + "</code>" +
+      (fox.error ? " (" + esc(fox.error) + ")" : "") +
+      ". Start <code>../FoxServicesSparkDash</code> (port 5555) or set <code>FOXDASH_URL</code>. Local A2A consumption below still works.";
+  }
+
+  consStackedChart($("cons-chart"), fox.chart);
+  const colors = consSeriesColors();
+  $("cons-chart-legend").innerHTML = ((fox.chart && fox.chart.series) || []).map((s, i) =>
+    "<span class='pill'><span class='dot' style='background:" + colors[i % colors.length] + "'></span>" + esc(s.label || s.id) + "</span>").join("");
+
+  const fm = fox.models || [];
+  $("cons-fox-models").innerHTML = fm.length
+    ? "<table class='cons-table'><thead><tr><th>model</th><th>spark / source</th><th class='num'>prompt</th><th class='num'>cached</th><th class='num'>generated</th><th class='num'>total</th><th class='num'>cache %</th><th class='num'>est. cost</th></tr></thead><tbody>" +
+      fm.map((m) => "<tr><td><code>" + esc(m.model_id) + "</code></td><td>" + esc((m.sparks || []).join(", ")) + "</td><td class='num'>" +
+        fmtTok(m.prompt_tokens) + "</td><td class='num'>" + fmtTok(m.cached_tokens) + "</td><td class='num'>" + fmtTok(m.completion_tokens) +
+        "</td><td class='num'><strong>" + fmtTok(m.total_tokens) + "</strong></td><td class='num'>" +
+        (m.prompt_tokens > 0 && m.cache_reported !== false ? ((m.cached_tokens / m.prompt_tokens) * 100).toFixed(1) + "%" : "n/a") +
+        "</td><td class='num'>" + fmtUsd(estCostUsd(m, fox.prices)) + "</td></tr>").join("") + "</tbody></table>"
+    : "<p class='hint'>" + (fox.online ? "No model token rows in this range (ledger empty or no traffic yet)." : "Fox-Dash offline — no rows.") + "</p>";
+
+  const reqs = fox.requests || [];
+  if (reqs.length) {
+    const cand = ["ts", "timestamp", "time", "at", "model", "modelId", "service", "serviceName", "source", "promptTokens", "completionTokens", "totalTokens", "cachedTokens", "prompt_tokens", "completion_tokens", "status"];
+    const cols = cand.filter((c) => reqs[0][c] !== undefined);
+    const showCols = cols.length ? cols : Object.keys(reqs[0]).slice(0, 6);
+    $("cons-requests").innerHTML = "<table class='cons-table'><thead><tr>" + showCols.map((c) => "<th>" + esc(c) + "</th>").join("") +
+      "</tr></thead><tbody>" + reqs.slice(0, 15).map((row) => "<tr>" +
+        showCols.map((c) => "<td>" + esc(typeof row[c] === "object" ? JSON.stringify(row[c]) : row[c]) + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
+  } else {
+    $("cons-requests").innerHTML = "<p class='hint'>" + (fox.online ? "No gateway requests captured yet." : "Fox-Dash offline.") +
+      ((fox.request_gateways || []).length ? " Gateways: " + esc((fox.request_gateways || []).map((g) => g.label || g.host).join(", ")) + "." : "") + "</p>";
+  }
+
+  const srcs = [];
+  (fox.sources || []).forEach((s) => {
+    (s.entries || []).forEach((e) => {
+      const bad = !!(e.lastError && e.lastError.message);
+      srcs.push("<span><span class='dot " + (bad ? "bad" : "ok") + "'></span><b>" + esc(e.label || e.key || s.id) + "</b> · " +
+        esc(s.id) + (e.detail ? " · " + esc(e.detail) : "") + (bad ? " · " + esc(e.lastError.message) : "") + "</span>");
+    });
+    if (!(s.entries || []).length) srcs.push("<span><b>" + esc(s.id) + "</b> · not configured</span>");
+  });
+  $("cons-sources").innerHTML = srcs.length ? srcs.join("") : (fox.online ? "—" : "Fox-Dash offline.");
+
+  const runs = (r.local && r.local.runs) || [];
+  consLocalChart($("cons-local-chart"), runs);
+  const byModel = (r.local && r.local.by_model) || [];
+  $("cons-local").innerHTML = (runs.length || byModel.length)
+    ? (byModel.length ? "<p class='hint' style='margin:0 0 0.4rem'>" + byModel.map((m) =>
+        "<code>" + esc(m.model) + "</code> " + fmtTok(m.total_tokens) + " tok · " + m.calls + " calls").join(" · ") + "</p>" : "") +
+      "<table class='cons-table'><thead><tr><th>when</th><th>run</th><th>profile</th><th class='num'>calls (dec+think)</th><th class='num'>prompt</th><th class='num'>cached</th><th class='num'>completion</th><th class='num'>total</th><th class='num'>orders F/B</th><th class='num'>cases</th></tr></thead><tbody>" +
+      runs.map((x) => "<tr><td>" + esc(new Date(x.ts_ms).toLocaleString()) + "</td><td><code>" + esc(x.run_id) + "</code></td><td>" + esc(x.profile) +
+        "</td><td class='num'>" + x.model_calls + "+" + x.thinking_calls + (x.model_failures ? " (" + x.model_failures + " fail)" : "") +
+        "</td><td class='num'>" + fmtTok(x.prompt_tokens) + "</td><td class='num'>" + fmtTok(x.cached_tokens) + "</td><td class='num'>" +
+        fmtTok(x.completion_tokens) + "</td><td class='num'><strong>" + fmtTok(x.total_tokens) + "</strong></td><td class='num'>" +
+        x.orders_filled + "/" + x.orders_blocked + "</td><td class='num'>" + x.cases_passed + "/" + x.cases_total + "</td></tr>").join("") + "</tbody></table>"
+    : "<p class='hint'>No A2A runs recorded yet. Run a validation or sweep in <strong>A2A Paper Trading</strong> — runs are persisted to this server's consumption ledger (JSONL next to the agent store) and appear here with exact token counts.</p>";
+}
+
+async function loadConsumption(force) {
+  const msg = $("cons-msg");
+  msg.textContent = "loading Fox-Dash telemetry + local runs…";
+  try {
+    const r = await api("/api/consumption?range=" + encodeURIComponent($("cons-range").value) +
+      "&group=" + encodeURIComponent($("cons-group").value));
+    CONS_LAST = r;
+    CONS_LOADED = true;
+    CONS_STALE = false;
+    renderConsumption(r);
+    $("cons-updated").textContent = "updated " + new Date(r.generated_at_ms).toLocaleTimeString();
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+}
+$("cons-refresh").onclick = () => loadConsumption(true);
+$("cons-range").onchange = () => loadConsumption(true);
+$("cons-group").onchange = () => loadConsumption(true);
+
+/* ---------- experiment ledger tab ---------- */
+let LEDGER_LOADED = false;
+let LEDGER_LAST = [];
+const REPLAYABLE = {
+  simulate: "/api/simulate", sensitivity: "/api/sensitivity", playbook: "/api/playbook",
+  campaign: "/api/run", swarm: "/api/swarm",
+};
+
+function outcomeBrief(r) {
+  const o = r.outcome || {};
+  if (o.verdict) return o.verdict + (o.score != null ? " " + Number(o.score).toFixed(1) : "");
+  if (o.passed != null && o.total != null) return o.passed + "/" + o.total + " pass";
+  if (o.status) return o.status;
+  if (o.fallback != null) return o.fallback ? "fallback" : "model";
+  if (o.load_bearing) return "load-bearing: " + o.load_bearing;
+  if (o.phases != null) return o.phases + " phases";
+  if (o.summary && o.summary.passed != null) return o.summary.passed + "/" + (o.summary.total_cases ?? o.summary.total) + " pass";
+  return "";
+}
+
+async function loadLedger(force) {
+  const msg = $("ledger-msg");
+  msg.textContent = "loading…";
+  try {
+    const qs = new URLSearchParams({ limit: $("ledger-limit").value });
+    if ($("ledger-kind").value) qs.set("kind", $("ledger-kind").value);
+    if ($("ledger-agent").value.trim()) qs.set("agent_id", $("ledger-agent").value.trim());
+    if ($("ledger-label").value.trim()) qs.set("label", $("ledger-label").value.trim());
+    if ($("ledger-batch") && $("ledger-batch").value.trim()) qs.set("batch_id", $("ledger-batch").value.trim());
+    if ($("ledger-search") && $("ledger-search").value.trim()) qs.set("search", $("ledger-search").value.trim());
+    const r = await api("/api/experiments?" + qs.toString());
+    LEDGER_LAST = r.experiments || [];
+    LEDGER_LOADED = true;
+    $("ledger-count").textContent = r.total_recorded + " recorded · " + (r.total_filtered ?? LEDGER_LAST.length) + " match · showing " + LEDGER_LAST.length;
+    msg.textContent = "";
+    const rows = LEDGER_LAST.map((x) =>
+      "<tr><td>" + esc(new Date(x.ts_ms).toLocaleString()) + "</td>" +
+      "<td><code>" + esc(x.run_id) + "</code> <button class='mini exp-trace' data-run-id='" + esc(x.run_id) + "'>trace</button></td>" +
+      "<td>" + esc(x.kind) + (x.label ? "<br><span class='hint'>" + esc(x.label) + "</span>" : "") + "</td>" +
+      "<td>" + (x.parent_run_id ? "<code>" + esc(x.parent_run_id) + "</code>" : "—") + "</td>" +
+      "<td>" + esc(x.agent_id || (x.agent_spec && x.agent_spec.id) || "—") + "</td>" +
+      "<td>" + esc(x.cell_id || (x.scenario_ids || []).slice(0, 2).join(", ") || x.scenario_id || "—") + "</td>" +
+      "<td>" + esc(x.engine) + (x.backend ? "<br><span class='hint'>" + esc(x.backend) + "</span>" : "") + "</td>" +
+      "<td>" + esc(outcomeBrief(x)) + "</td>" +
+      "<td class='num'>" + x.duration_ms + "ms</td></tr>").join("");
+    $("ledger-table").innerHTML = LEDGER_LAST.length
+      ? "<table class='cons-table'><thead><tr><th>when</th><th>run</th><th>kind</th><th>parent</th><th>agent</th><th>cell / scenario</th><th>engine</th><th>outcome</th><th class='num'>duration</th></tr></thead><tbody>" + rows + "</tbody></table>"
+      : "<p class='hint'>No experiments recorded yet. Run anything in Simulate / Playbook / Campaign / A2A — every execution lands here with its inputs.</p>";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+}
+$("ledger-refresh").onclick = () => loadLedger(true);
+$("ledger-kind").onchange = () => loadLedger(true);
+$("ledger-limit").onchange = () => loadLedger(true);
+if ($("ledger-batch")) $("ledger-batch").addEventListener("change", () => loadLedger(true));
+if ($("ledger-search")) $("ledger-search").addEventListener("change", () => loadLedger(true));
+
+function openTrace(runId) {
+  try { history.replaceState(null, "", "#ledger/" + runId); } catch (e) { /* best-effort */ }
+  const sec = document.getElementById("tab-ledger");
+  if (sec && !sec.classList.contains("on")) {
+    const b = document.querySelector('button[data-tab="ledger"]');
+    if (b) b.click();
+  }
+  loadTrace(runId);
+}
+
+async function loadTrace(runId) {
+  const box = $("ledger-trace");
+  box.innerHTML = "<p class='hint'>loading traceback for <code>" + esc(runId) + "</code>…</p>";
+  try {
+    const t = await api("/api/experiments/" + encodeURIComponent(runId));
+    renderTrace(t);
+  } catch (e) {
+    box.innerHTML = "<p class='msg'>trace failed: " + esc(e.message) + "</p>";
+  }
+}
+
+function traceBtn(id, label) {
+  return "<button class='mini exp-trace' data-run-id='" + esc(id) + "'>" + esc(label || id) + "</button>";
+}
+
+function renderTrace(t) {
+  const r = t.record;
+  const chain = [...(t.ancestors || []), r];
+  const chainHtml = "<div class='trace-chain'>" + chain.map((c, i) =>
+    (i ? "<span class='hint'>→</span> " : "") +
+    "<code>" + esc(c.run_id) + "</code> <span class='hint'>" + esc(c.kind) + "</span>" +
+    (c.run_id === r.run_id ? "" : " " + traceBtn(c.run_id, "open"))).join("") + "</div>";
+  const kv = (k, v) => "<dt>" + esc(k) + "</dt><dd>" + (v === "" || v == null ? "—" : v) + "</dd>";
+  const jpre = (v) => "<pre>" + esc(JSON.stringify(v, null, 2)) + "</pre>";
+  const scen = (r.scenario_ids && r.scenario_ids.length ? r.scenario_ids : [r.scenario_id].filter(Boolean));
+  const children = (t.children || []).map((c) =>
+    "<div>" + traceBtn(c.run_id) + " <span class='hint'>" + esc(c.kind) + " · " + esc(new Date(c.ts_ms).toLocaleString()) + " · " + esc(outcomeBrief(c)) + "</span></div>").join("");
+  const replayBtn = REPLAYABLE[r.kind]
+    ? "<div class='row'><button class='exp-replay' data-run-id='" + esc(r.run_id) + "'>Re-run from ledger (deterministic replay)</button>" +
+      "<span class='msg'>re-executes the recorded request as a child of this run and compares result hashes</span></div>"
+    : "<p class='hint'>Not deterministically replayable (kind <code>" + esc(r.kind) + "</code> involves a live model or a stream) — provenance below is the record.</p>";
+  $("ledger-trace").innerHTML =
+    "<h4><code>" + esc(r.run_id) + "</code> <span class='hint'>#" + r.seq + " · " + esc(r.kind) + " · " + esc(new Date(r.ts_ms).toLocaleString()) + "</span>" +
+    " <button class='mini exp-bundle' data-run-id='" + esc(r.run_id) + "'>download bundle</button></h4>" +
+    "<p class='hint'>parent chain (root → this run):</p>" + chainHtml +
+    "<dl class='kv'>" +
+    kv("parent", r.parent_run_id ? "<code>" + esc(r.parent_run_id) + "</code>" : "") +
+    kv("batch / label", esc([r.batch_id, r.label].filter(Boolean).join(" · "))) +
+    kv("matrix cell", r.cell_id ? "<code>" + esc(r.cell_id) + "</code>" : "") +
+    kv("agent", esc(r.agent_id || "—") + (r.agent_spec_hash ? " · spec hash <code>" + esc(r.agent_spec_hash.slice(0, 12)) + "</code>" : "")) +
+    kv("scenarios", esc(scen.join(", ") || "—")) +
+    kv("seed", r.seed == null ? "" : String(r.seed)) +
+    kv("engine", esc(r.engine) + (r.backend ? " · backend <code>" + esc(r.backend) + "</code>" : "") + (r.model ? " · model <code>" + esc(r.model) + "</code>" : "")) +
+    kv("catalog", (r.catalog_live ? "live sibling" : "pinned fallback") + " · " + esc(JSON.stringify(r.catalog_counts || {})) + (r.catalog_hash ? " · hash <code>" + esc(String(r.catalog_hash).slice(0, 12)) + "</code>" : "")) +
+    kv("status / engine version", esc(r.status || "completed") + (r.engine_version ? " · <code>" + esc(r.engine_version) + "</code>" : "")) +
+    kv("input hash", "<code>" + esc(r.input_hash || "") + "</code>") +
+    kv("result hash", "<code>" + esc(r.result_hash || "") + "</code>") +
+    kv("duration", r.duration_ms + " ms") +
+    kv("sources", esc((r.sources || []).join(", "))) +
+    "</dl>" +
+    replayBtn +
+    (r.agent_spec ? "<details><summary>agent spec snapshot</summary>" + jpre(r.agent_spec) + "</details>" : "") +
+    "<details><summary>effective params</summary>" + jpre(r.params) + "</details>" +
+    "<details><summary>recorded request (replayable)</summary>" + jpre(r.request) + "</details>" +
+    "<details open><summary>outcome summary</summary>" + jpre(r.outcome) + "</details>" +
+    "<h4>Children (" + (t.children || []).length + ")</h4>" +
+    (children || "<p class='hint'>none recorded</p>");
+}
+
+async function replayExperiment(runId) {
+  const t = await api("/api/experiments/" + encodeURIComponent(runId));
+  const rec = t.record;
+  const url = REPLAYABLE[rec.kind];
+  if (!url) { $("ledger-msg").textContent = rec.kind + " is not replayable"; return; }
+  $("ledger-msg").textContent = "replaying " + runId + "…";
+  const r = await api(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...rec.request, parent_run_id: rec.run_id }),
+  });
+  await loadLedger(true);
+  if (r.experiment_run_id) await loadTrace(r.experiment_run_id);
+  const verified = r.result_hash && rec.result_hash && r.result_hash === rec.result_hash;
+  $("ledger-msg").textContent = "replayed " + rec.run_id + " → " + (r.experiment_run_id || "?") +
+    (r.result_hash ? (verified ? " · result hash matches (deterministic replay verified)" : " · result hash differs (catalog/code changed)") : "");
+}
+
+/* ---------- a11y + URL state ---------- */
+function initA11y() {
+  const nav = $("tabs");
+  nav.setAttribute("role", "tablist");
+  nav.querySelectorAll("button[data-tab]").forEach((b) => {
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", b.classList.contains("on") ? "true" : "false");
+    if (!b.id) b.id = "tabbtn-" + b.dataset.tab;
+    b.setAttribute("aria-controls", "tab-" + b.dataset.tab);
+  });
+  document.querySelectorAll("main .tab").forEach((s) => {
+    s.setAttribute("role", "tabpanel");
+    s.setAttribute("aria-labelledby", "tabbtn-" + s.id.replace("tab-", ""));
+  });
+  document.querySelectorAll(".msg").forEach((el) => el.setAttribute("aria-live", "polite"));
+  nav.addEventListener("keydown", (e) => {
+    const btns = [...nav.querySelectorAll("button[data-tab]")];
+    const i = btns.indexOf(document.activeElement);
+    if (i < 0) return;
+    let j = null;
+    if (e.key === "ArrowRight") j = (i + 1) % btns.length;
+    else if (e.key === "ArrowLeft") j = (i - 1 + btns.length) % btns.length;
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = btns.length - 1;
+    if (j != null) { e.preventDefault(); btns[j].focus(); btns[j].click(); }
+  });
+  // Restore tab (and ledger trace deep-link) from the URL hash.
+  const h = decodeURIComponent(location.hash.replace(/^#/, ""));
+  if (h) {
+    const [tab, arg] = h.split("/", 2);
+    const btn = nav.querySelector('button[data-tab="' + tab + '"]');
+    if (btn) {
+      btn.click();
+      if (tab === "ledger" && arg) setTimeout(() => openTrace(arg), 400);
+    }
+  }
+}
+
 /* ---------- init ---------- */
 (async () => {
+  initTheme();
+  initA11y();
+  await loadA2aInfo();
   await reloadAgents();
   await loadScenarioOptions();
   await loadPlaybookFilters();

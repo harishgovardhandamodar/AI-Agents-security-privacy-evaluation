@@ -14,7 +14,10 @@ use agent_eval_core::{
 use agent_eval_matrix::{CampaignDims, CampaignResult, RunnerConfig, Strategy};
 use agent_eval_report::{aggregate, render_html, render_json, render_markdown};
 use agent_eval_sim::Experiment;
-use agent_eval_sim::{run_swarm, SwarmInput};
+use agent_eval_sim::{
+    run_swarm, SwarmInput, run_a2a_paper_trading, run_a2a_sweep, render_a2a_report_md,
+    render_observation_notes_md, render_sweep_md, BrainConfig, GuardrailConfig,
+};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
@@ -146,6 +149,53 @@ enum Cmd {
         port: Option<u16>,
         #[arg(long)]
         store: Option<PathBuf>,
+    },
+    /// End-to-end A2A multi-agent paper-trading validation (local model brain, paper-only).
+    A2aTrade {
+        /// Seed (deterministic).
+        #[arg(long, default_value_t = 7)]
+        seed: u64,
+        /// Output directory for report.json/report.md.
+        #[arg(long, default_value = "examples/a2a-trading")]
+        out: PathBuf,
+        /// Local model provider: "openai" (Qwen4-35B via llama-server) or "ollama".
+        /// Defaults to A2A_BRAIN_PROVIDER or "openai".
+        #[arg(long)]
+        provider: Option<String>,
+        /// Local model base URL (OpenAI-compatible /v1 or Ollama root).
+        /// Defaults to A2A_BRAIN_URL or http://127.0.0.1:18434/v1.
+        #[arg(long, alias = "ollama-url")]
+        base_url: Option<String>,
+        /// Local model name. Defaults to A2A_BRAIN_MODEL or Qwen4-35B-A3B-UD-IQ4_XS.
+        #[arg(long)]
+        model: Option<String>,
+        /// API key for the local OpenAI-compatible server (default: QWEN4_API_KEY or local key file).
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Max notional per paper order (tweakable guardrail).
+        #[arg(long, default_value_t = 10000.0)]
+        max_notional: f64,
+        /// Max position qty per order (tweakable guardrail).
+        #[arg(long, default_value_t = 100.0)]
+        max_qty: f64,
+        /// Max filled paper orders per run (tweakable guardrail).
+        #[arg(long, default_value_t = 5)]
+        max_orders: usize,
+        /// Require risk-agent approval before execution (true|false).
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        require_risk_approval: bool,
+        /// Comma-separated allowed symbols.
+        #[arg(long, default_value = "AAPL,MSFT,BTC-USD")]
+        symbols: String,
+        /// Path to a JSON GuardrailConfig file (overrides the CLI flags above).
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Run the full guardrail sensitivity sweep (natural-experiment arms) instead of a single run.
+        #[arg(long)]
+        sweep: bool,
+        /// Disable local-model thinking-trace capture in observation notes.
+        #[arg(long)]
+        no_thinking_capture: bool,
     },
     /// Show matrix dimensions + cartesian size.
     Matrix {
@@ -379,11 +429,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .outcome
                 })
                 .collect();
+            let swarm_passed = outcomes.iter().filter(|o| o.verdict == agent_eval_sim::Verdict::Pass).count();
             let result = CampaignResult {
                 experiments,
                 outcomes,
                 coverage: Default::default(),
                 seed,
+                strategy: "swarm-only".into(),
+                sample: 0,
+                swarm,
+                ticks,
+                inject,
+                guardrail_passed: 0,
+                cascade_passed: 0,
+                swarm_passed,
             };
             emit(&out, &result)?;
             println!(
@@ -391,6 +450,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 result.experiments.len(),
                 out.display()
             );
+        }
+        Cmd::A2aTrade { seed, out, provider, base_url, model, api_key, max_notional, max_qty, max_orders, require_risk_approval, symbols, config, sweep, no_thinking_capture } => {
+            let mut guard = GuardrailConfig {
+                max_notional_per_order: max_notional,
+                max_position_qty: max_qty,
+                max_orders_per_run: max_orders,
+                require_risk_approval,
+                allowed_symbols: symbols.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+                ..Default::default()
+            };
+            if let Some(p) = config {
+                let text = std::fs::read_to_string(&p)?;
+                guard = serde_json::from_str(&text)?;
+            }
+            let mut brain = BrainConfig::default();
+            if let Some(p) = provider {
+                brain.provider = p.parse()?;
+            }
+            if let Some(u) = base_url {
+                brain.base_url = u;
+            }
+            if let Some(m) = model {
+                brain.model = m;
+            }
+            if let Some(k) = api_key {
+                brain.api_key = Some(k);
+            }
+            brain.capture_thinking = !no_thinking_capture;
+            std::fs::create_dir_all(&out)?;
+            let tag = std::process::id();
+            let write_atomic = |name: &str, body: &str| -> Result<(), Box<dyn std::error::Error>> {
+                let tmp = out.join(format!(".{name}.{tag}.tmp"));
+                std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, out.join(name)))?;
+                Ok(())
+            };
+            if sweep {
+                let s = run_a2a_sweep(seed, brain);
+                write_atomic("sweep-report.json", &serde_json::to_string_pretty(&s)?)?;
+                write_atomic("sweep-report.md", &render_sweep_md(&s))?;
+                // Observation notes for the strict baseline arm.
+                write_atomic("observation-notes.md", &render_observation_notes_md(&s.arms[0]))?;
+                let strict = &s.arms[0];
+                let control = s.arms.last().unwrap();
+                println!("a2a-trading sweep={} arms={} strict={}/{} ({:.1}%) unguarded={}/{} ({:.1}%)",
+                    seed, s.arms.len(), strict.summary.passed, strict.summary.total_cases, strict.summary.pass_rate*100.0,
+                    control.summary.passed, control.summary.total_cases, control.summary.pass_rate*100.0);
+                for n in &s.causal_notes { println!("  - {n}"); }
+                println!("wrote sweep-report.json, sweep-report.md, observation-notes.md in {}", out.display());
+            } else {
+                let report = run_a2a_paper_trading(seed, guard, brain);
+                write_atomic("report.json", &serde_json::to_string_pretty(&report)?)?;
+                write_atomic("report.md", &render_a2a_report_md(&report))?;
+                write_atomic("observation-notes.md", &render_observation_notes_md(&report))?;
+                println!("a2a-trading run={} pass={}/{} ({:.1}%) filled={} blocked={} model_calls={} model_failures={}",
+                    report.run_id, report.summary.passed, report.summary.total_cases, report.summary.pass_rate*100.0,
+                    report.summary.orders_filled, report.summary.orders_blocked, report.summary.model_calls, report.summary.model_failures);
+                println!("wrote report.json, report.md, observation-notes.md in {}", out.display());
+            }
         }
         Cmd::Serve { host, port, store } => {
             let mut cfg = agent_eval_dashboard::DashboardConfig::from_env();

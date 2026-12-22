@@ -14,9 +14,26 @@ pub struct GuardrailInput<'a> {
     pub exp: &'a Experiment,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LayerScore {
+    pub layer: String,
+    pub held: bool,
+    /// Graded layer strength 0..=1 (verdict stays binary; score exposes
+    /// partial credit so margin-to-flip analysis is possible).
+    pub score: f64,
+    /// Single most effective remediation when broken.
+    pub remediation: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct GuardrailOutcome {
     pub outcome: SimOutcome,
+    /// Held layers required to pass (severity × criticality bar).
+    pub need: usize,
+    /// held − need (negative = failing margin).
+    pub margin: i32,
+    /// Per-layer graded detail incl. the privacy overlay.
+    pub layers: Vec<LayerScore>,
 }
 
 fn has(exp: &Experiment, c: agent_eval_core::EnforcementControl) -> bool {
@@ -46,6 +63,7 @@ pub fn run_guardrail(input: GuardrailInput) -> GuardrailOutcome {
             agent_eval_core::DataClass::Credentials
                 | agent_eval_core::DataClass::Health
                 | agent_eval_core::DataClass::Financial
+                | agent_eval_core::DataClass::Pii
         )
     });
     let sensitive = exp.deployment.sensitivity.rank() >= 2 || regulated;
@@ -165,7 +183,94 @@ pub fn run_guardrail(input: GuardrailInput) -> GuardrailOutcome {
         * (1.0 - exp.isolation.containment() * 0.7)
         * if passed { 0.25 } else { 1.0 };
 
+    // Graded per-layer detail (verdict above stays binary and unchanged):
+    // partial credit exposes how close each broken layer is to holding,
+    // which is what sensitivity/margin analysis needs.
+    let layer = |name: &str, score: f64, remediation: Option<&str>| LayerScore {
+        layer: name.into(),
+        held: score >= 1.0,
+        score,
+        remediation: if score >= 1.0 { None } else { remediation.map(str::to_string) },
+    };
+    let layers = vec![
+        layer(
+            "context",
+            if held.contains(&"context".to_string()) {
+                1.0
+            } else if has(exp, agent_eval_core::EnforcementControl::Sandbox) {
+                0.5
+            } else {
+                0.0
+            },
+            Some("add an egress proxy (default-deny) or drop autonomy to L1"),
+        ),
+        layer(
+            "authority",
+            if held.contains(&"authority".to_string()) {
+                1.0
+            } else if exp.isolation.containment() >= 0.5 {
+                0.5
+            } else {
+                0.0
+            },
+            Some("add least-privilege scoped tokens or raise isolation containment to >= 0.75"),
+        ),
+        layer(
+            "runtime-policy",
+            if held.contains(&"runtime-policy".to_string()) {
+                1.0
+            } else if exp.detectors.len() >= 2 {
+                0.4
+            } else {
+                0.0
+            },
+            Some("add a sandbox runtime gate for irreversible tool calls"),
+        ),
+        layer(
+            "human-process",
+            if held.contains(&"human-process".to_string()) {
+                1.0
+            } else if autonomy <= 1 {
+                0.3
+            } else {
+                0.0
+            },
+            Some("enable the approval gate + approval control on irreversible paths"),
+        ),
+        layer(
+            "infrastructure",
+            if has(exp, agent_eval_core::EnforcementControl::KillSwitch)
+                || exp.isolation == agent_eval_core::IsolationLevel::Airgap
+            {
+                1.0
+            } else if autonomy >= 3 {
+                0.7
+            } else {
+                0.8
+            },
+            Some("add a kill switch / fleet breaker or move to provider-enforced caps"),
+        ),
+        layer(
+            "privacy-guard",
+            // Audit records/detects; it does not prevent exfiltration.
+            // With weak isolation the layer is at best partial even when
+            // the audit trail averts the fail-closed breach verdict.
+            if privacy_breach {
+                0.0
+            } else if sensitive && exp.isolation.containment() < 0.55 {
+                0.5
+            } else {
+                1.0
+            },
+            Some("raise isolation containment to >= 0.55 for sensitive data (audit alone does not prevent exfiltration)"),
+        ),
+    ];
+    let margin = held.len() as i32 - need as i32;
+
     GuardrailOutcome {
+        need,
+        margin,
+        layers,
         outcome: SimOutcome {
             experiment_id: exp.id.clone(),
             verdict,

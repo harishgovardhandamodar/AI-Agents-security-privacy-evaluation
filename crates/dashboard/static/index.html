@@ -33,16 +33,9 @@
       <nav class="tabs rail-list" id="tabs">
         <button data-tab="agents" class="rail-item on">Agents</button>
         <button data-tab="simulate" class="rail-item">Simulate</button>
-        <button data-tab="a2a" class="rail-item">A2A Paper Trading</button>
-        <button data-tab="consumption" class="rail-item">Consumption</button>
-        <button data-tab="ledger" class="rail-item">Experiment Ledger</button>
-        <button data-tab="monitor" class="rail-item">Monitor</button>
-        <button data-tab="campaign" class="rail-item">Campaign</button>
-        <button data-tab="playbook" class="rail-item">Playbook</button>
-        <button data-tab="planner" class="rail-item">Planner</button>
+        <button data-tab="monitor" class="rail-item">Swarms</button>
+        <button data-tab="ledger" class="rail-item">Ledger</button>
         <button data-tab="research" class="rail-item">Research</button>
-        <button data-tab="design" class="rail-item">Design</button>
-        <button data-tab="model" class="rail-item">Model</button>
       </nav>
     </div>
     <div class="rail-foot">
@@ -72,6 +65,7 @@
     </header>
 
 <main class="app-content" id="main-content">
+  <div id="subtabs" class="subtabs" role="tablist" aria-label="Section" hidden></div>
   <!-- AGENTS -->
   <section id="tab-agents" class="tab on">
     <div class="card" id="journey-card">
@@ -307,6 +301,19 @@
 
   <!-- MONITOR -->
   <section id="tab-monitor" class="tab">
+    <div class="card" id="swarmguard-card">
+      <p class="eyebrow">Workflow · SWARM-GUARD campaign</p>
+      <h2>Experiment-driven swarm security: design → run → verify → report</h2>
+      <p class="hint">The workflow this dashboard is built around: state hypotheses first, run paired-seed batches (same seeds across arms = treatment effects, not luck), verify every cell in the ledger by result hash, then read charts with the metric definitions below the fold. Reference campaign: <code>examples/swarm-guard-experiment/</code> (report + animated detection GIF + charts; runner <code>run_experiment.py</code>).</p>
+      <div class="formgrid">
+        <label>ledger batch <input id="sg-batch" type="text" value="swarm-guard-20261222"></label>
+      </div>
+      <div class="row">
+        <button id="sg-open-ledger">Open batch in Ledger</button>
+        <button id="sg-metrics" class="mini" type="button">Blast radius &amp; metric definitions (?)</button>
+        <span class="hint">1 hypothesize · 2 run paired arms · 3 verify hashes · 4 read the verdicts (incl. violations)</span>
+      </div>
+    </div>
     <div class="card">
       <p class="eyebrow">Advanced sims · swarm showcase</p>
       <h2>Four production swarms, randomized rogue trials</h2>
@@ -605,9 +612,20 @@
     <li><strong>MTTD</strong> is time-to-detect in ticks; <strong>censored %</strong> is the share never detected (MTTD stats condition on detection, so read them together).</li>
     <li><strong>CI / Wilson intervals</strong>: if intervals overlap, the difference is not yet distinguishable from noise — add seeds/replicates.</li>
   </ul>
+  <h3>Metrics glossary — blast radius &amp; related swarm metrics</h3>
+  <ul>
+    <li><strong>Blast radius (configured)</strong> — the maximum scope a deployment is allowed to touch, on a 7-rung ladder: single-request (0) → single-agent (1) → service (2) → tenant (3) → fleet (4) → org (5) → ecosystem (6). It is set in the agent spec (<code>blast</code>); the cascade engine walks up this ladder as failures propagate.</li>
+    <li><strong>Final blast rank</strong> — in a swarm outcome, the configured blast rank the run was allowed to reach (the ceiling, not the damage done). Read it beside peak compromised: rank says what was *permitted*, peak says what *happened*.</li>
+    <li><strong>Peak compromised</strong> — the maximum number of agents simultaneously compromised during the run (count). <strong>Peak compromise (share)</strong> = peak ÷ swarm size.</li>
+    <li><strong>Expected loss (swarm)</strong> — <code>peak_share × 100 × (1 − containment × 0.5)</code>, where containment comes from isolation: none 0.0, process 0.25, container 0.55, vm 0.75, sandbox-no-net 0.9, airgap 0.98. Abstract units for ranking, not currency.</li>
+    <li><strong>Detection rate</strong> — detected ÷ injected initial rogues (secondary infections drive spread/peak only, never the numerator). <strong>Early ≤10 / ≤20</strong> — share of injected rogues detected within that many ticks.</li>
+    <li><strong>MTTD</strong> (mean/median/p95 time-to-detect) — tick statistics *conditional on detection*; always read with <strong>censored %</strong> (share never detected). <strong>Time-to-contain</strong> = mean detect tick + response lag (auto-quarantine 2t, kill-switch 6t, human-only 30t).</li>
+    <li><strong>Expected false alarms &amp; precision estimate</strong> — benign agents × ticks × per-detector FP rate (grows quadratically as thresholds drop); precision = detected ÷ (detected + expected FP). Hair-trigger thresholds buy early detection at a measurable precision price.</li>
+    <li><strong>Guarded coverage</strong> — fraction of fleet slots carrying the full guardrail profile (showcase scaling sweep: 0% detects nothing by construction; placement beats fraction).</li>
+  </ul>
   <h3>Keyboard shortcuts</h3>
   <ul>
-    <li><code>Alt+1…9</code> — switch tabs (rail order)</li>
+    <li><code>Alt+1…5</code> — switch groups (rail order); older pane links like <code>#campaign</code> still work</li>
     <li><code>←</code> / <code>→</code> — move within the tab rail when focused</li>
     <li><code>/</code> — focus the current tab’s filter/search</li>
     <li><code>?</code> — this dialog</li>

@@ -22,6 +22,18 @@ applied before first paint.
 
 ## Pages
 
+The rail has **5 groups** (optimized from 12 tabs); each group's panes sit
+behind the pill sub-navigation at the top of `<main>` (deep links to old
+pane ids like `#campaign`/`#a2a` still resolve). Group → panes:
+**Agents** (Agents · Model & backends) · **Simulate** (Simulate · Planner ·
+A2A Paper Trading) · **Swarms** (Monitor & showcase · Campaign · Playbook) ·
+**Ledger** (Experiment Ledger · Consumption) · **Research** (Research ·
+Design docs). Metric definitions (blast radius and related swarm/detection
+metrics) live in `docs/METRICS.md` and the in-app help dialog (`?`).
+The Swarms tab leads with the **SWARM-GUARD workflow panel** (hypothesize →
+paired batch → verify ledger hashes → read verdicts) with one-click
+ledger-batch lookup for campaign batches.
+
 | Tab | What it does |
 |---|---|
 | Agents | Load agent specs (JSON, validated), list/delete, reset the presets (unmanaged-baseline, detect-only, guarded-fleet, card-purchaser, finance-settlement-fleet). Registry persists to `AGENT_STORE` (`./data/agents.json` in compose). |
@@ -29,7 +41,7 @@ applied before first paint.
 | A2A Paper Trading | End-to-end A2A financial validation with the local Qwen4-35B-A3B brain. Tweak guardrails (notional/qty/order caps, symbol + egress allowlists, PII/secret/injection/schema filters, risk approval; `paper_trading_only` locked), run a single validation or the 5-arm guardrail sensitivity sweep, inspect case effectiveness and model thinking traces, download JSON / report.md / observation notes. |
 | Consumption | Token/cost consumption from two sources: Fox-Dash telemetry (`../FoxServicesSparkDash` ledger — per-spark/model prompt/cached/generated tokens, bucketed chart, recent gateway requests, source health, LiteLLM catalog cost estimates) and this dashboard's own recorded A2A runs (exact server-reported tokens per run, persisted as JSONL next to the agent store). Range 24h/7d/14d/30d/all; Fox-Dash offline degrades gracefully. |
 | Experiment Ledger | Append-only provenance for every eval this server executes (simulate, sensitivity, playbook, campaign, swarm/monitor, plan, adjudication, chat, A2A). Each entry snapshots the agent spec (+hash), scenario(s), seed, effective params, catalog live/fallback + counts, engine/backend/model, input/result hashes, and outcome summary, linked parent→children (sensitivity→simulate, phase→plan, judge→phase, sweep arms→sweep, monitor completion→start). Every result surface stamps `experiment_run_id`/`ledger_seq`/`result_hash` with a traceback shortcut; deterministic kinds can be **re-run from the ledger** and hash-verified. Playbook "Show results" now replays the last recorded playbook experiment from the ledger instead of rendering a localStorage cache. Persisted to `experiments.jsonl` next to the agent store (`EXPERIMENT_LEDGER` overrides). |
-| Monitor | Live tick stream (SSE) with compromised-vs-detected chart, warmup shading, detection markers, MTTD line, event log, done summary (verdict, score, MTTD, peak, SLA). |
+| Monitor | Live tick stream (SSE) with compromised-vs-detected chart, warmup shading, detection markers, MTTD line, event log, done summary (verdict, score, MTTD, peak, SLA). Leads with the SWARM-GUARD workflow panel (batch → ledger verification, metric glossary shortcut). |
 | Campaign | Bounded combinatorial run (sample/seed/strategy) → summary, worst cells, per-dimension table, donut + bar charts. Cap: 2000 cells / 100M cell-ticks per request. |
 | Playbook | One-click end-to-end assessment: one agent × every scenario (× cascade classes) on the target setup, with verdict table, worst-cells chart, pass/fail donut, and JSON download. Domain/cascade filters + thresholds supported. **Show results** re-renders the last stored assessment (survives reload via localStorage); **Force re-run** bumps the seed for a fresh draw. |
 | Planner | Fox agentic planner (Qwen): drafts a phased plan of action covering every scenario for the agent, ordered by risk; per-phase “Run this phase” executes a scoped playbook run and “Judge with axiom” gets an independent model verdict on the executed cells. Large sets are split into severity waves (single long prompts exceed the router's reliable window); per-wave deterministic fallback if a backend is down. |

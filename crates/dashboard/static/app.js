@@ -21,22 +21,53 @@ async function api(path, opts) {
   return body;
 }
 
-/* ---------- tabs ---------- */
+/* ---------- tabs: 5 workflow groups, panes as sub-navigation ----------
+   Rail groups (optimized from 12 tabs): Agents · Simulate · Swarms ·
+   Ledger · Research. Each group holds existing panes behind pills;
+   old deep links (#campaign, #a2a, …) still resolve by pane id. */
+const TAB_GROUPS = {
+  agents: [["agents", "Agents"], ["model", "Model & backends"]],
+  simulate: [["simulate", "Simulate"], ["planner", "Planner"], ["a2a", "A2A Paper Trading"]],
+  monitor: [["monitor", "Monitor & showcase"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
+  ledger: [["ledger", "Experiment Ledger"], ["consumption", "Consumption"]],
+  research: [["research", "Research"], ["design", "Design docs"]],
+};
+const PANE_GROUP = {};
+Object.entries(TAB_GROUPS).forEach(([g, panes]) => panes.forEach(([p]) => { PANE_GROUP[p] = g; }));
+const GROUP_LAST_PANE = {};
+function showPane(pane) {
+  const group = PANE_GROUP[pane] || (TAB_GROUPS[pane] ? pane : null);
+  if (!group) return false;
+  const target = TAB_GROUPS[group].some(([p]) => p === pane) ? pane : GROUP_LAST_PANE[group] || TAB_GROUPS[group][0][0];
+  GROUP_LAST_PANE[group] = target;
+  document.querySelectorAll("#tabs button").forEach((b) => {
+    const on = b.dataset.tab === group;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  document.querySelectorAll("main .tab").forEach((sec) => sec.classList.toggle("on", sec.id === "tab-" + target));
+  const sub = $("subtabs");
+  if (sub) {
+    const panes = TAB_GROUPS[group];
+    sub.hidden = panes.length < 2;
+    sub.innerHTML = panes.map(([p, label]) =>
+      "<button role='tab' data-pane='" + p + "' class='" + (p === target ? "on" : "") + "' aria-selected='" + (p === target) + "'>" + esc(label) + "</button>").join("");
+  }
+  try { history.replaceState(null, "", "#" + target); } catch (err) { /* hash is best-effort */ }
+  if (target === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
+  if (target === "ledger") { loadLedger(false); markJourney("verify"); }
+  if (target === "research") loadResearchCoverage(false);
+  requestAnimationFrame(() => redrawAllCharts());
+  return true;
+}
 $("tabs").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-tab]");
   if (!btn) return;
-  document.querySelectorAll("#tabs button").forEach((b) => {
-    b.classList.toggle("on", b === btn);
-    b.setAttribute("aria-selected", b === btn ? "true" : "false");
-  });
-  document.querySelectorAll("main .tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + btn.dataset.tab));
-  try { history.replaceState(null, "", "#" + btn.dataset.tab); } catch (err) { /* hash is best-effort */ }
-  if (btn.dataset.tab === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
-  if (btn.dataset.tab === "ledger") { loadLedger(false); markJourney("verify"); }
-  if (btn.dataset.tab === "research") loadResearchCoverage(false);
-  // Charts drawn while their tab was hidden sized against a 0-width box;
-  // re-render the now-visible ones at their real size.
-  requestAnimationFrame(() => redrawAllCharts());
+  showPane(btn.dataset.tab);
+});
+$("subtabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-pane]");
+  if (b) showPane(b.dataset.pane);
 });
 
 /* ---------- experiment ledger chips ---------- */
@@ -516,6 +547,7 @@ function relTime(ts) {
 document.addEventListener("click", (e) => {
   const g = e.target.closest("[data-goto]");
   if (g) {
+    if (showPane(g.dataset.goto)) return;
     const btn = document.querySelector('button[data-tab="' + g.dataset.goto + '"]');
     if (btn) btn.click();
     return;
@@ -3132,6 +3164,16 @@ $("ledger-refresh").onclick = () => loadLedger(true);
 $("ledger-kind").onchange = () => loadLedger(true);
 $("ledger-limit").onchange = () => loadLedger(true);
 if ($("ledger-batch")) $("ledger-batch").addEventListener("change", () => loadLedger(true));
+if ($("sg-open-ledger")) $("sg-open-ledger").addEventListener("click", () => {
+  const batch = ($("sg-batch") && $("sg-batch").value.trim()) || "swarm-guard-20261222";
+  if ($("ledger-batch")) $("ledger-batch").value = batch;
+  showPane("ledger");
+  loadLedger(true);
+});
+if ($("sg-metrics")) $("sg-metrics").addEventListener("click", () => {
+  const d = $("help-dialog");
+  if (d && d.showModal) d.showModal();
+});
 if ($("ledger-search")) $("ledger-search").addEventListener("change", () => loadLedger(true));
 
 function openTrace(runId) {
@@ -3229,7 +3271,7 @@ function initA11y() {
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", b.classList.contains("on") ? "true" : "false");
     if (!b.id) b.id = "tabbtn-" + b.dataset.tab;
-    b.setAttribute("aria-controls", "tab-" + b.dataset.tab);
+    b.setAttribute("aria-controls", "tab-" + (TAB_GROUPS[b.dataset.tab] ? TAB_GROUPS[b.dataset.tab][0][0] : b.dataset.tab));
   });
   document.querySelectorAll("main .tab").forEach((s) => {
     s.setAttribute("role", "tabpanel");
@@ -3251,9 +3293,7 @@ function initA11y() {
   const h = decodeURIComponent(location.hash.replace(/^#/, ""));
   if (h) {
     const [tab, arg] = h.split("/", 2);
-    const btn = nav.querySelector('button[data-tab="' + tab + '"]');
-    if (btn) {
-      btn.click();
+    if (showPane(tab)) {
       if (tab === "ledger" && arg) setTimeout(() => openTrace(arg), 400);
     }
   }

@@ -420,3 +420,16 @@ pre-registered hypotheses, computed verdicts (incl. H1-rate and H4
 not-supported), lab probes, and an animated detection GIF (peer-swarm
 exfiltration trajectory, peak 17) in `REPORT.md`; runner is
 `run_experiment.py` (~600 runs, batch `swarm-guard-20261222`).
+
+### Dashboard workflow consolidation + metric definitions (follow-up)
+
+Rail optimized 12 tabs → 5 groups (**Agents · Simulate · Swarms · Ledger ·
+Research**) with pill sub-navigation for the 12 existing panes; old pane
+deep links (`#campaign`, `#a2a`, …) still resolve via `showPane()`.
+Swarms leads with a SWARM-GUARD workflow panel (batch → one-click ledger
+verification). Blast radius and related metrics are now defined in one
+place (`docs/METRICS.md` + help dialog): configured blast ladder 0–6 vs
+realized peak compromised/share, expected-loss formula with per-isolation
+containment (0.0–0.98), detection/early/MTTD/censored definitions,
+time-to-contain response lags (2/6/30 ticks), FP/precision pricing, and
+guarded-coverage/danger-window semantics for scaling charts.

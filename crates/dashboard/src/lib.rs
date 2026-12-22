@@ -8,11 +8,13 @@
 mod agents;
 mod backends;
 mod design_docs;
+mod ledger;
 mod research;
 mod routes;
 
 pub use agents::{presets, AgentRegistry, AgentSpec};
 pub use backends::{Backend, BackendStatus, LlmConfig};
+pub use ledger::{content_hash, ExperimentRecord, Ledger};
 pub use design_docs::{get as get_design_doc, DESIGN_DOCS};
 pub use research::{get as get_research_work, RESEARCH_WORKS};
 pub use routes::build_router;
@@ -84,6 +86,9 @@ pub struct AppState {
     /// This dashboard's own A2A consumption ledger (in-memory + JSONL file).
     pub consumption: Arc<Mutex<Vec<LocalConsumption>>>,
     pub consumption_store: PathBuf,
+    /// Append-only experiment ledger: every eval execution with full
+    /// provenance (see `ledger.rs`). JSONL next to the agent store.
+    pub ledger: Arc<Ledger>,
 }
 
 impl AppState {
@@ -107,6 +112,12 @@ impl AppState {
             .unwrap_or_else(|_| match store.parent() {
                 Some(p) if !p.as_os_str().is_empty() => p.join("consumption.jsonl"),
                 _ => PathBuf::from("consumption.jsonl"),
+            });
+        let experiment_store = std::env::var("EXPERIMENT_LEDGER")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| match store.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p.join("experiments.jsonl"),
+                _ => PathBuf::from("experiments.jsonl"),
             });
         let past = load_consumption(&consumption_store);
         if !past.is_empty() {
@@ -132,6 +143,7 @@ impl AppState {
             foxdash_url,
             consumption: Arc::new(Mutex::new(past)),
             consumption_store,
+            ledger: Arc::new(Ledger::open(experiment_store)),
         }
     }
 }

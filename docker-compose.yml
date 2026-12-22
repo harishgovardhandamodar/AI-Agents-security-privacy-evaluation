@@ -48,6 +48,9 @@ services:
       A2A_BRAIN_CAPTURE_THINKING: "${A2A_BRAIN_CAPTURE_THINKING:-true}"
       # Consumption tab: Fox-Dash (../FoxServicesSparkDash) telemetry, host loopback.
       FOXDASH_URL: "${FOXDASH_URL:-http://127.0.0.1:5555}"
+      # Persisted ledgers on the /data volume (survive restarts).
+      CONSUMPTION_STORE: "${CONSUMPTION_STORE:-/data/consumption.jsonl}"
+      EXPERIMENT_LEDGER: "${EXPERIMENT_LEDGER:-/data/experiments.jsonl}"
       # Read-only mount of the local runtime API key (path only; never committed).
       QWEN4_API_KEY_FILE: "/run/secrets/qwen4_api_key"
       # --- Dashboard LLM proxy backends ---

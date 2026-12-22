@@ -21,6 +21,7 @@ async fn spawn_server() -> (SocketAddr, reqwest::Client) {
         foxdash_url: "http://127.0.0.1:1".into(),
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -439,6 +440,7 @@ async fn planner_uses_model_plan_when_valid() {
         foxdash_url: "http://127.0.0.1:1".into(),
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -591,6 +593,7 @@ async fn planner_retries_empty_completion() {
         foxdash_url: "http://127.0.0.1:1".into(),
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -767,6 +770,7 @@ async fn operator_auth_gates_mutations() {
         foxdash_url: "http://127.0.0.1:1".into(),
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -902,6 +906,7 @@ async fn llm_requests_carry_service_name() {
         foxdash_url: "http://127.0.0.1:1".into(),
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1158,6 +1163,7 @@ async fn consumption_foxdash_online_aggregates_totals_models_and_prices() {
         foxdash_url: format!("http://{stub}"),
         consumption: Arc::new(std::sync::Mutex::new(vec![])),
         consumption_store: dir.join("consumption.jsonl"),
+        ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1182,4 +1188,100 @@ async fn consumption_foxdash_online_aggregates_totals_models_and_prices() {
     assert_eq!(v["foxdash"]["chart"]["buckets"][0]["total"], 150);
     assert_eq!(v["foxdash"]["requests"][0]["model"], "m1");
     assert_eq!(v["foxdash"]["sources"][0]["id"], "fox-services");
+}
+
+#[tokio::test]
+async fn simulate_records_ledger_entry_and_sensitivity_links_as_child() {
+    let (addr, c) = spawn_server().await;
+    let sim: serde_json::Value = c
+        .post(format!("http://{addr}/api/simulate"))
+        .json(&serde_json::json!({
+            "agent_id": "guarded-fleet", "seed": 7, "swarm": 10, "ticks": 10, "inject": 1
+        }))
+        .send().await.unwrap().json().await.unwrap();
+    let sim_run = sim["experiment_run_id"].as_str().expect("simulate stamps experiment_run_id").to_string();
+    assert!(sim["ledger_seq"].as_u64().unwrap() >= 1);
+    assert!(sim["result_hash"].as_str().map(|s| s.len() == 16).unwrap_or(false));
+    // The content-stable dashboard cell id rides along unchanged.
+    assert_eq!(sim["experiment"]["id"], "agent-guarded-fleet-7");
+
+    let sen: serde_json::Value = c
+        .post(format!("http://{addr}/api/sensitivity"))
+        .json(&serde_json::json!({
+            "agent_id": "guarded-fleet", "seed": 7, "swarm": 10, "ticks": 10, "inject": 1,
+            "parent_run_id": sim_run
+        }))
+        .send().await.unwrap().json().await.unwrap();
+    let sen_run = sen["experiment_run_id"].as_str().unwrap().to_string();
+    assert_ne!(sen_run, sim_run);
+
+    // Traceback: sensitivity lists sim as ancestor; sim lists it as child.
+    let trace: serde_json::Value = c
+        .get(format!("http://{addr}/api/experiments/{sen_run}"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(trace["record"]["kind"], "sensitivity");
+    assert_eq!(trace["record"]["parent_run_id"], sim_run);
+    assert_eq!(trace["record"]["agent_id"], "guarded-fleet");
+    assert!(trace["record"]["agent_spec_hash"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
+    assert!(trace["record"]["agent_spec"]["id"].is_string());
+    assert_eq!(trace["ancestors"].as_array().unwrap().len(), 1);
+    assert_eq!(trace["ancestors"][0]["run_id"], sim_run);
+
+    let trace: serde_json::Value = c
+        .get(format!("http://{addr}/api/experiments/{sim_run}"))
+        .send().await.unwrap().json().await.unwrap();
+    let children = trace["children"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["run_id"], sen_run);
+
+    // List endpoint filters by kind.
+    let list: serde_json::Value = c
+        .get(format!("http://{addr}/api/experiments?kind=sensitivity&limit=10"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(list["experiments"].as_array().unwrap().len(), 1);
+    assert!(list["total_recorded"].as_u64().unwrap() >= 2);
+
+    // Unknown run id is a clean 404.
+    let resp = c.get(format!("http://{addr}/api/experiments/led-999999-nope")).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn experiment_ledger_persists_across_restart() {
+    let dir = std::env::temp_dir().join(format!("dash-ledger-{}-{}", std::process::id(), rand_port()));
+    let _ = std::fs::create_dir_all(&dir);
+    let mk_state = |dir: &std::path::Path| {
+        Arc::new(AppState {
+            registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+            http: reqwest::Client::new(),
+            llm: LlmConfig::from_env(),
+            operator_token: None,
+            foxdash_url: "http://127.0.0.1:1".into(),
+            consumption: Arc::new(std::sync::Mutex::new(vec![])),
+            consumption_store: dir.join("consumption.jsonl"),
+            ledger: Arc::new(agent_eval_dashboard::Ledger::open(dir.join("experiments.jsonl"))),
+        })
+    };
+    async fn serve(state: Arc<AppState>) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, build_router(state)).await.unwrap() });
+        addr
+    }
+    let client = reqwest::Client::new();
+    let addr1 = serve(mk_state(&dir)).await;
+    let sim: serde_json::Value = client
+        .post(format!("http://{addr1}/api/simulate"))
+        .json(&serde_json::json!({"agent_id": "guarded-fleet", "seed": 3, "swarm": 5, "ticks": 5, "inject": 1}))
+        .send().await.unwrap().json().await.unwrap();
+    let run_id = sim["experiment_run_id"].as_str().unwrap().to_string();
+
+    // Fresh state over the same dir reloads the JSONL ledger.
+    let addr2 = serve(mk_state(&dir)).await;
+    let trace: serde_json::Value = client
+        .get(format!("http://{addr2}/api/experiments/{run_id}"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(trace["record"]["kind"], "simulate");
+    assert_eq!(trace["record"]["seed"], 3);
+    assert!(dir.join("experiments.jsonl").exists());
 }

@@ -34,6 +34,7 @@
         <button data-tab="simulate" class="rail-item">Simulate</button>
         <button data-tab="a2a" class="rail-item">A2A Paper Trading</button>
         <button data-tab="consumption" class="rail-item">Consumption</button>
+        <button data-tab="ledger" class="rail-item">Experiment Ledger</button>
         <button data-tab="monitor" class="rail-item">Monitor</button>
         <button data-tab="campaign" class="rail-item">Campaign</button>
         <button data-tab="playbook" class="rail-item">Playbook</button>
@@ -175,6 +176,41 @@
     <div class="card">
       <h2>Validation result &amp; agent/guardrail effectiveness</h2>
       <div id="a2a-out"><p class="hint">Run a validation or the sweep to see case verdicts, load-bearing guardrails, and model thinking traces.</p></div>
+    </div>
+  </section>
+
+  <!-- EXPERIMENT LEDGER -->
+  <section id="tab-ledger" class="tab">
+    <div class="card">
+      <h2>Experiment ledger</h2>
+      <p class="hint">Append-only record of <strong>every eval this server actually executed</strong> — Simulate, sensitivity, Playbook, Campaign, swarm/monitor, Planner, adjudication, chat, and A2A runs. Each entry snapshots its agent spec, scenario(s), seed, effective params, catalog version, engine/backend/model, and result hash, and links to its parent/children so any number on screen traces back to the run that produced it. Results are never shown from cache: "Show results" and trace re-runs re-execute deterministically from the recorded request.</p>
+      <div class="formgrid">
+        <label>kind
+          <select id="ledger-kind">
+            <option value="">all kinds</option>
+            <option>simulate</option><option>sensitivity</option><option>playbook</option>
+            <option>campaign</option><option>swarm</option><option>monitor</option><option>monitor_completed</option>
+            <option>plan</option><option>adjudicate</option><option>llm_chat</option>
+            <option>a2a_run</option><option>a2a_sweep</option>
+            <option>strict</option><option>no-privacy-filters</option><option>no-injection-filter</option>
+            <option>relaxed-trade-limits</option><option>unguarded-control</option>
+          </select></label>
+        <label>agent id <input id="ledger-agent" type="text" placeholder="any"></label>
+        <label>label contains <input id="ledger-label" type="text" placeholder="any"></label>
+        <label>limit
+          <select id="ledger-limit"><option>50</option><option selected>100</option><option>250</option></select></label>
+      </div>
+      <div class="row">
+        <button id="ledger-refresh">Refresh</button>
+        <span id="ledger-msg" class="msg"></span>
+        <span id="ledger-count" class="hint"></span>
+      </div>
+      <div class="cons-scroll" id="ledger-table"><p class="hint">Loading…</p></div>
+    </div>
+
+    <div class="card">
+      <h3>Traceback</h3>
+      <div id="ledger-trace"><p class="hint">Pick “trace” on any result or ledger row to walk its parent chain, agent/scenario snapshots, params, and children here.</p></div>
     </div>
   </section>
 

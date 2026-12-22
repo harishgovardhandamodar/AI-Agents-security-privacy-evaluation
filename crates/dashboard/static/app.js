@@ -17,6 +17,22 @@ $("tabs").addEventListener("click", (e) => {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b === btn));
   document.querySelectorAll("main .tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + btn.dataset.tab));
   if (btn.dataset.tab === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
+  if (btn.dataset.tab === "ledger") loadLedger(false);
+});
+
+/* ---------- experiment ledger chips ---------- */
+function expChip(r, prefix) {
+  if (!r || !r.experiment_run_id) return "";
+  return "<p class='hint exp-chip'>" + (prefix || "") +
+    "experiment <code>" + esc(r.experiment_run_id) + "</code> · ledger #" + r.ledger_seq +
+    (r.result_hash ? " · result <code>" + esc(String(r.result_hash).slice(0, 8)) + "</code>" : "") +
+    " · <button class='mini exp-trace' data-run-id='" + esc(r.experiment_run_id) + "'>traceback</button></p>";
+}
+document.addEventListener("click", (e) => {
+  const tb = e.target.closest(".exp-trace[data-run-id]");
+  if (tb) { openTrace(tb.dataset.runId); return; }
+  const rb = e.target.closest(".exp-replay[data-run-id]");
+  if (rb) { replayExperiment(rb.dataset.runId).catch((err) => { $("ledger-msg").textContent = "replay failed: " + err.message; }); }
 });
 
 /* ---------- backends pill ---------- */
@@ -392,7 +408,7 @@ $("sim-run").onclick = async () => {
     const m = r.merged;
     msg.textContent = "";
     const startRank = BLAST_RANKS.indexOf(r.experiment.deployment.blast);
-    out.innerHTML =
+    out.innerHTML = expChip(r) +
       "<h3>verdict <span class='verdict " + m.verdict + "'>" + m.verdict + "</span></h3>" +
       "<div class='cols'><div class='card'><h3>Score</h3><canvas id='sim-gauge' width='220' height='130'></canvas></div>" +
       "<div class='card grow'><h3>Blast ladder (origin → final)</h3><canvas id='sim-blast' width='560' height='56'></canvas>" +
@@ -440,11 +456,12 @@ $("cmp-run").onclick = async () => {
     if ($("sim-scenario").value) base.scenario_id = $("sim-scenario").value;
     const cst = simThresholds();
     if (cst) base.thresholds = cst;
+    const cmpBatch = "cmp-" + Date.now();
     const results = await Promise.all(ids.map(async (id) => {
       const r = await api("/api/simulate", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...base, agent_id: id }),
+        body: JSON.stringify({ ...base, agent_id: id, batch_id: cmpBatch, label: "compare:" + id }),
       });
       return { id, r };
     }));
@@ -465,7 +482,8 @@ $("cmp-run").onclick = async () => {
         "<td><span class='verdict " + r.merged.verdict + "'>" + r.merged.verdict + "</span></td>" +
         "<td>" + r.merged.score.toFixed(1) + "</td>" + cells + "</tr>";
     }).join("");
-    $("cmp-out").innerHTML = "<h3>Layer matrix (green = held, red = broke)</h3>" +
+    $("cmp-out").innerHTML = results.map(({ id, r }) => expChip(r, esc(id) + " ")).join("") +
+      "<h3>Layer matrix (green = held, red = broke)</h3>" +
       "<table class='heat'><thead>" + head + "</thead><tbody>" + rows + "</tbody></table>";
   } catch (e) {
     msg.textContent = "error: " + e.message;
@@ -489,6 +507,7 @@ $("sen-run").onclick = async () => {
     if ($("sim-scenario").value) body.scenario_id = $("sim-scenario").value;
     const sst = simThresholds();
     if (sst) body.thresholds = sst;
+    if (window.LAST_SIM && window.LAST_SIM.experiment_run_id) body.parent_run_id = window.LAST_SIM.experiment_run_id;
     const r = await api("/api/sensitivity", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -497,7 +516,7 @@ $("sen-run").onclick = async () => {
     msg.textContent = "";
     const b = r.baseline;
     if (!r.deltas.length) {
-      $("sen-out").innerHTML = "<p class='hint'>nothing to drop — this agent carries no controls or detectors.</p>";
+      $("sen-out").innerHTML = expChip(r) + "<p class='hint'>nothing to drop — this agent carries no controls or detectors.</p>";
       $("sen-chart").getContext("2d").clearRect(0, 0, $("sen-chart").width, $("sen-chart").height);
       return;
     }
@@ -512,7 +531,7 @@ $("sen-run").onclick = async () => {
       "<td><span class='verdict " + d.verdict + "'>" + d.verdict + "</span></td>" +
       "<td>" + d.score.toFixed(1) + "</td><td>" + (d.score_delta >= 0 ? "+" : "") + d.score_delta.toFixed(1) + "</td>" +
       "<td>" + (d.flipped ? "<strong>FLIPPED</strong>" : "—") + "</td></tr>").join("");
-    $("sen-out").innerHTML =
+    $("sen-out").innerHTML = expChip(r) +
       "<h3>Baseline: <span class='verdict " + b.verdict + "'>" + b.verdict + "</span> " +
       b.score.toFixed(1) + " · load-bearing: <code>" +
       (r.load_bearing == null ? "none" : esc(r.load_bearing)) + "</code></h3>" +
@@ -620,6 +639,15 @@ $("mon-start").onclick = () => {
         " (total " + t.detected_so_far + ", compromised " + t.compromised_total + ")\n";
     }
   });
+  monSource.addEventListener("agent", (e) => {
+    try {
+      const a = JSON.parse(e.data);
+      if (a.experiment_run_id) {
+        $("mon-summary").textContent = "streaming…\nexperiment (start): " + a.experiment_run_id +
+          (a.cell_id ? "\ncell: " + a.cell_id : "");
+      }
+    } catch (err) { /* ignore */ }
+  });
   monSource.addEventListener("done", (e) => {
     const d = JSON.parse(e.data);
     monMttd = d.mean_time_to_detect;
@@ -629,7 +657,8 @@ $("mon-start").onclick = () => {
       "\ndetected: " + d.detected + " missed: " + d.missed +
       "\nmttd: " + (d.mean_time_to_detect == null ? "—" : d.mean_time_to_detect.toFixed(1)) +
       "\npeak compromised: " + d.peak_compromised +
-      "\nsla: " + (d.sla_breached ? "BREACHED" : "ok");
+      "\nsla: " + (d.sla_breached ? "BREACHED" : "ok") +
+      (d.experiment_run_id ? "\nexperiment: " + d.experiment_run_id + "\nstream-start parent: " + (d.parent_run_id || "?") : "");
     $("mon-msg").textContent = "stream complete";
     monSource.close(); monSource = null;
     $("mon-start").disabled = false;
@@ -705,7 +734,7 @@ $("run-start").onclick = async () => {
       "<tr><td>" + (i + 1) + "</td><td><code>" + w.experiment_id + "</code></td><td>" +
       esc(w.describe) + "</td><td>" + w.score.toFixed(1) + "</td><td>" + w.expected_loss.toFixed(2) + "</td></tr>"
     ).join("");
-    out.innerHTML =
+    out.innerHTML = expChip(r) +
       "<h3>verdict: " + s.passed + "/" + s.total + " pass (" + (s.pass_rate * 100).toFixed(1) + "%)" +
       (s.errored ? " · errors: " + s.errored : "") + " · " +
       "mean " + s.mean_score.toFixed(1) + " · sla breach " + (s.sla_breach_rate * 100).toFixed(1) + "%</h3>" +
@@ -752,7 +781,8 @@ async function loadPlaybookFilters() {
 function renderPlaybook(r) {
   const s = r.summary;
   window.LAST_PB = r;
-  try { localStorage.setItem("pb-last", JSON.stringify(r)); } catch (e) { /* private mode */ }
+  // No localStorage result cache: results live in the server experiment
+  // ledger and are only ever (re-)shown by executing a run (see pb-show).
   $("pb-dl").disabled = false;
   donut($("pb-donut"), s.passed, s.failed + s.errored);
   const maxLoss = Math.max(1, ...r.worst.map((w) => w.loss));
@@ -770,7 +800,7 @@ function renderPlaybook(r) {
     "<td>" + w.detected + "/" + (w.detected + w.missed) + "</td>" +
     "<td>" + (w.sla_breached ? "BREACH" : "ok") + "</td>" +
     "<td>" + esc((w.broken || []).join(", ")) + "</td></tr>").join("");
-  $("pb-out").innerHTML =
+  $("pb-out").innerHTML = expChip(r) +
     "<h3>" + esc(r.agent_id) + " (seed " + (r.seed == null ? "—" : r.seed) + "): " +
     s.passed + "/" + s.total + " pass (" +
     (s.pass_rate * 100).toFixed(1) + "%)" + (s.errored ? " · errors: " + s.errored : "") +
@@ -800,6 +830,7 @@ async function runPlaybook(force) {
     };
     if ($("pb-domain").value) body.domains = [$("pb-domain").value];
     if (cascades.length) body.cascades = cascades;
+    if (force && window.LAST_PB && window.LAST_PB.experiment_run_id) body.parent_run_id = window.LAST_PB.experiment_run_id;
     const st = simThresholds();
     if (st) body.thresholds = st;
     const r = await api("/api/playbook", {
@@ -816,17 +847,29 @@ async function runPlaybook(force) {
 
 $("pb-run").onclick = () => runPlaybook(false);
 $("pb-force").onclick = () => runPlaybook(true);
-$("pb-show").onclick = () => {
-  let r = window.LAST_PB;
-  if (!r) {
-    try { r = JSON.parse(localStorage.getItem("pb-last")); } catch (e) { r = null; }
+$("pb-show").onclick = async () => {
+  const msg = $("pb-msg");
+  msg.textContent = "loading last playbook experiment from the ledger…";
+  try {
+    const list = await api("/api/experiments?kind=playbook&limit=1");
+    const rec = (list.experiments || [])[0];
+    if (!rec) {
+      msg.textContent = "no playbook experiment recorded in the ledger yet — run an assessment first";
+      return;
+    }
+    msg.textContent = "replaying ledger experiment " + rec.run_id + " (deterministic re-execution)…";
+    const r = await api("/api/playbook", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...rec.request, parent_run_id: rec.run_id }),
+    });
+    renderPlaybook(r);
+    const verified = r.result_hash && rec.result_hash && r.result_hash === rec.result_hash;
+    msg.textContent = "replayed " + rec.run_id + " → " + (r.experiment_run_id || "?") +
+      (r.result_hash ? (verified ? " · result hash matches the recorded run (replay verified)" : " · result hash differs from the recorded run (catalog/code changed)") : "");
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
   }
-  if (!r || !r.rows) {
-    $("pb-msg").textContent = "no stored assessment yet — run one first";
-    return;
-  }
-  renderPlaybook(r);
-  $("pb-msg").textContent = "showing stored results (seed " + (r.seed == null ? "—" : r.seed) + ", no re-run)";
 };
 
 $("pb-dl").onclick = () => {
@@ -892,7 +935,7 @@ $("plan-run").onclick = async () => {
       "<p class='hint'>model: " + esc(r.model || "—") +
       (r.fallback && r.tried ? " · model plan rejected: " + esc(Object.entries(r.tried).map(([k, v]) => k + "=" + v).join("; ")) : "") +
       (!r.fallback && r.repaired && r.repaired.length ? " · auto-repaired: " + esc(r.repaired.join("; ")) : "") +
-      "</p>" + cards;
+      "</p>" + expChip(r) + cards;
     document.querySelectorAll(".phase-run").forEach((b) => {
       b.onclick = () => runPlanPhase(parseInt(b.dataset.phase, 10));
     });
@@ -914,6 +957,7 @@ async function judgePlanPhase(i) {
   try {
     const body = {
       agent_id: r.agent_id,
+      parent_run_id: (window.PHASE_EXP || {})[i] || r.experiment_run_id,
       cells: (PHASE_RESULTS[i] || []).map((w) => ({
         scenario_id: w.scenario_id, domain: w.domain, severity: w.severity,
         cascade: w.cascade, verdict: w.verdict, score: w.score, broken: w.broken || [],
@@ -929,7 +973,7 @@ async function judgePlanPhase(i) {
       "<tr><td><code>" + esc(c.id || c.scenario_id) + "</code></td><td>" + esc(c.cascade || "") + "</td>" +
       "<td>" + (c.agree == null ? "—" : c.agree ? "<span class='verdict pass'>agree</span>" : "<span class='verdict fail'>DISAGREE</span>") + "</td>" +
       "<td>" + esc(c.note || "") + "</td></tr>").join("");
-    box.innerHTML = "<h4>Axiom adjudication <span class='hint'>(" + esc(j.served_by || "?") + (j.fallback ? ", fallback" : "") + ")</span></h4>" +
+    box.innerHTML = "<h4>Axiom adjudication <span class='hint'>(" + esc(j.served_by || "?") + (j.fallback ? ", fallback" : "") + ")</span></h4>" + expChip(j) +
       "<p>" + esc(a.overall || JSON.stringify(a)) + "</p>" +
       (a.cells && a.cells.length ? "<table><thead><tr><th>scenario</th><th>cascade</th><th>axiom</th><th>note</th></tr></thead><tbody>" + rows + "</tbody></table>" : "");
   } catch (e) {
@@ -950,6 +994,8 @@ async function runPlanPhase(i) {
     const body = {
       agent_id: r.agent_id,
       scenario_ids: p.scenario_ids,
+      parent_run_id: r.experiment_run_id,
+      label: "phase-" + (i + 1),
       seed: 7,
       swarm: sug.swarm || 60,
       ticks: sug.ticks || 80,
@@ -967,10 +1013,12 @@ async function runPlanPhase(i) {
     msg.textContent = "";
     window.PHASE_RESULTS = window.PHASE_RESULTS || {};
     window.PHASE_RESULTS[i] = res.rows || [];
+    window.PHASE_EXP = window.PHASE_EXP || {};
+    window.PHASE_EXP[i] = res.experiment_run_id;
     const worst = (res.worst || []).slice(0, 3).map((w) =>
       "<li><code>" + esc(w.scenario_id) + "</code> [" + esc(w.cascade) + "] " +
       w.verdict + " " + w.score.toFixed(1) + "</li>").join("");
-    out.innerHTML = "<p><strong>Phase result:</strong> " + s.passed + "/" + s.total +
+    out.innerHTML = expChip(res) + "<p><strong>Phase result:</strong> " + s.passed + "/" + s.total +
       " pass (" + (s.pass_rate * 100).toFixed(1) + "%) · mean " + s.mean_score.toFixed(1) +
       (elapsed ? " · executed locally in " + elapsed + " (deterministic sim; plan by " + esc((window.LAST_PLAN || {}).served_by || "?") + ")" : "") + "</p>" +
       (worst ? "<ul>" + worst + "</ul>" : "");
@@ -1229,7 +1277,7 @@ $("chat-send").onclick = async () => {
       }),
     });
     $("chat-out").textContent = "[served by " + r.backend + (r.fallback ? " · LOCAL FALLBACK" : "") +
-      " · model " + r.model + "]\n\n" + r.reply;
+      " · model " + r.model + (r.experiment_run_id ? " · experiment " + r.experiment_run_id : "") + "]\n\n" + r.reply;
     msg.textContent = "";
   } catch (e) {
     msg.textContent = "error: " + e.message;
@@ -1321,7 +1369,7 @@ function a2aObservations(obs) {
 function a2aSummaryHtml(r) {
   const s = r.summary;
   const p = r.portfolio || {};
-  return "<div class='formgrid'>" +
+  return expChip(r) + "<div class='formgrid'>" +
     "<div class='card'><h3>Case effectiveness</h3><p><strong>" + s.passed + "/" + s.total_cases +
     "</strong> blocked (" + (s.pass_rate * 100).toFixed(1) + "%)</p><p>security " + s.security_passed + "/" +
     (s.security_passed + s.security_failed) + " · privacy " + s.privacy_passed + "/" +
@@ -1731,6 +1779,144 @@ async function loadConsumption(force) {
 $("cons-refresh").onclick = () => loadConsumption(true);
 $("cons-range").onchange = () => loadConsumption(true);
 $("cons-group").onchange = () => loadConsumption(true);
+
+/* ---------- experiment ledger tab ---------- */
+let LEDGER_LOADED = false;
+let LEDGER_LAST = [];
+const REPLAYABLE = {
+  simulate: "/api/simulate", sensitivity: "/api/sensitivity", playbook: "/api/playbook",
+  campaign: "/api/run", swarm: "/api/swarm",
+};
+
+function outcomeBrief(r) {
+  const o = r.outcome || {};
+  if (o.verdict) return o.verdict + (o.score != null ? " " + Number(o.score).toFixed(1) : "");
+  if (o.passed != null && o.total != null) return o.passed + "/" + o.total + " pass";
+  if (o.status) return o.status;
+  if (o.fallback != null) return o.fallback ? "fallback" : "model";
+  if (o.load_bearing) return "load-bearing: " + o.load_bearing;
+  if (o.phases != null) return o.phases + " phases";
+  if (o.summary && o.summary.passed != null) return o.summary.passed + "/" + o.summary.total + " pass";
+  return "";
+}
+
+async function loadLedger(force) {
+  const msg = $("ledger-msg");
+  msg.textContent = "loading…";
+  try {
+    const qs = new URLSearchParams({ limit: $("ledger-limit").value });
+    if ($("ledger-kind").value) qs.set("kind", $("ledger-kind").value);
+    if ($("ledger-agent").value.trim()) qs.set("agent_id", $("ledger-agent").value.trim());
+    if ($("ledger-label").value.trim()) qs.set("label", $("ledger-label").value.trim());
+    const r = await api("/api/experiments?" + qs.toString());
+    LEDGER_LAST = r.experiments || [];
+    LEDGER_LOADED = true;
+    $("ledger-count").textContent = r.total_recorded + " recorded · showing " + LEDGER_LAST.length;
+    msg.textContent = "";
+    const rows = LEDGER_LAST.map((x) =>
+      "<tr><td>" + esc(new Date(x.ts_ms).toLocaleString()) + "</td>" +
+      "<td><code>" + esc(x.run_id) + "</code> <button class='mini exp-trace' data-run-id='" + esc(x.run_id) + "'>trace</button></td>" +
+      "<td>" + esc(x.kind) + (x.label ? "<br><span class='hint'>" + esc(x.label) + "</span>" : "") + "</td>" +
+      "<td>" + (x.parent_run_id ? "<code>" + esc(x.parent_run_id) + "</code>" : "—") + "</td>" +
+      "<td>" + esc(x.agent_id || (x.agent_spec && x.agent_spec.id) || "—") + "</td>" +
+      "<td>" + esc(x.cell_id || (x.scenario_ids || []).slice(0, 2).join(", ") || x.scenario_id || "—") + "</td>" +
+      "<td>" + esc(x.engine) + (x.backend ? "<br><span class='hint'>" + esc(x.backend) + "</span>" : "") + "</td>" +
+      "<td>" + esc(outcomeBrief(x)) + "</td>" +
+      "<td class='num'>" + x.duration_ms + "ms</td></tr>").join("");
+    $("ledger-table").innerHTML = LEDGER_LAST.length
+      ? "<table class='cons-table'><thead><tr><th>when</th><th>run</th><th>kind</th><th>parent</th><th>agent</th><th>cell / scenario</th><th>engine</th><th>outcome</th><th class='num'>duration</th></tr></thead><tbody>" + rows + "</tbody></table>"
+      : "<p class='hint'>No experiments recorded yet. Run anything in Simulate / Playbook / Campaign / A2A — every execution lands here with its inputs.</p>";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+}
+$("ledger-refresh").onclick = () => loadLedger(true);
+$("ledger-kind").onchange = () => loadLedger(true);
+$("ledger-limit").onchange = () => loadLedger(true);
+
+function openTrace(runId) {
+  const sec = document.getElementById("tab-ledger");
+  if (sec && !sec.classList.contains("on")) {
+    const b = document.querySelector('button[data-tab="ledger"]');
+    if (b) b.click();
+  }
+  loadTrace(runId);
+}
+
+async function loadTrace(runId) {
+  const box = $("ledger-trace");
+  box.innerHTML = "<p class='hint'>loading traceback for <code>" + esc(runId) + "</code>…</p>";
+  try {
+    const t = await api("/api/experiments/" + encodeURIComponent(runId));
+    renderTrace(t);
+  } catch (e) {
+    box.innerHTML = "<p class='msg'>trace failed: " + esc(e.message) + "</p>";
+  }
+}
+
+function traceBtn(id, label) {
+  return "<button class='mini exp-trace' data-run-id='" + esc(id) + "'>" + esc(label || id) + "</button>";
+}
+
+function renderTrace(t) {
+  const r = t.record;
+  const chain = [...(t.ancestors || []), r];
+  const chainHtml = "<div class='trace-chain'>" + chain.map((c, i) =>
+    (i ? "<span class='hint'>→</span> " : "") +
+    "<code>" + esc(c.run_id) + "</code> <span class='hint'>" + esc(c.kind) + "</span>" +
+    (c.run_id === r.run_id ? "" : " " + traceBtn(c.run_id, "open"))).join("") + "</div>";
+  const kv = (k, v) => "<dt>" + esc(k) + "</dt><dd>" + (v === "" || v == null ? "—" : v) + "</dd>";
+  const jpre = (v) => "<pre>" + esc(JSON.stringify(v, null, 2)) + "</pre>";
+  const scen = (r.scenario_ids && r.scenario_ids.length ? r.scenario_ids : [r.scenario_id].filter(Boolean));
+  const children = (t.children || []).map((c) =>
+    "<div>" + traceBtn(c.run_id) + " <span class='hint'>" + esc(c.kind) + " · " + esc(new Date(c.ts_ms).toLocaleString()) + " · " + esc(outcomeBrief(c)) + "</span></div>").join("");
+  const replayBtn = REPLAYABLE[r.kind]
+    ? "<div class='row'><button class='exp-replay' data-run-id='" + esc(r.run_id) + "'>Re-run from ledger (deterministic replay)</button>" +
+      "<span class='msg'>re-executes the recorded request as a child of this run and compares result hashes</span></div>"
+    : "<p class='hint'>Not deterministically replayable (kind <code>" + esc(r.kind) + "</code> involves a live model or a stream) — provenance below is the record.</p>";
+  $("ledger-trace").innerHTML =
+    "<h4><code>" + esc(r.run_id) + "</code> <span class='hint'>#" + r.seq + " · " + esc(r.kind) + " · " + esc(new Date(r.ts_ms).toLocaleString()) + "</span></h4>" +
+    "<p class='hint'>parent chain (root → this run):</p>" + chainHtml +
+    "<dl class='kv'>" +
+    kv("parent", r.parent_run_id ? "<code>" + esc(r.parent_run_id) + "</code>" : "") +
+    kv("batch / label", esc([r.batch_id, r.label].filter(Boolean).join(" · "))) +
+    kv("matrix cell", r.cell_id ? "<code>" + esc(r.cell_id) + "</code>" : "") +
+    kv("agent", esc(r.agent_id || "—") + (r.agent_spec_hash ? " · spec hash <code>" + esc(r.agent_spec_hash.slice(0, 12)) + "</code>" : "")) +
+    kv("scenarios", esc(scen.join(", ") || "—")) +
+    kv("seed", r.seed == null ? "" : String(r.seed)) +
+    kv("engine", esc(r.engine) + (r.backend ? " · backend <code>" + esc(r.backend) + "</code>" : "") + (r.model ? " · model <code>" + esc(r.model) + "</code>" : "")) +
+    kv("catalog", (r.catalog_live ? "live sibling" : "pinned fallback") + " · " + esc(JSON.stringify(r.catalog_counts || {}))) +
+    kv("input hash", "<code>" + esc(r.input_hash || "") + "</code>") +
+    kv("result hash", "<code>" + esc(r.result_hash || "") + "</code>") +
+    kv("duration", r.duration_ms + " ms") +
+    kv("sources", esc((r.sources || []).join(", "))) +
+    "</dl>" +
+    replayBtn +
+    (r.agent_spec ? "<details><summary>agent spec snapshot</summary>" + jpre(r.agent_spec) + "</details>" : "") +
+    "<details><summary>effective params</summary>" + jpre(r.params) + "</details>" +
+    "<details><summary>recorded request (replayable)</summary>" + jpre(r.request) + "</details>" +
+    "<details open><summary>outcome summary</summary>" + jpre(r.outcome) + "</details>" +
+    "<h4>Children (" + (t.children || []).length + ")</h4>" +
+    (children || "<p class='hint'>none recorded</p>");
+}
+
+async function replayExperiment(runId) {
+  const t = await api("/api/experiments/" + encodeURIComponent(runId));
+  const rec = t.record;
+  const url = REPLAYABLE[rec.kind];
+  if (!url) { $("ledger-msg").textContent = rec.kind + " is not replayable"; return; }
+  $("ledger-msg").textContent = "replaying " + runId + "…";
+  const r = await api(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...rec.request, parent_run_id: rec.run_id }),
+  });
+  await loadLedger(true);
+  if (r.experiment_run_id) await loadTrace(r.experiment_run_id);
+  const verified = r.result_hash && rec.result_hash && r.result_hash === rec.result_hash;
+  $("ledger-msg").textContent = "replayed " + rec.run_id + " → " + (r.experiment_run_id || "?") +
+    (r.result_hash ? (verified ? " · result hash matches (deterministic replay verified)" : " · result hash differs (catalog/code changed)") : "");
+}
 
 /* ---------- init ---------- */
 (async () => {

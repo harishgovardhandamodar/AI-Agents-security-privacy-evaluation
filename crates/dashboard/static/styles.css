@@ -226,6 +226,12 @@ footer { padding: 1rem 1.5rem; color: var(--color-muted); font-size: 0.8rem; bor
 table.cons-table td.num, table.cons-table th.num { text-align: right; white-space: nowrap; }
 .cons-src { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; font-size: 0.82rem; color: var(--color-muted); }
 .cons-src b { color: var(--color-text); }
+.exp-chip { margin: 0.4rem 0; }
+.exp-chip .mini { margin-left: 0.3rem; }
+.trace-chain { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; margin: 0.4rem 0; }
+.kv { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 0.2rem 0.8rem; font-size: 0.85rem; margin: 0.5rem 0; }
+.kv dt { color: var(--color-muted); }
+.kv dd { margin: 0; word-break: break-word; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 99px; background: var(--color-faint); margin-right: 4px; }
 .dot.ok { background: var(--color-success); }
 .dot.bad { background: var(--color-danger); }

@@ -1239,7 +1239,18 @@ function renderShowcase(r) {
     r.scenarios.length + " production swarms × " + r.replicates + " randomized rogue trials each — detection is a distribution, not a single draw.",
     "Thresholds randomized 0.5×–2× per replicate, archetype pools shuffled, inject counts jittered (master seed " + r.seed + ", replayable). Early detection = detected within 10 ticks.",
     "");
-  $("showcase-out").innerHTML = expChip(r, "showcase ") + head + r.scenarios.map((sc, idx) => {
+  const labNodes = (r.lab && r.lab.nodes) || [];
+  const labHtml = labNodes.length
+    ? "<details open><summary>Lab orchestration &amp; evidence (" + labNodes.filter((n) => n.ok).length + "/" + labNodes.length + " nodes reachable, probed live just now)</summary>" +
+      "<div class='cons-scroll'><table class='cons-table'><thead><tr><th>node</th><th>role</th><th>endpoint</th><th>status</th><th class='num'>latency</th><th>detail</th></tr></thead><tbody>" +
+      labNodes.map((n) =>
+        "<tr><td>" + esc(n.node) + "</td><td>" + esc(n.role) + "</td><td><code>" + esc(n.url) + "</code></td>" +
+        "<td class='" + (n.ok ? "ok" : "bad") + "'>" + n.status + "</td><td class='num'>" + n.latency_ms + "ms</td><td>" + esc(n.detail) + "</td></tr>").join("") +
+      "</tbody></table></div>" +
+      (r.lab && r.lab.diagram ? "<div class='markdown'>" + mdRender("```mermaid\n" + r.lab.diagram + "\n```") + "</div>" : "") +
+      "</details>"
+    : "";
+  $("showcase-out").innerHTML = expChip(r, "showcase ") + head + labHtml + r.scenarios.map((sc, idx) => {
     const s = sc.summary || {};
     const pct = (x) => Math.round((x || 0) * 100) + "%";
     const maxTick = Math.max(1, ...sc.trajectories.map((t) => t.ticks.length - 1));

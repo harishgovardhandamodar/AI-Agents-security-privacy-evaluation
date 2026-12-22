@@ -356,3 +356,18 @@ committed under `examples/swarm-showcase/`, regenerable via
 `generate_artifacts.py` (Pillow frames; GStreamer encodes VP9/WebM —
 MP4 needs an H.264 encoder such as x264enc/nvh264enc, probed
 automatically).
+
+### Lab-evidence showcase (follow-up)
+
+The swarm showcase now probes the actual lab at report time — DGX-01
+(this host: dashboard health, fox-services `/v1/models`, llama-server
+brain, Ollama tags), the GPU Node `axiom` gateway (23 models), and
+DGX-00 Fox-Dash telemetry (`/api/data-sources`) — recording status +
+latency per node in the report's Lab orchestration section with a
+Mermaid topology diagram annotated with live probe results. Ledger
+evidence tables cite each scenario child's run id/seq/result hash
+next to its detection rates, so every headline number traces to a
+recorded run. `generate_artifacts.py` appends (never overwrites) a
+marker-delimited lab-evidence appendix to `examples/swarm-showcase/
+report.md`: earlier generations stay verbatim above the marker, each
+regeneration refreshes only the appendix.

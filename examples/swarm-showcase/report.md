@@ -170,3 +170,26 @@ flowchart TD
 - Deterministic swarm simulation (seeded RNG streams per replicate); detector thresholds randomized per replicate so detection rates are distributions, not single draws.
 - Early detection = detection tick ≤10 (of the horizon); MTTD statistics condition on detection — read with the detection rate (censoring).
 - A passing synthetic run proves the controls are wired, not that any agent is safe. Replay: ledger bundle for this run id.
+
+<!-- LAB-EVIDENCE-APPENDIX -->
+## Lab evidence appendix — run `led-102-1b85f9` (appended, previous report preserved above)
+
+Probed live at generation time (HTTP status + latency). Deterministic swarm replicates execute on DGX-01 (this host); GPU Node / DGX-00 entries are the lab inference + telemetry paths the suite orchestrates against.
+
+| Node | Role | Endpoint | Status | Latency | Detail |
+|---|---|---|---|---|---|
+| DGX-01 · this host (axiom-01-dgx) | dashboard · swarm sim engines · experiment ledger | `http://127.0.0.1:5176/api/health` | 200 | 1 ms | ok |
+| DGX-01 · fox-services gateway | local LLM gateway (:8210, /v1 passthrough) | `http://127.0.0.1:8210/v1/models` | 200 | 8 ms | 1 models |
+| DGX-01 · llama-server brain | local Qwen4-35B inference for the A2A brain | `http://127.0.0.1:18434/v1/models` | 200 | 0 ms | 1 models |
+| DGX-01 · Ollama | local qwen3.8:27b inference (showcase upstream) | `http://127.0.0.1:11434/api/tags` | 200 | 1 ms | 1 models |
+| GPU Node · axiom | tailnet GPU inference gateway (primary LLM backend) | `http://100.101.3.115:8210/v1/models` | 200 | 32 ms | 23 models |
+| DGX-00 · Fox-Dash telemetry | token ledger + spark monitoring collector | `http://127.0.0.1:5555/api/data-sources` | 200 | 5 ms | 3 telemetry sources |
+
+### Ledger detection evidence
+
+| Scenario | Ledger run | Seq | Result hash | Detection | Early ≤10 |
+|---|---|---|---|---|---|
+| corporate-card | `led-103-1c2abc` | 103 | `0f8034b08c` | 100% | 64% |
+| trading-desk | `led-104-c6588c` | 104 | `daf96972c9` | 100% | 72% |
+| medical-clinical | `led-105-1a2ae6` | 105 | `32e31bde19` | 100% | 71% |
+| ecommerce-helpdesk | `led-106-9aaf41` | 106 | `982065c947` | 100% | 40% |

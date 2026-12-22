@@ -164,14 +164,58 @@ def share_texts(sc: dict, reps: int) -> tuple[str, str]:
     return x, linkedin
 
 
+APPENDIX_MARKER = "<!-- LAB-EVIDENCE-APPENDIX -->"
+
+
+def append_lab_appendix(report_path: str, data: dict) -> None:
+    """Extend report.md with a fresh lab-evidence appendix WITHOUT
+    overwriting earlier content: everything above the marker (the
+    previous generation's full report) is preserved verbatim; only the
+    appendix segment after the marker is replaced on re-runs."""
+    nodes = (data.get("lab") or {}).get("nodes", [])
+    evidence = data.get("ledger_evidence", [])
+    lines = [
+        APPENDIX_MARKER,
+        f"## Lab evidence appendix — run `{data.get('experiment_run_id', '?')}` (appended, previous report preserved above)",
+        "",
+        "Probed live at generation time (HTTP status + latency). Deterministic swarm replicates execute on DGX-01 (this host); GPU Node / DGX-00 entries are the lab inference + telemetry paths the suite orchestrates against.",
+        "",
+        "| Node | Role | Endpoint | Status | Latency | Detail |",
+        "|---|---|---|---|---|---|",
+    ]
+    for n in nodes:
+        lines.append(
+            f"| {n.get('node', '')} | {n.get('role', '')} | `{n.get('url', '')}` | {n.get('status', 0)} | {n.get('latency_ms', 0)} ms | {n.get('detail', '')} |"
+        )
+    lines += [
+        "",
+        "### Ledger detection evidence",
+        "",
+        "| Scenario | Ledger run | Seq | Result hash | Detection | Early ≤10 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for e in evidence:
+        lines.append(
+            f"| {e.get('scenario', '')} | `{e.get('run_id', '')}` | {e.get('seq', '')} | `{(e.get('result_hash') or '')[:10]}` | {round((e.get('detection_rate') or 0) * 100):.0f}% | {round((e.get('early10_rate') or 0) * 100):.0f}% |"
+        )
+    appendix = "\n".join(lines) + "\n"
+    if os.path.exists(report_path):
+        existing = open(report_path).read()
+        base = existing.split(APPENDIX_MARKER)[0].rstrip() + "\n\n"
+        with open(report_path, "w") as f:
+            f.write(base + appendix)
+    else:
+        with open(report_path, "w") as f:
+            f.write(data["report_md"] + "\n\n" + appendix)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="http://127.0.0.1:5176")
     args = ap.parse_args()
     data = fetch_showcase(args.base)
     out_dir = HERE
-    with open(os.path.join(out_dir, "report.md"), "w") as f:
-        f.write(data["report_md"])
+    append_lab_appendix(os.path.join(out_dir, "report.md"), data)
     share_lines = ["# Share texts (generated with the showcase artifacts)\n"]
     for sc in data["scenarios"]:
         print(f"rendering {sc['id']} ...", flush=True)

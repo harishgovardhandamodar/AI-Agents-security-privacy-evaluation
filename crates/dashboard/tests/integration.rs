@@ -1774,6 +1774,14 @@ async fn swarm_showcase_randomized_trials_report_and_ledger() {
         assert!(report.contains(title), "report missing {title}");
     }
     assert!(report.contains("```mermaid"));
+    // Lab evidence: live node probes + orchestration section in the report.
+    let lab_nodes = r1["lab"]["nodes"].as_array().expect("lab nodes probed");
+    assert!(lab_nodes.len() >= 4, "expected >=4 lab nodes: {lab_nodes:?}");
+    assert!(lab_nodes.iter().all(|n| n["node"].is_string() && n["latency_ms"].is_number()));
+    assert!(report.contains("Lab orchestration & evidence"), "report must carry lab section");
+    assert!(report.contains("Ledger detection evidence"));
+    assert_eq!(r1["ledger_evidence"].as_array().unwrap().len(), 4);
+    assert!(r1["scenarios"][0]["by_archetype"].as_array().unwrap().iter().all(|a| a.get("first_detect_tick").is_some()));
     assert!(report.contains(&r1["experiment_run_id"].as_str().unwrap()));
 
     // Deterministic: same master seed reproduces identical aggregates.

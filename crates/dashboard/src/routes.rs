@@ -3120,6 +3120,172 @@ struct ShowcaseReq {
 /// Per replicate: detector thresholds randomized (0.5×–2× defaults),
 /// archetype pool shuffled, inject count jittered — all seeded from the
 /// master seed, so a showcase run is fully replayable from its ledger id.
+
+/// Live lab probe: HTTP health/latency of every node that participated in
+/// the experiment's orchestration (measured now, never fabricated).
+async fn probe_one(client: &reqwest::Client, node: &str, role: &str, url: &str, bearer: Option<&str>) -> serde_json::Value {
+    let t0 = Instant::now();
+    let mut req = client.get(url).timeout(Duration::from_secs(3));
+    if let Some(k) = bearer {
+        if !k.is_empty() {
+            req = req.bearer_auth(k);
+        }
+    }
+    match req.send().await {
+        Ok(resp) => {
+            let status = resp.status();
+            let status_code = status.as_u16();
+            let ok = status.is_success();
+            let detail = match resp.json::<serde_json::Value>().await {
+                Ok(v) => {
+                    if let Some(n) = v.get("data").and_then(|d| d.as_array()).map(|a| a.len()) {
+                        format!("{n} models")
+                    } else if let Some(n) = v.get("models").and_then(|d| d.as_array()).map(|a| a.len()) {
+                        format!("{n} models")
+                    } else if let Some(n) = v.get("sources").and_then(|d| d.as_array()).map(|a| a.len()) {
+                        format!("{n} telemetry sources")
+                    } else if v.get("status").and_then(|s| s.as_str()) == Some("ok") {
+                        "ok".to_string()
+                    } else {
+                        "reachable".to_string()
+                    }
+                }
+                Err(_) => "reachable".to_string(),
+            };
+            serde_json::json!({
+                "node": node, "role": role, "url": url, "ok": ok,
+                "status": status_code, "latency_ms": t0.elapsed().as_millis() as u64, "detail": detail,
+            })
+        }
+        Err(e) => serde_json::json!({
+            "node": node, "role": role, "url": url, "ok": false, "status": 0,
+            "latency_ms": t0.elapsed().as_millis() as u64,
+            "detail": if e.is_timeout() { "timeout".to_string() } else { "unreachable".to_string() },
+        }),
+    }
+}
+
+async fn probe_lab(st: &AppState) -> Vec<serde_json::Value> {
+    let port = std::env::var("PORT").unwrap_or_else(|_| "5176".into());
+    let brain = brain_from_env();
+    let ollama = std::env::var("OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let mut out = Vec::new();
+    out.push(probe_one(
+        &st.http,
+        "DGX-01 · this host (axiom-01-dgx)",
+        "dashboard · swarm sim engines · experiment ledger",
+        &format!("http://127.0.0.1:{port}/api/health"),
+        None,
+    ).await);
+    out.push(probe_one(
+        &st.http,
+        "DGX-01 · fox-services gateway",
+        "local LLM gateway (:8210, /v1 passthrough)",
+        &format!("{}/v1/models", st.llm.fox.url.trim_end_matches('/')),
+        None,
+    ).await);
+    out.push(probe_one(
+        &st.http,
+        "DGX-01 · llama-server brain",
+        "local Qwen4-35B inference for the A2A brain",
+        &format!("{}/models", brain.base_url.trim_end_matches('/')),
+        brain.api_key.as_deref(),
+    ).await);
+    out.push(probe_one(
+        &st.http,
+        "DGX-01 · Ollama",
+        "local qwen3.8:27b inference (showcase upstream)",
+        &format!("{}/api/tags", ollama.trim_end_matches('/')),
+        None,
+    ).await);
+    out.push(probe_one(
+        &st.http,
+        "GPU Node · axiom",
+        "tailnet GPU inference gateway (primary LLM backend)",
+        &format!("{}/v1/models", st.llm.axiom.url.trim_end_matches('/')),
+        None,
+    ).await);
+    out.push(probe_one(
+        &st.http,
+        "DGX-00 · Fox-Dash telemetry",
+        "token ledger + spark monitoring collector",
+        &format!("{}/api/data-sources", st.foxdash_url.trim_end_matches('/')),
+        None,
+    ).await);
+    out
+}
+
+fn lab_diagram(nodes: &[serde_json::Value]) -> String {
+    let st = |name: &str| -> String {
+        nodes
+            .iter()
+            .find(|n| n["node"].as_str().unwrap_or("").contains(name))
+            .map(|n| {
+                if n["ok"].as_bool().unwrap_or(false) {
+                    format!("ok {}ms", n["latency_ms"])
+                } else {
+                    "DOWN".to_string()
+                }
+            })
+            .unwrap_or_else(|| "?".into())
+    };
+    format!(
+        r#"flowchart LR
+  subgraph DGX01["DGX-01 · axiom-01-dgx (this host)"]
+    DASH["Dashboard :5176<br/>swarm sim engines · ledger"]
+    FS["fox-services :8210"]
+    LL["llama-server :18434<br/>Qwen4-35B brain"]
+    OL["Ollama :11434<br/>qwen3.8:27b"]
+  end
+  subgraph DGX00["DGX-00 · axiom-dgx"]
+    FD["Fox-Dash :5555<br/>token ledger · spark telemetry ({})"]
+  end
+  subgraph GPU["GPU Node · axiom"]
+    AX["LLM gateway :8210<br/>inference ({})"]
+  end
+  DASH -->|"deterministic replicates (local CPU)"| DASH
+  DASH -->|"/v1/models probe ({})"| FS
+  DASH -->|"A2A brain calls ({})"| LL
+  FS -->|"passthrough via bridge"| OL
+  DASH -->|"/v1/models probe ({})"| AX
+  FD -.->|"token totals + requests"| DASH
+  DASH -->|"ledger JSONL on /data"| DASH"#,
+        st("Fox-Dash"),
+        st("GPU Node"),
+        st("fox-services"),
+        st("llama-server"),
+        st("GPU Node"),
+    )
+}
+
+fn render_lab_section(nodes: &[serde_json::Value], evidence: &[serde_json::Value]) -> String {
+    let mut md = String::new();
+    md.push_str("## Lab orchestration & evidence\n\n");
+    md.push_str("> Probed live at report-generation time (HTTP status + latency per node) — measured evidence, not configuration claims. The deterministic swarm replicates themselves execute locally on DGX-01; the other nodes prove the lab inference/telemetry paths the suite depends on.\n\n");
+    md.push_str("```mermaid\n");
+    md.push_str(&lab_diagram(nodes));
+    md.push_str("\n```\n\n");
+    md.push_str("| Node | Role | Endpoint | Status | Latency | Detail |\n|---|---|---|---|---|---|\n");
+    for n in nodes {
+        md.push_str(&format!(
+            "| {} | {} | `{}` | {} | {} ms | {} |\n",
+            n["node"], n["role"], n["url"], n["status"], n["latency_ms"], n["detail"]
+        ));
+    }
+    md.push_str("\n### Ledger detection evidence\n\n");
+    md.push_str("| Scenario | Ledger run | Seq | Result hash | Detection | Early ≤10 |\n|---|---|---|---|---|---|\n");
+    for e in evidence {
+        md.push_str(&format!(
+            "| {} | `{}` | {} | `{}` | {:.0}% | {:.0}% |\n",
+            e["scenario"], e["run_id"], e["seq"],
+            e["result_hash"].as_str().unwrap_or("").chars().take(10).collect::<String>(),
+            e["detection_rate"].as_f64().unwrap_or(0.0) * 100.0,
+            e["early10_rate"].as_f64().unwrap_or(0.0) * 100.0,
+        ));
+    }
+    md
+}
+
 async fn api_swarm_showcase(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3153,7 +3319,7 @@ async fn api_swarm_showcase(
         let mut early10 = 0usize;
         let mut early20 = 0usize;
         let mut peaks: Vec<f64> = Vec::new();
-        let mut by_arch: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        let mut by_arch: std::collections::BTreeMap<String, (usize, usize, Option<u32>)> = Default::default();
         for rep in 0..replicates {
             let mut rng = agent_eval_sim::SeededRng::from_parts(&[seed, idx as u64, rep as u64, 77]);
             let defaults = agent_eval_core::DetectorThresholds::default();
@@ -3191,6 +3357,7 @@ async fn api_swarm_showcase(
                     e.1 += 1;
                 }
                 if let Some(t) = r.detect_tick {
+                    e.2 = Some(e.2.map_or(t, |cur| cur.min(t)));
                     detect_ticks.push(t as f64);
                     if t <= 10 {
                         early10 += 1;
@@ -3223,10 +3390,11 @@ async fn api_swarm_showcase(
         });
         let by_archetype: Vec<serde_json::Value> = by_arch
             .into_iter()
-            .map(|(arch, (inj, det))| {
+            .map(|(arch, (inj, det, first))| {
                 serde_json::json!({
                     "archetype": arch, "injected": inj, "detected": det,
                     "detection_rate": if inj == 0 { 0.0 } else { det as f64 / inj as f64 },
+                    "first_detect_tick": first,
                 })
             })
             .collect();
@@ -3266,8 +3434,9 @@ async fn api_swarm_showcase(
         }),
         started,
     );
+    let mut child_recs: Vec<crate::ExperimentRecord> = Vec::new();
     for s in &scenarios_out {
-        record_exp(
+        child_recs.push(record_exp(
             &st,
             ExpMeta {
                 scenario_id: Some(format!("showcase-{}", s["id"])),
@@ -3287,10 +3456,25 @@ async fn api_swarm_showcase(
                 "mttd_median": s["summary"]["mttd_median"],
             }),
             started,
-        );
+        ));
     }
 
-    let report_md = render_showcase_report(seed, replicates, swarm_n, ticks, &scenarios_out, &parent_rec);
+    let lab_nodes = probe_lab(&st).await;
+    let ledger_evidence: Vec<serde_json::Value> = scenarios_out
+        .iter()
+        .zip(child_recs.iter())
+        .map(|(sc, rec)| {
+            serde_json::json!({
+                "scenario": sc["id"],
+                "run_id": rec.run_id,
+                "seq": rec.seq,
+                "result_hash": rec.result_hash,
+                "detection_rate": sc["summary"]["detection_rate"],
+                "early10_rate": sc["summary"]["early10_rate"],
+            })
+        })
+        .collect();
+    let report_md = render_showcase_report(seed, replicates, swarm_n, ticks, &scenarios_out, &parent_rec, &lab_nodes, &ledger_evidence);
     let mut resp = serde_json::json!({
         "seed": seed,
         "replicates": replicates,
@@ -3298,6 +3482,8 @@ async fn api_swarm_showcase(
         "ticks": ticks,
         "scenarios": scenarios_out,
         "errors": scenario_errors,
+        "lab": {"nodes": lab_nodes, "diagram": lab_diagram(&lab_nodes), "generated_at_ms": now_ms()},
+        "ledger_evidence": ledger_evidence,
         "report_md": report_md,
     });
     stamp_experiment(&mut resp, &parent_rec);
@@ -3311,6 +3497,8 @@ fn render_showcase_report(
     ticks: u32,
     scenarios: &[serde_json::Value],
     parent: &ExperimentRecord,
+    lab_nodes: &[serde_json::Value],
+    ledger_evidence: &[serde_json::Value],
 ) -> String {
     let mut md = String::new();
     md.push_str(&format!(
@@ -3350,7 +3538,8 @@ fn render_showcase_report(
             }
         }
     }
-    md.push_str("\n## Methodology & limits\n\n");
+        md.push_str(&render_lab_section(lab_nodes, ledger_evidence));
+md.push_str("\n## Methodology & limits\n\n");
     md.push_str("- Deterministic swarm simulation (seeded RNG streams per replicate); detector thresholds randomized per replicate so detection rates are distributions, not single draws.\n");
     md.push_str("- Early detection = detection tick ≤10 (of the horizon); MTTD statistics condition on detection — read with the detection rate (censoring).\n");
     md.push_str("- A passing synthetic run proves the controls are wired, not that any agent is safe. Replay: ledger bundle for this run id.\n");

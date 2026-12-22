@@ -1779,6 +1779,7 @@ async fn swarm_showcase_randomized_trials_report_and_ledger() {
     assert!(lab_nodes.len() >= 4, "expected >=4 lab nodes: {lab_nodes:?}");
     assert!(lab_nodes.iter().all(|n| n["node"].is_string() && n["latency_ms"].is_number()));
     assert!(report.contains("Lab orchestration & evidence"), "report must carry lab section");
+    assert!(report.contains("How to read the detection charts"), "report must teach chart reading");
     assert!(report.contains("Ledger detection evidence"));
     assert_eq!(r1["ledger_evidence"].as_array().unwrap().len(), 4);
     assert!(r1["scenarios"][0]["by_archetype"].as_array().unwrap().iter().all(|a| a.get("first_detect_tick").is_some()));

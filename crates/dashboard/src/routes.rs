@@ -3682,8 +3682,13 @@ fn render_showcase_report(
             }
         }
     }
-        md.push_str(&render_lab_section(lab_nodes, ledger_evidence));
-md.push_str("\n## Methodology & limits\n\n");
+    md.push_str(&render_lab_section(lab_nodes, ledger_evidence));
+    md.push_str("\n## How to read the detection charts\n\n");
+    md.push_str("- **Trajectory charts** (per scenario): x-axis = simulated ticks, y-axis = agent count. Faint lines are individual randomized replicates (amber = compromised so far, green = detected so far); the bold amber line is the median compromised count across replicates; the vertical cursor marks the current tick (Play/scrub in the UI, frame t in GIF/WebM).\n");
+    md.push_str("- The vertical gap between amber and green at any tick is the **undetected-compromise window** — compromised agents not yet detected, still spreading. Green flattening at the injected count means every rogue was found; amber flattening means spread stopped (contained or saturated).\n");
+    md.push_str("- **Scaling heatmap**: rows = fleet size, columns = % of agents behind full guardrails, cells = detection % (red low → green high). Read across a row for the coverage effect at fixed size; down a column for size scaling; diminishing returns = where gains flatten.\n");
+    md.push_str("- The live Monitor chart and exported GIF/WebM use the same axes and colors.\n");
+    md.push_str("\n## Methodology & limits\n\n");
     md.push_str("- Deterministic swarm simulation (seeded RNG streams per replicate); detector thresholds randomized per replicate so detection rates are distributions, not single draws.\n");
     md.push_str("- Early detection = detection tick ≤10 (of the horizon); MTTD statistics condition on detection — read with the detection rate (censoring).\n");
     md.push_str("- A passing synthetic run proves the controls are wired, not that any agent is safe. Replay: ledger bundle for this run id.\n");

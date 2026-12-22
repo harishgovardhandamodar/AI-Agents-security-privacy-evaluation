@@ -1297,7 +1297,14 @@ function renderShowcase(r) {
       (r.lab && r.lab.diagram ? "<div class='markdown'>" + mdRender("```mermaid\n" + r.lab.diagram + "\n```") + "</div>" : "") +
       "</details>"
     : "";
-  $("showcase-out").innerHTML = expChip(r, "showcase ") + head + labHtml + r.scenarios.map((sc, idx) => {
+  const howtoHtml = "<details><summary>How to read the detection charts</summary><ul>" +
+    "<li><strong>Trajectory chart (per scenario):</strong> x-axis = simulated ticks (time), y-axis = agent count. Each <em>faint</em> line is one randomized replicate — amber = agents compromised so far, green = rogues detected so far. The <strong>bold amber</strong> line is the median compromised count across replicates; the vertical cursor is the tick currently shown (press Play or drag the scrubber).</li>" +
+    "<li><strong>The gap is the danger window:</strong> the vertical distance between the amber and green curves at any tick is how many compromised agents have not been detected yet — alive and spreading right now. A faint amber spike that keeps climbing is a worst-case replicate (low detector thresholds and/or rogues that landed in unguarded slots).</li>" +
+    "<li><strong>Flattening:</strong> green flattening at the injected count means every rogue was found; amber flattening means spread stopped (contained or saturated). Detection % in the tiles is the final green value ÷ injected rogues, aggregated over replicates.</li>" +
+    "<li><strong>Scaling heatmap:</strong> rows = fleet size, columns = % of agents behind full guardrails, each cell = % of rogues detected (red → green). Read across a row for the coverage effect at fixed size; read down a column for how detection changes as the fleet grows.</li>" +
+    "<li><strong>Same grammar everywhere:</strong> the live Monitor chart and the GIF/WebM exports use the same axes and colors, so this reading transfers across views.</li>" +
+    "</ul></details>";
+  $("showcase-out").innerHTML = expChip(r, "showcase ") + head + howtoHtml + labHtml + r.scenarios.map((sc, idx) => {
     const s = sc.summary || {};
     const pct = (x) => Math.round((x || 0) * 100) + "%";
     const maxTick = Math.max(1, ...sc.trajectories.map((t) => t.ticks.length - 1));
@@ -1322,6 +1329,7 @@ function renderShowcase(r) {
       "</div>" +
       (sc.scaling ? "<h4>Guardrail scaling — detection % by fleet size × guarded coverage</h4>" +
         "<canvas role='img' aria-label='" + esc(sc.title) + " guardrail scaling heatmap' id='showcase-heat-" + idx + "' width='900' height='300'></canvas>" +
+        "<p class='hint'>Rows = fleet size · columns = % of agents guarded · cell = % of rogues detected (red low → green high). Read across a row for the coverage effect at fixed size.</p>" +
         "<p class='hint'>" + esc(scalingStoryText(sc)) + "</p>" : "") +
       "<details><summary>Scenario diagram (Mermaid)</summary><div class='markdown' id='showcase-diagram-" + idx + "'>" +
       mdRender("```mermaid\n" + sc.diagram + "\n```") + "</div></details>" +

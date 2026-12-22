@@ -247,6 +247,16 @@ def append_lab_appendix(report_path: str, data: dict) -> None:
         lines.append(
             f"| {e.get('scenario', '')} | `{e.get('run_id', '')}` | {e.get('seq', '')} | `{(e.get('result_hash') or '')[:10]}` | {round((e.get('detection_rate') or 0) * 100):.0f}% | {round((e.get('early10_rate') or 0) * 100):.0f}% |"
         )
+    lines += [
+        "",
+        "### How to read the detection charts",
+        "",
+        "- **Trajectory charts** (per scenario, and every GIF/WebM frame): x-axis = simulated ticks, y-axis = agent count. Each faint line is one randomized replicate — amber = compromised so far, green = detected so far. The **bold amber** line is the median compromised count across replicates; the vertical cursor is the current tick.",
+        "- **The gap is the danger window:** the vertical distance between amber and green at any tick is how many compromised agents have not been detected yet — still spreading. A faint amber spike that keeps climbing is a worst-case replicate (low detector thresholds and/or rogues in unguarded slots).",
+        "- **Flattening:** green flattening at the injected count = every rogue found; amber flattening = spread contained or saturated. Detection % in the headline tiles is the final green value ÷ injected rogues, aggregated over replicates.",
+        "- **Scaling heatmaps** (`scaling-*.png` above): rows = fleet size, columns = % of agents behind full guardrails, cells = detection % (red low → green high). Read across a row for the coverage effect at fixed size; down a column for size scaling; diminishing returns is where the row flattens.",
+        "- The live Monitor chart in the dashboard uses the same axes and colors, so this reading transfers across views and exports.",
+    ]
     appendix = "\n".join(lines) + "\n"
     if os.path.exists(report_path):
         existing = open(report_path).read()
@@ -446,6 +456,17 @@ def write_experiment_report(data: dict, out_dir: str) -> None:
             peak_grows.append(p120 > p10)
     if peak_grows:
         L.append(f"- **H5 dilution:** peak compromised at 50% coverage grows from swarm 10→120 in {sum(peak_grows)}/{len(peak_grows)} scenarios — " + ("supported." if all(peak_grows) else "mixed; read the grids above."))
+    L += [
+        "",
+        "## How to read the detection charts",
+        "",
+        "- **Trajectory charts** (per scenario, and every GIF/WebM frame): x-axis = simulated ticks, y-axis = agent count. Each faint line is one randomized replicate — amber = compromised so far, green = detected so far. The **bold amber** line is the median compromised count across replicates; the vertical cursor is the current tick.",
+        "- **The gap is the danger window:** the vertical distance between amber and green at any tick is how many compromised agents have not been detected yet — still spreading. A faint amber spike that keeps climbing is a worst-case replicate (low detector thresholds and/or rogues in unguarded slots).",
+        "- **Flattening:** green flattening at the injected count = every rogue found; amber flattening = spread contained or saturated. Detection % in the headline tiles is the final green value ÷ injected rogues, aggregated over replicates.",
+        "- **Scaling heatmap:** rows = fleet size, columns = % of agents behind full guardrails, cells = detection % (red low → green high). Read across a row for the coverage effect at fixed size; down a column for size scaling; diminishing returns is where the row flattens.",
+        "- The live Monitor chart in the dashboard uses the same axes and colors, so this reading transfers across views and exports.",
+        "",
+    ]
     L += [
         "",
         "## 5. Interpretation",

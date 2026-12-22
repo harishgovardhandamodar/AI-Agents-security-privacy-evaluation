@@ -1825,3 +1825,54 @@ async fn swarm_showcase_guardrail_scaling_grid() {
         .json(&body).send().await.unwrap().json().await.unwrap();
     assert_eq!(r["scenarios"][0]["scaling"]["grid"], r2["scenarios"][0]["scaling"]["grid"]);
 }
+
+#[tokio::test]
+async fn pattern_sims_traces_player_data() {
+    let (addr, c) = spawn_server().await;
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/traces")).send().await.unwrap().json().await.unwrap();
+    let traces = list["traces"].as_array().expect("traces list");
+    assert!(!traces.is_empty(), "catalog traces must load for Pattern Sims: {list}");
+    let first = traces.iter().find(|t| !t["id"].as_str().unwrap_or("").is_empty()).unwrap();
+    let id = first["id"].as_str().unwrap();
+    let detail: serde_json::Value = c
+        .get(format!("http://{addr}/api/traces/{id}"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(detail["id"], id);
+    assert!(detail["steps"].is_array(), "player needs typed steps: {detail}");
+    assert!(detail["metrics"].is_object());
+    // Pattern picker backing the bridge to Scenario Studio.
+    let pats: serde_json::Value = c.get(format!("http://{addr}/api/patterns")).send().await.unwrap().json().await.unwrap();
+    assert!(!pats["patterns"].as_array().unwrap().is_empty());
+    let pid = pats["patterns"][0]["id"].as_str().unwrap();
+    let p: serde_json::Value = c.get(format!("http://{addr}/api/patterns/{pid}")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(p["id"], pid);
+    // Exhaustive catalog explorer backing lists.
+    let cascs: serde_json::Value = c.get(format!("http://{addr}/api/cascades")).send().await.unwrap().json().await.unwrap();
+    assert!(cascs["cascades"].as_array().unwrap().len() >= 100, "exhaustive cascades: {}", cascs["cascades"].as_array().unwrap().len());
+    let cid = cascs["cascades"][0]["id"].as_str().unwrap();
+    let casc: serde_json::Value = c.get(format!("http://{addr}/api/cascades/{cid}")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(casc["id"], cid);
+    assert!(casc["summary"].is_string());
+    let scens: serde_json::Value = c.get(format!("http://{addr}/api/scenarios")).send().await.unwrap().json().await.unwrap();
+    assert!(scens["scenarios"].as_array().unwrap().len() >= 40);
+}
+
+#[tokio::test]
+async fn swarm_fleet_coverage_zero_detects_nothing_full_detects() {
+    let (addr, c) = spawn_server().await;
+    // Operator token: spawned servers in tests run same-origin-exempt via
+    // browser-less reqwest? Other compute tests post without token because
+    // the test harness sets no token (spawn_server) — mirror api_swarm usage.
+    let body0 = serde_json::json!({"agent_id": "guarded-fleet", "swarm": 60, "ticks": 40, "inject": 4, "seed": 99, "coverage": 0.0});
+    let r0: serde_json::Value = c.post(format!("http://{addr}/api/swarm/fleet")).json(&body0).send().await.unwrap().json().await.unwrap();
+    assert_eq!(r0["guarded_n"], 0, "{r0}");
+    assert_eq!(r0["detected"], 0, "0% coverage must detect nothing: {r0}");
+    let body1 = serde_json::json!({"agent_id": "guarded-fleet", "swarm": 60, "ticks": 40, "inject": 4, "seed": 99, "coverage": 1.0});
+    let r1: serde_json::Value = c.post(format!("http://{addr}/api/swarm/fleet")).json(&body1).send().await.unwrap().json().await.unwrap();
+    assert_eq!(r1["guarded_n"], 60);
+    assert!(r1["detected"].as_u64().unwrap() > 0, "full coverage should detect: {r1}");
+    assert!(r1["experiment_run_id"].is_string(), "fleet runs are ledger-recorded: {r1}");
+    let body_half = serde_json::json!({"agent_id": "guarded-fleet", "swarm": 60, "ticks": 40, "inject": 4, "seed": 99, "coverage": 0.5});
+    let rh: serde_json::Value = c.post(format!("http://{addr}/api/swarm/fleet")).json(&body_half).send().await.unwrap().json().await.unwrap();
+    assert_eq!(rh["guarded_n"], 30);
+}

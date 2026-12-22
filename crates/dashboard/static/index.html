@@ -33,16 +33,9 @@
       <nav class="tabs rail-list" id="tabs">
         <button data-tab="agents" class="rail-item on">Agents</button>
         <button data-tab="simulate" class="rail-item">Simulate</button>
-        <button data-tab="a2a" class="rail-item">A2A Paper Trading</button>
-        <button data-tab="consumption" class="rail-item">Consumption</button>
-        <button data-tab="ledger" class="rail-item">Experiment Ledger</button>
-        <button data-tab="monitor" class="rail-item">Monitor</button>
-        <button data-tab="campaign" class="rail-item">Campaign</button>
-        <button data-tab="playbook" class="rail-item">Playbook</button>
-        <button data-tab="planner" class="rail-item">Planner</button>
+        <button data-tab="monitor" class="rail-item">Swarms</button>
+        <button data-tab="ledger" class="rail-item">Ledger</button>
         <button data-tab="research" class="rail-item">Research</button>
-        <button data-tab="design" class="rail-item">Design</button>
-        <button data-tab="model" class="rail-item">Model</button>
       </nav>
     </div>
     <div class="rail-foot">
@@ -72,6 +65,7 @@
     </header>
 
 <main class="app-content" id="main-content">
+  <div id="subtabs" class="subtabs" role="tablist" aria-label="Section" hidden></div>
   <!-- AGENTS -->
   <section id="tab-agents" class="tab on">
     <div class="card" id="journey-card">
@@ -102,6 +96,29 @@
         <p class="hint">Minimal spec: <code>{"id":"x","name":"X"}</code> — every other field has a default. Full fields: topology, autonomy (L0–L4), criticality, blast, actions, data_classes, sensitivity, hosting, rollout, approval_gate (gated|ungated), isolation, controls, detectors, watch_archetype, notes.</p>
         <textarea id="agent-json" rows="12" spellcheck="false">{"id":"my-agent","name":"My agent","topology":"supervisor-workers","autonomy":"L3","blast":"service","actions":["read","write"],"isolation":"container","controls":["sandbox","egress"],"detectors":["behaviour"]}</textarea>
         <div class="row"><button id="agent-load">Load / update</button><span id="agent-msg" class="msg"></span></div>
+      </div>
+    </div>
+    <div class="card" id="agent-planes-card">
+      <p class="eyebrow">Agents · plane architecture</p>
+      <h2>Thinking · Control · Action · Observation planes</h2>
+      <p class="hint">Every agent in this suite is read through four planes. <strong>Thinking</strong> reasons and plans; <strong>Control</strong> decides what the thinking may cause (the human driver’s seat — policy, approvals, detectors, audit); <strong>Action</strong> touches the world (tools, transactions, spawning); <strong>Observation</strong> records evidence back into the ledger. The dangerous shortcut is Thinking → Action with no Control gate between them — that is exactly what unmanaged agents do in Simulate. Click any diagram for the full-screen zoom view.</p>
+      <div id="agent-planes-diagramwrap"><p class="hint">Loading plane diagram…</p></div>
+      <div class="cols" style="margin-top:0.75rem">
+        <div class="card grow"><h3>Thinking plane</h3><p class="hint">Model reasoning, memory and goal state. Untrusted content enters here.</p><ul><li><strong>Threats:</strong> prompt injection, goal hijack, slow drift, context bleed</li><li><strong>Suite defenses:</strong> goal detector, context/pii filters (A2A), least-privilege context scoping</li><li><strong>Watch:</strong> MTTD of hijack/drift rogues, early≤10 rate</li></ul></div>
+        <div class="card grow"><h3>Control plane</h3><p class="hint">Policy, guardrails and human oversight. Nothing reaches Action except through here — by design.</p><ul><li><strong>Threats:</strong> policy bypass, collusion, approval fatigue, rogue approver</li><li><strong>Suite defenses:</strong> approval gates + dual control, spend/egress policy, sandbox, attestation, all 3 detectors, audit trail</li><li><strong>Watch:</strong> detection rate by archetype, precision vs threshold sensitivity</li></ul></div>
+        <div class="card grow"><h3>Action plane</h3><p class="hint">Tool calls, transactions, messages, code execution and spawning — where damage becomes real.</p><ul><li><strong>Threats:</strong> exfiltration, capability abuse, sybil/fan-out, irreversible spends</li><li><strong>Suite defenses:</strong> fan-out caps, token scoping, kill-switch, auto-quarantine, blast-radius ceilings</li><li><strong>Watch:</strong> peak compromised (blast realized), expected loss</li></ul></div>
+        <div class="card grow"><h3>Observation plane</h3><p class="hint">Telemetry, logs and the experiment ledger — the evidence every other plane is judged by.</p><ul><li><strong>Threats:</strong> blind spots, log tampering, unrecorded runs</li><li><strong>Suite defenses:</strong> append-only ledger with result hashes, consumption counters, detector evidence tables</li><li><strong>Watch:</strong> censored % (never-detected share), replay hash verification</li></ul></div>
+      </div>
+    </div>
+    <div class="card" id="agent-diagram-card">
+      <p class="eyebrow">Agents · follow the concepts</p>
+      <h2>Agent concept diagram</h2>
+      <p class="hint">Every agent row has a <strong>diagram</strong> button. It renders that agent's own spec as a Pattern-Sims-style flow — topology → inputs/data → enforcement controls → detectors → watched rogue → blast-isolated output — with a plain-language explanation of each concept, so you can follow what the Simulate/Playbook/Swarms results actually mean for this agent shape.</p>
+      <div id="agent-diagramwrap"><p class="hint">Pick “diagram” on any agent above.</p></div>
+      <div id="agent-diagram-explain"></div>
+      <div class="row">
+        <button id="agent-diagram-simulate" class="mini" disabled>Open in Simulate →</button>
+        <button id="agent-diagram-patterns" class="mini">Replay catalog traces (Pattern Sims) →</button>
       </div>
     </div>
   </section>
@@ -169,6 +186,136 @@
       <div class="row"><button id="studio-create">Create scenario</button><span id="studio-msg" class="msg"></span></div>
       <h4>Your scenarios</h4>
       <div id="studio-mine"><p class="hint">None created yet in this workspace.</p></div>
+    </div>
+  </section>
+
+  <!-- PATTERN SIMS: sibling catalog mock-run player + engine bridges -->
+  <section id="tab-patternsim" class="tab">
+    <div class="card">
+      <p class="eyebrow">Simulate · pattern catalog (AI-Agents-Patterns parity)</p>
+      <h2>Pattern simulations (multi-agents &amp; swarms) — mock-run player, rogue simulator, exhaustive catalog</h2>
+      <p class="hint">The sibling catalog's Live View, in the eval dashboard: <strong>39 mock execution traces</strong> (blocked/degraded/allowed) with control-flow diagrams, typed steps and event streams. Replay a catalog mock run here, then run the <em>same scenario id</em> in the deterministic engine (Simulate) and compare design-time intent vs measured verdict. Catalog mock runs are design-time replays — labelled as such, never presented as engine results.</p>
+      <div class="formgrid">
+        <label>trace <select id="ps-trace"><option value="">loading catalog traces…</option></select></label>
+        <label>filter text <input id="ps-search" type="search" placeholder="name, scenario, summary…"></label>
+        <label>verdict <select id="ps-verdict"><option value="">all</option><option>blocked</option><option>degraded</option><option>allowed</option></select></label>
+        <label>speed <select id="ps-speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+      </div>
+      <div class="row">
+        <button id="ps-play">▶ Play</button>
+        <button id="ps-prev" class="mini">← Back</button>
+        <button id="ps-next" class="mini">Step →</button>
+        <button id="ps-reset" class="mini">Reset</button>
+        <span id="ps-count" class="hint"></span>
+        <span id="ps-msg" class="msg"></span>
+      </div>
+      <div class="row" id="ps-plane-controls">
+        <label><input type="checkbox" id="ps-plane-toggle"> Highlight by plane</label>
+        <span id="ps-plane-pills" class="pillset"></span>
+        <span class="hint">matching steps + diagram nodes glow; everything else dims</span>
+      </div>
+      <div class="ps-progress"><div id="ps-bar"></div></div>
+      <div id="ps-meta"><p class="hint">Pick a trace to load its diagram, steps and events.</p></div>
+      <div class="cols">
+        <div class="grow" id="ps-diagramwrap"><p class="hint">Control-flow diagram appears here.</p></div>
+        <div class="grow">
+          <h3>Steps</h3>
+          <div id="ps-steps"><p class="hint">No trace loaded.</p></div>
+          <h3>Event log</h3>
+          <div id="ps-events" class="ps-events"><p class="hint">—</p></div>
+        </div>
+      </div>
+      <div id="ps-detail"></div>
+      <div class="row">
+        <button id="ps-run-engine" disabled>Run this scenario in the eval engine →</button>
+        <span class="hint">same scenario id, deterministic engine (ledger-recorded)</span>
+      </div>
+    </div>
+    <div class="card">
+      <p class="eyebrow">Simulate · pattern → scenario bridge</p>
+      <h3>Design a sim from a catalog pattern</h3>
+      <p class="hint">Pick any of the 107 catalog patterns, read its failure modes and protections, then hand it to the Scenario Studio (below in Simulate) to create a runnable evaluation scenario.</p>
+      <div class="formgrid">
+        <label>pattern <select id="ps-pattern"><option value="">loading patterns…</option></select></label>
+      </div>
+      <div id="ps-pattern-detail"><p class="hint">No pattern selected.</p></div>
+      <div class="row"><button id="ps-pattern-studio" disabled>Create scenario from this pattern →</button></div>
+    </div>
+
+  </section>
+
+  <section id="tab-patternsims" class="tab">
+    <div class="card">
+      <p class="eyebrow">Multi-agents · swarm architecture diagrams</p>
+      <h3>Swarm architecture diagrams (Pattern-Sims style)</h3>
+      <p class="hint">How messages — and rogues — actually flow in each topology. The Control plane (policy gate, detectors, audit) is drawn where it sits per topology: a rogue spreads along the solid edges; dashed edges are observation. Click any diagram for the full-screen zoom view. The rogue simulator below runs the selected topology's dynamics live.</p>
+      <div class="formgrid">
+        <label>topology <select id="ps-diagram-topology"><option value="peer-swarm">peer-swarm</option><option value="supervisor-workers">supervisor-workers</option><option value="sequential-pipeline">sequential-pipeline</option><option value="hierarchical-fleet">hierarchical-fleet</option><option value="human-gated">human-gated</option><option value="tool-gateway">tool-gateway</option><option value="blackboard">blackboard</option><option value="single-agent">single-agent</option></select></label>
+      </div>
+      <div id="ps-swarm-diagramwrap"><p class="hint">Loading topology diagram…</p></div>
+      <div id="ps-swarm-diagram-explain" class="hint" style="margin-top:0.5rem"></div>
+      <h3 style="margin-top:1rem">Rogue lifecycle by plane</h3>
+      <div id="ps-lifecycle-diagramwrap"><p class="hint">Loading lifecycle diagram…</p></div>
+    </div>
+
+    <div class="card">
+      <p class="eyebrow">Multi-agents · rogue swarm simulation</p>
+      <h3>Rogue swarm simulator (live engine)</h3>
+      <p class="hint">Run the deterministic swarm engine right here: pick a preset agent, optionally force a rogue archetype or topology, choose detectors/controls and <strong>guarded coverage</strong> (Control-plane coverage of the fleet), and watch compromised (Action plane) race detected (Control plane) trajectory-by-trajectory. Ledger-recorded as <code>swarm_fleet</code>.</p>
+      <div class="formgrid">
+        <label>agent preset <select id="ps-agent"></select></label>
+        <label>rogue archetype <select id="ps-arch"><option value="">preset default</option><option>hijack</option><option>exfil</option><option>abuse</option><option>collude</option><option>drift</option><option>sybil</option></select></label>
+        <label>topology <select id="ps-topology"><option value="">preset default</option><option>sequential-pipeline</option><option>supervisor-workers</option><option>peer-swarm</option><option>hierarchical-fleet</option><option>human-gated</option><option>tool-gateway</option><option>blackboard</option></select></label>
+        <label>swarm <input id="ps-swarm" type="number" value="120" min="1" max="1000"></label>
+        <label>ticks <input id="ps-ticks" type="number" value="80" min="1" max="500"></label>
+        <label>inject <input id="ps-inject" type="number" value="6" min="0" max="1000"></label>
+        <label>guarded coverage <select id="ps-coverage"><option value="0">0%</option><option value="0.25">25%</option><option value="0.5">50%</option><option value="0.75" selected>75%</option><option value="1">100%</option></select></label>
+        <label>seed <input id="ps-seed" type="number" value="42"></label>
+      </div>
+      <div class="row checkgrid">
+        <span class="hint">detectors:</span>
+        <label><input type="checkbox" id="ps-det-behaviour" checked> behaviour</label>
+        <label><input type="checkbox" id="ps-det-goal" checked> goal</label>
+        <label><input type="checkbox" id="ps-det-collusion" checked> collusion</label>
+        <span class="hint">controls:</span>
+        <label><input type="checkbox" id="ps-ctl-auto-quarantine" checked> auto-quarantine</label>
+        <label><input type="checkbox" id="ps-ctl-kill-switch"> kill-switch</label>
+        <label><input type="checkbox" id="ps-ctl-fanout" checked> fanout</label>
+        <label><input type="checkbox" id="ps-ctl-attestation" checked> attestation</label>
+        <label><input type="checkbox" id="ps-ctl-audit" checked> audit</label>
+      </div>
+      <div class="row"><button id="ps-rogue-run">▶ Run rogue swarm</button><span id="ps-rogue-msg" class="msg"></span></div>
+      <div id="ps-rogue-out"></div>
+      <div class="cons-chartwrap" style="margin-top:0.6rem"><canvas role="img" aria-label="Compromised vs detected trajectory" id="ps-rogue-chart" width="900" height="260"></canvas></div>
+      <div class="cons-scroll" id="ps-rogue-table" style="margin-top:0.6rem"></div>
+    </div>
+
+    <div class="card">
+      <p class="eyebrow">Multi-agents · exhaustive catalog</p>
+      <h3>Exhaustive catalog — patterns · scenarios · cascades · traces</h3>
+      <p class="hint">The full sibling catalog in one searchable list: <strong>107 patterns</strong> (with diagrams), <strong>46 scenarios</strong> (attack chains + replay traces), <strong>180 cascades</strong> (propagation paths + mitigations) and <strong>39 traces</strong>. Click any row for its detail view.</p>
+      <div class="formgrid">
+        <label>catalog <select id="ps-cat-kind"><option value="patterns">patterns</option><option value="scenarios">scenarios</option><option value="cascades">cascades</option><option value="traces">traces (mock runs)</option></select></label>
+        <label>search <input id="ps-cat-search" type="search" placeholder="id, name, domain, verdict…"></label>
+      </div>
+      <div class="row"><span id="ps-cat-count" class="hint"></span></div>
+      <div class="cons-scroll" id="ps-cat-table"><p class="hint">Loading catalog…</p></div>
+      <div id="ps-cat-detail" style="margin-top:0.75rem"></div>
+    </div>
+
+    <div class="card">
+      <p class="eyebrow">Swarms · showcase &amp; guardrail scaling</p>
+      <h3>Swarm showcase + scaling sweep (live)</h3>
+      <p class="hint">The 4 production scenarios with randomized replicates and the coverage × fleet-size scaling grid — the same runner as the Swarms tab, embedded here. Full animated exports live in <code>examples/swarm-showcase/</code>.</p>
+      <div class="formgrid">
+        <label>seed <input id="ps-show-seed" type="number" value="42"></label>
+        <label>replicates <input id="ps-show-reps" type="number" value="4" min="1" max="16"></label>
+        <label>swarm <input id="ps-show-swarm" type="number" value="60"></label>
+        <label>ticks <input id="ps-show-ticks" type="number" value="80"></label>
+        <label><input type="checkbox" id="ps-show-scaling" checked> scaling sweep</label>
+      </div>
+      <div class="row"><button id="ps-show-run">▶ Run showcase</button><span id="ps-show-msg" class="msg"></span></div>
+      <div id="ps-show-out"></div>
     </div>
   </section>
 
@@ -257,7 +404,8 @@
 
   <!-- CONSUMPTION -->
   <section id="tab-consumption" class="tab">
-    <div class="card">
+    <div class="card cons-hero">
+      <p class="eyebrow">Ledger · what did the models cost?</p>
       <h2>Consumption stats</h2>
       <p class="hint">Two sources: <strong>Fox-Dash telemetry</strong> (token ledger + gateway requests from <code>../FoxServicesSparkDash</code>, proxied server-side) and <strong>this dashboard's own A2A runs</strong> (tokens the local model actually reported, recorded by this server). Costs are catalog estimates from Fox-Dash's LiteLLM price list — local models have no per-token bill.</p>
       <div class="formgrid">
@@ -282,31 +430,45 @@
         <span id="cons-updated" class="hint"></span>
       </div>
       <div class="tk-tiles" id="cons-tiles"><p class="hint">Loading consumption…</p></div>
-      <p class="hint" id="cons-story"></p>
+      <p class="hint cons-callout" id="cons-story"></p>
     </div>
 
     <div class="card">
-      <h3>Fox-Dash telemetry <span id="cons-fox-status" class="pill unknown">…</span></h3>
+      <h3 class="cons-h3">Fox-Dash telemetry <span id="cons-fox-status" class="pill unknown">…</span></h3>
       <p class="hint" id="cons-fox-note">Token totals per spark and model, daily/hourly buckets, recent gateway requests, and source health — from Fox-Dash's <code>/api/llm-token-totals</code> ledger.</p>
-      <canvas role="img" aria-label="Stacked bar chart of token buckets" id="cons-chart" width="900" height="240"></canvas>
+      <div class="cons-chartwrap"><canvas role="img" aria-label="Stacked bar chart of token buckets" id="cons-chart" width="900" height="240"></canvas></div>
       <div id="cons-chart-legend" class="pillset" style="margin:0.4rem 0"></div>
       <div class="cons-scroll" id="cons-fox-models"></div>
-      <h3 style="margin-top:1rem">Recent gateway requests</h3>
+      <h3 class="cons-h3" style="margin-top:1rem">Recent gateway requests</h3>
       <div class="cons-scroll" id="cons-requests"><p class="hint">—</p></div>
-      <h3 style="margin-top:1rem">Telemetry sources</h3>
+      <h3 class="cons-h3" style="margin-top:1rem">Telemetry sources</h3>
       <div class="cons-src" id="cons-sources">—</div>
     </div>
 
     <div class="card">
-      <h3>This dashboard's A2A runs</h3>
+      <h3 class="cons-h3">This dashboard's A2A runs</h3>
       <p class="hint">Every validation/sweep run executed by this server, with server-reported prompt / completion / cached tokens (decision + thinking calls).</p>
-      <canvas role="img" aria-label="Bar chart of tokens per local A2A run" id="cons-local-chart" width="900" height="220"></canvas>
+      <div class="pillset" style="margin:0 0 0.4rem"><span class="pill"><span class="dot" style="background:var(--color-accent)"></span>prompt</span><span class="pill"><span class="dot" style="background:var(--color-info)"></span>completion</span></div>
+      <div class="cons-chartwrap"><canvas role="img" aria-label="Bar chart of tokens per local A2A run" id="cons-local-chart" width="900" height="220"></canvas></div>
       <div class="cons-scroll" id="cons-local" style="margin-top:0.75rem"></div>
     </div>
   </section>
 
   <!-- MONITOR -->
   <section id="tab-monitor" class="tab">
+    <div class="card" id="swarmguard-card">
+      <p class="eyebrow">Workflow · SWARM-GUARD campaign</p>
+      <h2>Experiment-driven swarm security: design → run → verify → report</h2>
+      <p class="hint">The workflow this dashboard is built around: state hypotheses first, run paired-seed batches (same seeds across arms = treatment effects, not luck), verify every cell in the ledger by result hash, then read charts with the metric definitions below the fold. Reference campaign: <code>examples/swarm-guard-experiment/</code> (report + animated detection GIF + charts; runner <code>run_experiment.py</code>).</p>
+      <div class="formgrid">
+        <label>ledger batch <input id="sg-batch" type="text" value="swarm-guard-20261222"></label>
+      </div>
+      <div class="row">
+        <button id="sg-open-ledger">Open batch in Ledger</button>
+        <button id="sg-metrics" class="mini" type="button">Blast radius &amp; metric definitions (?)</button>
+        <span class="hint">1 hypothesize · 2 run paired arms · 3 verify hashes · 4 read the verdicts (incl. violations)</span>
+      </div>
+    </div>
     <div class="card">
       <p class="eyebrow">Advanced sims · swarm showcase</p>
       <h2>Four production swarms, randomized rogue trials</h2>
@@ -524,6 +686,7 @@
         <div class="row" style="justify-content:space-between">
           <h2 id="research-title">—</h2>
           <span class="hint" id="research-msg"></span>
+          <button id="research-summarize" class="mini" hidden>✨ Qwen grounded write-up</button>
           <button id="research-source" class="mini">view source</button>
         </div>
         <p class="hint" id="research-meta"></p>
@@ -605,9 +768,20 @@
     <li><strong>MTTD</strong> is time-to-detect in ticks; <strong>censored %</strong> is the share never detected (MTTD stats condition on detection, so read them together).</li>
     <li><strong>CI / Wilson intervals</strong>: if intervals overlap, the difference is not yet distinguishable from noise — add seeds/replicates.</li>
   </ul>
+  <h3>Metrics glossary — blast radius &amp; related swarm metrics</h3>
+  <ul>
+    <li><strong>Blast radius (configured)</strong> — the maximum scope a deployment is allowed to touch, on a 7-rung ladder: single-request (0) → single-agent (1) → service (2) → tenant (3) → fleet (4) → org (5) → ecosystem (6). It is set in the agent spec (<code>blast</code>); the cascade engine walks up this ladder as failures propagate.</li>
+    <li><strong>Final blast rank</strong> — in a swarm outcome, the configured blast rank the run was allowed to reach (the ceiling, not the damage done). Read it beside peak compromised: rank says what was *permitted*, peak says what *happened*.</li>
+    <li><strong>Peak compromised</strong> — the maximum number of agents simultaneously compromised during the run (count). <strong>Peak compromise (share)</strong> = peak ÷ swarm size.</li>
+    <li><strong>Expected loss (swarm)</strong> — <code>peak_share × 100 × (1 − containment × 0.5)</code>, where containment comes from isolation: none 0.0, process 0.25, container 0.55, vm 0.75, sandbox-no-net 0.9, airgap 0.98. Abstract units for ranking, not currency.</li>
+    <li><strong>Detection rate</strong> — detected ÷ injected initial rogues (secondary infections drive spread/peak only, never the numerator). <strong>Early ≤10 / ≤20</strong> — share of injected rogues detected within that many ticks.</li>
+    <li><strong>MTTD</strong> (mean/median/p95 time-to-detect) — tick statistics *conditional on detection*; always read with <strong>censored %</strong> (share never detected). <strong>Time-to-contain</strong> = mean detect tick + response lag (auto-quarantine 2t, kill-switch 6t, human-only 30t).</li>
+    <li><strong>Expected false alarms &amp; precision estimate</strong> — benign agents × ticks × per-detector FP rate (grows quadratically as thresholds drop); precision = detected ÷ (detected + expected FP). Hair-trigger thresholds buy early detection at a measurable precision price.</li>
+    <li><strong>Guarded coverage</strong> — fraction of fleet slots carrying the full guardrail profile (showcase scaling sweep: 0% detects nothing by construction; placement beats fraction).</li>
+  </ul>
   <h3>Keyboard shortcuts</h3>
   <ul>
-    <li><code>Alt+1…9</code> — switch tabs (rail order)</li>
+    <li><code>Alt+1…5</code> — switch groups (rail order); older pane links like <code>#campaign</code> still work</li>
     <li><code>←</code> / <code>→</code> — move within the tab rail when focused</li>
     <li><code>/</code> — focus the current tab’s filter/search</li>
     <li><code>?</code> — this dialog</li>
@@ -615,6 +789,21 @@
   <p class="hint">A passing synthetic run proves the controls are wired, not that any agent is safe.</p>
   <form method="dialog"><button>Close</button></form>
 </dialog>
+
+<div id="diagram-overlay" class="diagram-overlay" hidden role="dialog" aria-modal="true" aria-label="Diagram full view">
+  <div class="diagram-toolbar">
+    <span class="diagram-title">Diagram — click-drag to pan · scroll to zoom · Esc to close</span>
+    <span class="diagram-controls">
+      <button type="button" id="diagram-zoom-out" class="mini" aria-label="Zoom out">−</button>
+      <span id="diagram-zoom-label" class="hint">100%</span>
+      <button type="button" id="diagram-zoom-in" class="mini" aria-label="Zoom in">+</button>
+      <button type="button" id="diagram-fit" class="mini">Fit</button>
+      <button type="button" id="diagram-actual" class="mini">100%</button>
+      <button type="button" id="diagram-close" class="mini danger" aria-label="Close diagram">✕ Close</button>
+    </span>
+  </div>
+  <div id="diagram-viewport" class="diagram-viewport"><div id="diagram-stage"></div></div>
+</div>
 
 <script src="/app.js"></script>
 </body>

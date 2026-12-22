@@ -366,6 +366,35 @@ pub struct IngestedWork {
     pub published: String,
     pub abstract_text: String,
     pub ingested_at_ms: u128,
+    /// Ground facts [claim, source] established at intake (abstract
+    /// sentence + catalog/case/detector matches). Empty on legacy
+    /// records persisted before grounding existed.
+    #[serde(default)]
+    pub ground: Vec<[String; 2]>,
+    #[serde(default)]
+    pub pattern_ids: Vec<String>,
+    #[serde(default)]
+    pub scenario_ids: Vec<String>,
+    #[serde(default)]
+    pub cascade_ids: Vec<String>,
+    #[serde(default)]
+    pub detectors: Vec<String>,
+    /// Qwen4-35B abstract-based summary (markdown) from the LLM grounding
+    /// pipeline; empty until /summarize runs. Never presented as full-text.
+    #[serde(default)]
+    pub llm_summary: String,
+    /// Validated Mermaid source from the same LLM run; empty = fall back
+    /// to the deterministic grounding diagram.
+    #[serde(default)]
+    pub llm_diagram: String,
+    #[serde(default)]
+    pub llm_model: String,
+    #[serde(default)]
+    pub llm_at_ms: u128,
+    /// All validated LLM diagrams (template mode renders several, like
+    /// embedded works); llm_diagram mirrors the first for legacy paths.
+    #[serde(default)]
+    pub llm_diagrams: Vec<String>,
 }
 
 pub fn ingested_slug(arxiv_id: &str) -> String {
@@ -382,30 +411,155 @@ pub fn ingested_markdown(w: &IngestedWork) -> String {
         .unwrap_or(&w.abstract_text)
         .trim()
         .to_string();
+    let grounded = !w.ground.is_empty();
+    let ground_rows: Vec<String> = if grounded {
+        w.ground
+            .iter()
+            .map(|g| format!("| {} | {} |", g[0].replace('|', "/"), g[1].replace('|', "/")))
+            .collect()
+    } else {
+        vec![format!("| {} | Abstract (radar intake) |", first.replace('|', "/"))]
+    };
+    let status_note = if grounded {
+        format!(
+            "Coverage status: **{}** (auto-grounded at intake — {} pattern(s), {} scenario(s), {} cascade(s), {} A2A case(s) matched on title/abstract evidence; verify against the full text before upgrading further).",
+            w.coverage_status,
+            w.pattern_ids.len(),
+            w.scenario_ids.len(),
+            w.cascade_ids.len(),
+            w.case_ids.len()
+        )
+    } else {
+        format!(
+            "Coverage status: **{}** (radar intake stub — no catalog/case matches yet).",
+            w.coverage_status
+        )
+    };
+    let links = [
+        if w.pattern_ids.is_empty() { String::new() } else { format!("\n- Catalog patterns: {}.", w.pattern_ids.join(", ")) },
+        if w.scenario_ids.is_empty() { String::new() } else { format!("- Catalog scenarios: {}.", w.scenario_ids.join(", ")) },
+        if w.cascade_ids.is_empty() { String::new() } else { format!("- Catalog cascades: {}.", w.cascade_ids.join(", ")) },
+        if w.case_ids.is_empty() { String::new() } else { format!("- A2A attack cases: {}.", w.case_ids.join(", ")) },
+        if w.detectors.is_empty() { String::new() } else { format!("- Relevant detectors: {}.", w.detectors.join(", ")) },
+    ]
+    .concat();
+    // Auto-grounded concept diagram (same Mermaid rendering path as
+    // embedded works): paper -> linked evidence groups -> verdict.
+    let q = |t: &str| t.replace('"', "'").replace('|', "/").replace('\n', " ");
+    let trunc = |t: &str, n: usize| -> String {
+        let t = q(t);
+        if t.chars().count() > n {
+            let mut out: String = t.chars().take(n - 1).collect();
+            out.push('…');
+            out
+        } else {
+            t
+        }
+    };
+    let mut dg = String::from("```mermaid\nflowchart LR\n");
+    dg.push_str(&format!(
+        "  P[\"Paper<br/>{}<br/>arXiv:{}\"]\n",
+        trunc(&w.title, 60),
+        w.arxiv_id
+    ));
+    let mut ends: Vec<String> = Vec::new();
+    let mut group = |id: &str, label: &str, ids: &[String]| {
+        if ids.is_empty() {
+            return;
+        }
+        let shown = ids.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        let more = if ids.len() > 3 {
+            format!(" +{} more", ids.len() - 3)
+        } else {
+            String::new()
+        };
+        dg.push_str(&format!(
+            "  {id}[\"{label} ({})<br/>{}{more}\"]\n  P --> {id}\n",
+            ids.len(),
+            q(&shown)
+        ));
+        ends.push(id.to_string());
+    };
+    group("PAT", "Catalog patterns", &w.pattern_ids);
+    group("SCN", "Catalog scenarios", &w.scenario_ids);
+    group("CAS", "Catalog cascades", &w.cascade_ids);
+    group("CASE", "A2A attack cases", &w.case_ids);
+    group("DET", "Relevant detectors", &w.detectors);
+    dg.push_str(&format!(
+        "  V[\"Intake verdict<br/>{} · {} ground facts\"]\n",
+        w.coverage_status,
+        ground_rows.len()
+    ));
+    if ends.is_empty() {
+        dg.push_str("  P --> V\n");
+    } else {
+        for e in &ends {
+            dg.push_str(&format!("  {e} --> V\n"));
+        }
+    }
+    dg.push_str("```\n");
+    // Template mode (pre-grounded-work shape): llm_summary IS the full
+    // narrative markdown (headings + inline diagrams), so no separate
+    // concept-diagram section is appended. Legacy bullet summaries keep
+    // the summary + single-diagram rendering below.
+    let template_mode = w.llm_summary.trim_start().starts_with("# What the paper establishes");
+    let (diagram_title, diagram_block) = if template_mode {
+        (String::new(), String::new())
+    } else if !w.llm_diagram.trim().is_empty() {
+        ("Concept diagram (Qwen4-35B, abstract-based)".to_string(), format!("```mermaid\n{}\n```\n", w.llm_diagram.trim()))
+    } else {
+        ("Concept diagram (auto-grounded at intake)".to_string(), dg.clone())
+    };
+    let llm_section = if w.llm_summary.trim().is_empty() {
+        String::new()
+    } else if template_mode {
+        format!("{}\n\n", w.llm_summary.trim())
+    } else {
+        format!(
+            "## Summary ({}, abstract-based — verify against the full text)\n\n{}\n\n",
+            if w.llm_model.is_empty() { "Qwen4-35B".to_string() } else { w.llm_model.clone() },
+            w.llm_summary.trim()
+        )
+    };
+    let diagram_section = if template_mode {
+        String::new()
+    } else {
+        format!("## {} \n\n{}\n", diagram_title, diagram_block)
+    };
     format!(
-        "# {}\n\n{} · {} · arXiv:{}\n\n## Abstract\n\n{}\n\n## Intake assessment\n\n- Coverage status: **{}** (radar intake stub — findings not yet mapped to cases/metrics).\n- Topics: {}.\n- Next step: read the full text, extract section-level ground facts, link case_ids, and move coverage_status to partial/implemented.\n\n## Ground information (intake)\n\n| claim | source |\n|---|---|\n| {} | Abstract (radar intake) |\n",
+        "# {}\n\n{} · {} · arXiv:{}\n\n## Abstract\n\n{}\n\n{}\n{}\n## Intake assessment\n\n- {}\n- Topics: {}.\n{}\n\n## Ground information (intake)\n\n| claim | source |\n|---|---|\n{}\n",
         w.title,
         w.authors,
         w.venue,
         w.arxiv_id,
         w.abstract_text,
-        w.coverage_status,
+        llm_section,
+        diagram_section,
+        status_note,
         w.topics.join(", "),
-        first.replace('|', "/"),
+        links,
+        ground_rows.join("\n")
     )
 }
 
 pub fn load_ingested(path: &std::path::Path) -> Vec<IngestedWork> {
     let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
-    text.lines()
-        .filter_map(|l| match serde_json::from_str::<IngestedWork>(l) {
-            Ok(r) => Some(r),
+    let mut last: std::collections::BTreeMap<String, (usize, IngestedWork)> = Default::default();
+    for (i, l) in text.lines().enumerate() {
+        match serde_json::from_str::<IngestedWork>(l) {
+            // Append-only updates (e.g. LLM grounding) re-append the whole
+            // record: keep the last version per id.
+            Ok(r) => {
+                last.insert(r.id.clone(), (i, r));
+            }
             Err(e) => {
                 eprintln!("research-ingested: skipping corrupt line in {}: {e}", path.display());
-                None
             }
-        })
-        .collect()
+        }
+    }
+    let mut v: Vec<(usize, IngestedWork)> = last.into_values().collect();
+    v.sort_by_key(|(i, _)| *i);
+    v.into_iter().map(|(_, r)| r).collect()
 }
 
 pub fn append_ingested(path: &std::path::Path, rec: &IngestedWork) {
@@ -444,6 +598,44 @@ mod tests {
                 w.id
             );
         }
+    }
+
+    #[test]
+    fn ingested_markdown_carries_grounding_diagram() {
+        let w = IngestedWork {
+            id: "radar-1".into(),
+            title: "Swarm botnets and PII leakage in fleets".into(),
+            authors: "A. Researcher".into(),
+            venue: "arXiv:9999.00001".into(),
+            year: "2026".into(),
+            url: "https://arxiv.org/abs/9999.00001".into(),
+            group: "Radar intake".into(),
+            summary: "Botnet swarms.".into(),
+            topics: vec!["swarms".into(), "privacy".into()],
+            coverage_status: "partial".into(),
+            case_ids: vec!["a2a-pii-leak".into()],
+            arxiv_id: "9999.00001".into(),
+            published: "2026-01-01".into(),
+            abstract_text: "We study botnet swarms. PII leaks across agents.".into(),
+            ingested_at_ms: 1,
+            ground: vec![
+                ["Grounds to catalog pattern `handoff-swarm`".into(), "AI-Agents-Patterns catalog (patterns.json)".into()],
+            ],
+            pattern_ids: vec!["handoff-swarm".into()],
+            scenario_ids: vec![],
+            cascade_ids: vec![],
+            detectors: vec!["behaviour".into()],
+            llm_summary: String::new(),
+            llm_diagram: String::new(),
+            llm_model: String::new(),
+            llm_at_ms: 0,
+            llm_diagrams: vec![],
+        };
+        let md = ingested_markdown(&w);
+        assert!(md.contains("```mermaid"), "ingested paper needs a diagram:\n{md}");
+        assert!(md.contains("flowchart LR"));
+        assert!(md.contains("handoff-swarm") && md.contains("a2a-pii-leak"));
+        assert!(md.contains("Intake verdict"));
     }
 
     #[test]

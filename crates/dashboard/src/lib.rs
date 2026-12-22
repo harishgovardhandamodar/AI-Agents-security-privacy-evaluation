@@ -132,6 +132,19 @@ impl AppState {
     }
 
     /// Persist + register one radar-ingested work.
+    /// Replace an ingested work in memory and append the new version to
+    /// the store (load_ingested keeps the last record per id).
+    pub fn update_ingested_work(&self, rec: IngestedWork) {
+        append_ingested(&self.research_store, &rec);
+        if let Ok(mut v) = self.ingested.lock() {
+            if let Some(slot) = v.iter_mut().find(|w| w.id == rec.id) {
+                *slot = rec;
+            } else {
+                v.push(rec);
+            }
+        }
+    }
+
     pub fn ingest_work(&self, rec: IngestedWork) {
         append_ingested(&self.research_store, &rec);
         if let Ok(mut v) = self.ingested.lock() {

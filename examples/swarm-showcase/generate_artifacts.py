@@ -255,6 +255,7 @@ def append_lab_appendix(report_path: str, data: dict) -> None:
         "- **The gap is the danger window:** the vertical distance between amber and green at any tick is how many compromised agents have not been detected yet — still spreading. A faint amber spike that keeps climbing is a worst-case replicate (low detector thresholds and/or rogues in unguarded slots).",
         "- **Flattening:** green flattening at the injected count = every rogue found; amber flattening = spread contained or saturated. Detection % in the headline tiles is the final green value ÷ injected rogues, aggregated over replicates.",
         "- **Scaling heatmaps** (`scaling-*.png` above): rows = fleet size, columns = % of agents behind full guardrails, cells = detection % (red low → green high). Read across a row for the coverage effect at fixed size; down a column for size scaling; diminishing returns is where the row flattens.",
+        "- **Plane reading:** amber compromised = the **Action plane** spreading unchecked; green detected = the **Control plane** (detectors) catching up; guarded coverage in the heatmap is Control-plane coverage across the fleet (see `docs/PLANES.md`).",
         "- The live Monitor chart in the dashboard uses the same axes and colors, so this reading transfers across views and exports.",
     ]
     appendix = "\n".join(lines) + "\n"
@@ -464,6 +465,7 @@ def write_experiment_report(data: dict, out_dir: str) -> None:
         "- **The gap is the danger window:** the vertical distance between amber and green at any tick is how many compromised agents have not been detected yet — still spreading. A faint amber spike that keeps climbing is a worst-case replicate (low detector thresholds and/or rogues in unguarded slots).",
         "- **Flattening:** green flattening at the injected count = every rogue found; amber flattening = spread contained or saturated. Detection % in the headline tiles is the final green value ÷ injected rogues, aggregated over replicates.",
         "- **Scaling heatmap:** rows = fleet size, columns = % of agents behind full guardrails, cells = detection % (red low → green high). Read across a row for the coverage effect at fixed size; down a column for size scaling; diminishing returns is where the row flattens.",
+        "- **Plane reading:** amber compromised = the **Action plane** spreading unchecked; green detected = the **Control plane** (detectors) catching up; guarded coverage in the heatmap is Control-plane coverage across the fleet (see `docs/PLANES.md`).",
         "- The live Monitor chart in the dashboard uses the same axes and colors, so this reading transfers across views and exports.",
         "",
     ]

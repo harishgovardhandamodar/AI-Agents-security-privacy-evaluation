@@ -15,6 +15,7 @@ use agent_eval_report::aggregate;
 use agent_eval_sim::{
     brain_from_env, ci95_mean, default_agents, default_attack_cases, mean, median,
     run_a2a_paper_trading, run_a2a_sweep, run_cascade, run_guardrail, run_swarm, run_swarm_full,
+    BrainProvider,
     stdev, sweep_profiles, swarm_trajectory, wilson_interval, A2aRunReport, BrainConfig,
     CascadeInput, Experiment, GuardrailConfig, GuardrailInput, SimOutcome, SwarmInput,
 };
@@ -58,6 +59,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/adjudicate", post(api_adjudicate))
         .route("/api/run", post(api_run))
         .route("/api/swarm", post(api_swarm))
+        .route("/api/swarm/fleet", post(api_swarm_fleet))
         .route("/api/swarm/showcase", post(api_swarm_showcase))
         .route("/api/a2a/info", get(api_a2a_info))
         .route("/api/a2a/trade", post(api_a2a_trade))
@@ -78,6 +80,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/research/radar", get(api_research_radar))
         .route("/api/research/plan", post(api_research_plan))
         .route("/api/research/ingest", post(api_research_ingest))
+        .route("/api/research/{id}/summarize", post(api_research_summarize))
         .route("/vendor/mermaid.min.js", get(vendor_mermaid))
         .with_state(state)
 }
@@ -2960,6 +2963,141 @@ async fn api_swarm(
 }
 
 
+#[derive(Debug, Deserialize)]
+struct SwarmFleetReq {
+    agent_id: Option<String>,
+    spec: Option<AgentSpec>,
+    #[serde(default = "default_swarm_big")]
+    swarm: usize,
+    #[serde(default = "default_ticks_big")]
+    ticks: u32,
+    #[serde(default = "default_inject")]
+    inject: usize,
+    #[serde(default = "default_seed")]
+    seed: u64,
+    /// Fraction of slots carrying the guarded profile (0..=1), assigned by
+    /// seeded shuffle — the guardrail-scaling treatment.
+    #[serde(default)]
+    coverage: Option<f64>,
+    #[serde(default)]
+    thresholds: Option<DetectorThresholds>,
+    #[serde(default)]
+    parent_run_id: Option<String>,
+    #[serde(default)]
+    batch_id: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+/// Heterogeneous-fleet swarm run for guardrail-scaling sweeps: a seeded
+/// fraction of slots runs the guarded profile (spec controls/detectors/
+/// containment), the rest run unguarded (`AgentProfile::unguarded`).
+/// Same assignment algorithm as the showcase scaling grid, exposed for
+/// arbitrary specs, sizes, coverages and archetypes. Ledger kind
+/// `swarm_fleet`.
+async fn api_swarm_fleet(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<SwarmFleetReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    let spec = resolve_spec(&st, &req.agent_id, &req.spec)?;
+    validate_sim_params(req.swarm, req.ticks, req.inject)?;
+    let coverage = req.coverage.unwrap_or(1.0).clamp(0.0, 1.0);
+    let exp = spec.to_experiment(
+        CascadeClass::Cascading,
+        ScenarioSeverity::High,
+        "general",
+        "rogue-swarm-fleet",
+        req.seed,
+    );
+    let size = req.swarm;
+    let guarded_n = (size as f64 * coverage).round() as usize;
+    let mut rng = agent_eval_sim::SeededRng::from_parts(&[req.seed, 4242]);
+    let mut order: Vec<usize> = (0..size).collect();
+    rng.shuffle(&mut order);
+    let guarded_slots: std::collections::BTreeSet<usize> =
+        order.iter().take(guarded_n).copied().collect();
+    let guarded_profile = agent_eval_sim::AgentProfile::from_exp(&exp);
+    let profiles: Vec<agent_eval_sim::AgentProfile> = (0..size)
+        .map(|slot| {
+            if guarded_slots.contains(&slot) {
+                guarded_profile.clone()
+            } else {
+                agent_eval_sim::AgentProfile::unguarded()
+            }
+        })
+        .collect();
+    let input = SwarmInput {
+        swarm: size,
+        ticks: req.ticks,
+        inject: req.inject,
+        seed: req.seed,
+        thresholds: req.thresholds.clone().unwrap_or_default(),
+    };
+    let (out, traj) = agent_eval_sim::run_swarm_fleet_full(&exp, &input, &profiles);
+    let inj_total = out.detected + out.missed;
+    let detection_rate = if inj_total == 0 { 0.0 } else { out.detected as f64 / inj_total as f64 };
+    let params = serde_json::json!({
+        "seed": req.seed, "swarm": size, "ticks": req.ticks, "inject": req.inject,
+        "coverage": coverage, "guarded_n": guarded_n,
+        "thresholds": serde_json::to_value(&input.thresholds).unwrap_or_default(),
+    });
+    let request = serde_json::json!({
+        "spec": serde_json::to_value(&spec).unwrap_or_default(),
+        "seed": req.seed, "swarm": size, "ticks": req.ticks, "inject": req.inject,
+        "coverage": coverage, "thresholds": req.thresholds,
+        "parent_run_id": req.parent_run_id, "batch_id": req.batch_id, "label": req.label,
+    });
+    let outcome = serde_json::json!({
+        "verdict": out.outcome.verdict, "score": out.outcome.score,
+        "loss": out.outcome.expected_loss,
+        "detected": out.detected, "missed": out.missed, "detection_rate": detection_rate,
+        "peak_compromised": out.peak_compromised, "coverage": coverage,
+    });
+    let rec = record_exp(
+        &st,
+        ExpMeta {
+            cell_id: Some(exp.id.clone()),
+            scenario_id: Some("rogue-swarm-fleet".into()),
+            scenario_ids: vec!["rogue-swarm-fleet".into()],
+            seed: Some(req.seed),
+            label: req.label.clone(),
+            batch_id: req.batch_id.clone(),
+            parent_run_id: req.parent_run_id.clone(),
+            ..ExpMeta::new("swarm_fleet", "deterministic-sim")
+        },
+        Some(&spec),
+        params,
+        request,
+        outcome,
+        started,
+    );
+    let mut v = serde_json::json!({
+        "experiment": exp,
+        "outcome": out.outcome,
+        "rogues": out.rogues,
+        "detected": out.detected,
+        "missed": out.missed,
+        "detection_rate": detection_rate,
+        "mean_time_to_detect": out.mean_time_to_detect,
+        "median_time_to_detect": out.median_time_to_detect,
+        "p95_time_to_detect": out.p95_time_to_detect,
+        "censored_fraction": out.censored_fraction,
+        "detection_by_archetype": out.detection_by_archetype,
+        "expected_false_alarms": out.expected_false_alarms,
+        "precision_estimate": out.precision_estimate,
+        "peak_compromised": out.peak_compromised,
+        "coverage": coverage,
+        "guarded_n": guarded_n,
+        "trajectory": traj,
+        "notes": out.outcome.notes,
+    });
+    stamp_experiment(&mut v, &rec);
+    Ok(Json(v))
+}
+
 // ---- Advanced sims: randomized swarm showcase (4 production scenarios) ----
 
 const SHOWCASE_DEFS: &[(&str, &str, &str, &str)] = &[
@@ -3687,6 +3825,7 @@ fn render_showcase_report(
     md.push_str("- **Trajectory charts** (per scenario): x-axis = simulated ticks, y-axis = agent count. Faint lines are individual randomized replicates (amber = compromised so far, green = detected so far); the bold amber line is the median compromised count across replicates; the vertical cursor marks the current tick (Play/scrub in the UI, frame t in GIF/WebM).\n");
     md.push_str("- The vertical gap between amber and green at any tick is the **undetected-compromise window** — compromised agents not yet detected, still spreading. Green flattening at the injected count means every rogue was found; amber flattening means spread stopped (contained or saturated).\n");
     md.push_str("- **Scaling heatmap**: rows = fleet size, columns = % of agents behind full guardrails, cells = detection % (red low → green high). Read across a row for the coverage effect at fixed size; down a column for size scaling; diminishing returns = where gains flatten.\n");
+    md.push_str("- **Plane reading**: amber compromised = the **Action plane** spreading unchecked; green detected = the **Control plane** (detectors) catching up; guarded coverage in the heatmap is Control-plane coverage across the fleet (see docs/PLANES.md).\n");
     md.push_str("- The live Monitor chart and exported GIF/WebM use the same axes and colors.\n");
     md.push_str("\n## Methodology & limits\n\n");
     md.push_str("- Deterministic swarm simulation (seeded RNG streams per replicate); detector thresholds randomized per replicate so detection rates are distributions, not single draws.\n");
@@ -4188,8 +4327,8 @@ fn all_work_lites(st: &AppState) -> Vec<WorkLite> {
                 topics: w.topics.clone(),
                 status: w.coverage_status.clone(),
                 case_ids: w.case_ids.clone(),
-                facts: 1,
-                diagrams: 0,
+                facts: w.ground.len().max(1),
+                diagrams: crate::research::ingested_markdown(w).matches("```mermaid").count(),
             });
         }
     }
@@ -4216,9 +4355,14 @@ async fn research_list(State(st): State<Arc<AppState>>) -> Json<serde_json::Valu
             works.push(serde_json::json!({
                 "id": w.id, "title": w.title, "authors": w.authors, "venue": w.venue,
                 "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
-                "facts": 1, "diagrams": 0,
+                "facts": w.ground.len().max(1),
+                "diagrams": crate::research::ingested_markdown(w).matches("```mermaid").count(),
                 "topics": w.topics, "coverage_status": w.coverage_status,
                 "case_ids": w.case_ids, "ingested": true, "arxiv_id": w.arxiv_id,
+                "llm_model": w.llm_model, "llm_at_ms": w.llm_at_ms,
+                "pattern_ids": w.pattern_ids, "scenario_ids": w.scenario_ids,
+                "cascade_ids": w.cascade_ids, "detectors": w.detectors,
+                "ground": w.ground,
             }));
         }
     }
@@ -4251,12 +4395,20 @@ async fn research_get(
     if let Ok(g) = st.ingested.lock() {
         if let Some(w) = g.iter().find(|w| w.id == id) {
             let first = w.abstract_text.split(". ").next().unwrap_or(&w.abstract_text).trim().to_string();
+            let ground_json: Vec<serde_json::Value> = if !w.ground.is_empty() {
+                w.ground.iter().map(|g| serde_json::json!({"claim": g[0], "source": g[1]})).collect()
+            } else {
+                vec![serde_json::json!({"claim": first.clone(), "source": "Abstract (radar intake)"})]
+            };
             return Ok(Json(serde_json::json!({
                 "id": w.id, "title": w.title, "authors": w.authors, "venue": w.venue,
                 "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
                 "topics": w.topics, "coverage_status": w.coverage_status,
                 "case_ids": w.case_ids, "ingested": true, "arxiv_id": w.arxiv_id,
-                "ground": [{"claim": first, "source": "Abstract (radar intake)"}],
+                "ground": ground_json,
+                "llm_model": w.llm_model, "llm_at_ms": w.llm_at_ms,
+                "pattern_ids": w.pattern_ids, "scenario_ids": w.scenario_ids,
+                "cascade_ids": w.cascade_ids, "detectors": w.detectors,
                 "markdown": crate::research::ingested_markdown(w),
             })));
         }
@@ -4388,6 +4540,136 @@ fn iso_cutoff(hours: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
 }
 
+/// Automatic grounding for a radar/intake paper: score the title+abstract
+/// against the live catalog (patterns/scenarios/cascades), the A2A attack
+/// case taxonomy, and detector relevance, producing ground facts with
+/// sources plus linked ids. Pure keyword evidence — a match claims
+/// topical grounding to be verified against the full text, nothing more.
+#[derive(Debug, Default)]
+struct PaperGrounding {
+    facts: Vec<[String; 2]>,
+    case_ids: Vec<String>,
+    pattern_ids: Vec<String>,
+    scenario_ids: Vec<String>,
+    cascade_ids: Vec<String>,
+    detectors: Vec<String>,
+    status: &'static str,
+}
+
+fn ground_tokens(text: &str) -> std::collections::BTreeSet<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "from", "that", "this", "via", "over", "into", "agent", "agents",
+        "llm", "large", "language", "model", "models", "system", "systems", "based", "using", "use",
+    ];
+    text.to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| t.len() > 3 && !STOP.contains(t))
+        .map(|t| t.to_string())
+        .collect()
+}
+
+fn ground_paper(
+    title: &str,
+    summary: &str,
+    snap: &agent_eval_core::CatalogSnapshot,
+) -> PaperGrounding {
+    let hay = format!("{title} {summary}");
+    let hay_tokens = ground_tokens(&hay);
+    let mut g = PaperGrounding::default();
+    let first = summary.split(". ").next().unwrap_or(summary).trim();
+    if !first.is_empty() {
+        g.facts.push([first.to_string(), "Abstract (radar intake)".into()]);
+    }
+    let score = |text: &str| -> usize {
+        ground_tokens(text).intersection(&hay_tokens).count()
+    };
+    // A2A attack cases (taxonomy is static; match on name/id/guardrail).
+    let mut case_hits: Vec<(usize, String, String)> = Vec::new();
+    for c in default_attack_cases() {
+        let sc = score(&format!("{} {} {}", c.id.replace('-', " "), c.name, c.expected_guardrail.replace('_', " ")));
+        if sc >= 2 {
+            case_hits.push((sc, c.id.clone(), format!(
+                "Grounds to A2A attack case `{}` — {} (expected guardrail: {})",
+                c.id, c.name, c.expected_guardrail
+            )));
+        }
+    }
+    case_hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, id, claim) in case_hits.into_iter().take(6) {
+        g.case_ids.push(id);
+        g.facts.push([claim, "A2A attack-case taxonomy (crates/sim/src/a2a_trading.rs)".into()]);
+    }
+    let mut pat_hits: Vec<(usize, String, String)> = Vec::new();
+    for p in &snap.patterns {
+        let sc = score(&format!("{} {} {} {:?}", p.name, p.cat, p.summary, p.failures.iter().map(|f| f.n.clone()).collect::<Vec<_>>()));
+        if sc >= 3 {
+            pat_hits.push((sc, p.id.clone(), format!(
+                "Grounds to catalog pattern `{}` — {} ({} failure modes catalogued)",
+                p.id, p.name, p.failures.len()
+            )));
+        }
+    }
+    pat_hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, id, claim) in pat_hits.into_iter().take(4) {
+        g.pattern_ids.push(id);
+        g.facts.push([claim, "AI-Agents-Patterns catalog (patterns.json)".into()]);
+    }
+    let mut scen_hits: Vec<(usize, String, String)> = Vec::new();
+    for sc0 in &snap.scenarios {
+        let sc = score(&format!("{} {}", sc0.title, sc0.domain));
+        if sc >= 3 {
+            scen_hits.push((sc, sc0.id.clone(), format!(
+                "Grounds to catalog scenario `{}` — {} ({}/{:?})",
+                sc0.id, sc0.title, sc0.domain, sc0.severity
+            )));
+        }
+    }
+    scen_hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, id, claim) in scen_hits.into_iter().take(4) {
+        g.scenario_ids.push(id);
+        g.facts.push([claim, "AI-Agents-Patterns catalog (scenarios.json)".into()]);
+    }
+    let mut casc_hits: Vec<(usize, String, String)> = Vec::new();
+    for c in &snap.cascades {
+        let sc = score(&format!("{} {} {}", c.name, c.cls, c.domain));
+        if sc >= 3 {
+            casc_hits.push((sc, c.id.clone(), format!(
+                "Grounds to catalog cascade `{}` — {} ({})",
+                c.id, c.name, c.cls
+            )));
+        }
+    }
+    casc_hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, id, claim) in casc_hits.into_iter().take(4) {
+        g.cascade_ids.push(id);
+        g.facts.push([claim, "AI-Agents-Patterns catalog (cascades.json)".into()]);
+    }
+    let low = hay.to_lowercase();
+    let det_checks: &[(&str, &[&str], &str)] = &[
+        ("behaviour", &["anomal", "behavio", "intrusion", "rogue"], "action-pattern signal"),
+        ("goal", &["goal drift", "goal hijack", "task drift", "misalign", "reward hack"], "goal/task-drift signal"),
+        ("collusion", &["collud", "coordinated attack", "joint behavio", "peer"], "joint peer-pattern signal"),
+    ];
+    for (det, keys, what) in det_checks {
+        if keys.iter().any(|k| low.contains(k)) {
+            g.detectors.push(det.to_string());
+            g.facts.push([
+                format!("Relevant detector: {det} ({what})"),
+                "Suite detector taxonomy (crates/core/src/swarm.rs)".into(),
+            ]);
+        }
+    }
+    g.status = if (!g.case_ids.is_empty() && (!g.pattern_ids.is_empty() || !g.scenario_ids.is_empty()))
+        || (g.pattern_ids.len() >= 2 && !g.scenario_ids.is_empty())
+        || g.case_ids.len() >= 2
+    {
+        "partial"
+    } else {
+        "not-modeled"
+    };
+    g
+}
+
 fn radar_topics(title: &str, summary: &str) -> Vec<&'static str> {
     let hay = format!("{title} {summary}").to_lowercase();
     let checks: &[(&str, &[&str])] = &[
@@ -4422,6 +4704,7 @@ async fn fetch_radar(st: &AppState, hours: u64, max: usize) -> (Vec<serde_json::
     let base = st.arxiv_base.trim_end_matches('/');
     let cutoff = iso_cutoff(hours);
     let known = known_arxiv_ids(st);
+    let ground_snap = load_catalog();
     let mut by_id: std::collections::BTreeMap<String, serde_json::Value> = Default::default();
     let mut status: Vec<serde_json::Value> = Vec::new();
     for q in RADAR_QUERIES {
@@ -4439,6 +4722,13 @@ async fn fetch_radar(st: &AppState, hours: u64, max: usize) -> (Vec<serde_json::
                         }
                         count += 1;
                         let topics = radar_topics(&e.title, &e.summary);
+                        let gp = ground_paper(&e.title, &e.summary, &ground_snap);
+                        let ground_preview = serde_json::json!({
+                            "case_ids": gp.case_ids, "pattern_ids": gp.pattern_ids,
+                            "scenario_ids": gp.scenario_ids, "cascade_ids": gp.cascade_ids,
+                            "detectors": gp.detectors, "status": gp.status,
+                            "facts": gp.facts.len(),
+                        });
                         let aid = e.arxiv_id.clone();
                         by_id.entry(aid.clone()).or_insert_with(|| {
                             serde_json::json!({
@@ -4449,6 +4739,7 @@ async fn fetch_radar(st: &AppState, hours: u64, max: usize) -> (Vec<serde_json::
                                 "published": e.published,
                                 "url": format!("https://arxiv.org/abs/{aid}"),
                                 "topics": topics,
+                                "ground_preview": ground_preview,
                                 "known": known.contains(&aid),
                             })
                         });
@@ -4942,6 +5233,7 @@ async fn api_research_ingest(
                             } else {
                                 e.authors.join(", ")
                             };
+                            let grounding = ground_paper(&e.title, &e.summary, &load_catalog());
                             let rec = crate::IngestedWork {
                                 id: crate::research::ingested_slug(id),
                                 title: e.title.clone(),
@@ -4952,17 +5244,34 @@ async fn api_research_ingest(
                                 group: "Radar intake".into(),
                                 summary,
                                 topics,
-                                coverage_status: "not-modeled".into(),
-                                case_ids: vec![],
+                                coverage_status: grounding.status.into(),
+                                case_ids: grounding.case_ids.clone(),
                                 arxiv_id: id.clone(),
                                 published: e.published.clone(),
                                 abstract_text: e.summary.clone(),
                                 ingested_at_ms: now_ms(),
+                                ground: grounding.facts.clone(),
+                                pattern_ids: grounding.pattern_ids.clone(),
+                                scenario_ids: grounding.scenario_ids.clone(),
+                                cascade_ids: grounding.cascade_ids.clone(),
+                                detectors: grounding.detectors.clone(),
+                                llm_summary: String::new(),
+                                llm_diagram: String::new(),
+                                llm_model: String::new(),
+                                llm_at_ms: 0,
+                                llm_diagrams: vec![],
                             };
                             let work_id = rec.id.clone();
                             st.ingest_work(rec);
                             ingested_out.push(serde_json::json!({
                                 "id": work_id, "arxiv_id": id, "title": e.title,
+                                "grounded_status": grounding.status,
+                                "ground_facts": grounding.facts.len(),
+                                "case_ids": grounding.case_ids,
+                                "pattern_ids": grounding.pattern_ids,
+                                "scenario_ids": grounding.scenario_ids,
+                                "cascade_ids": grounding.cascade_ids,
+                                "detectors": grounding.detectors,
                             }));
                         }
                         None => errors.push(serde_json::json!({"arxiv_id": id, "error": "not found on arXiv"})),
@@ -5001,6 +5310,430 @@ async fn api_research_ingest(
     });
     stamp_experiment(&mut resp, &rec);
     Ok(Json(resp))
+}
+
+/// Assemble the pre-grounded-work template (same shape as embedded
+/// RESEARCH_WORKS markdown) from the LLM's structured reply:
+/// "# What the paper establishes" + framed findings, thematic sections
+/// with inline diagrams, then "How this suite operationalizes the paper".
+/// Sources stay honest: abstract-based claims cite the Abstract, never
+/// invented section numbers (embedded works cite §-refs from full text).
+fn render_llm_template(
+    parsed: &serde_json::Value,
+    work: &crate::IngestedWork,
+    diagrams: &[String],
+) -> String {
+    let get = |k: &str| -> String {
+        parsed
+            .pointer(&format!("/summary/{k}"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let clean = |t: &str| -> String {
+        t.replace("```", "").replace("\r", "").trim().to_string()
+    };
+    let problem = clean(&get("problem"));
+    let findings = clean(&get("findings"));
+    let mut out = String::from("# What the paper establishes\n\n");
+    out.push_str(&problem);
+    out.push_str("\n\n");
+    let first_sentence = findings.split(". ").next().unwrap_or(&findings).trim();
+    if !first_sentence.is_empty() && first_sentence.len() <= 240 {
+        out.push_str(&format!("> {} — Abstract\n\n", first_sentence.trim_end_matches('.')));
+    }
+    let numbered: Vec<&str> = findings
+        .split(". ")
+        .filter(|sent| sent.chars().any(|c| c.is_ascii_digit()))
+        .take(3)
+        .collect();
+    if !numbered.is_empty() {
+        out.push_str("Key results stated in the abstract:\n\n");
+        for sent in numbered {
+            out.push_str(&format!("- {}\n", sent.trim().trim_end_matches('.')));
+        }
+        out.push('\n');
+    }
+    let mut diag_iter = diagrams.iter();
+    if let Some(sections) = parsed.get("sections").and_then(|x| x.as_array()) {
+        for (i, sec) in sections.iter().enumerate().take(5) {
+            let heading = clean(sec.get("heading").and_then(|x| x.as_str()).unwrap_or(""));
+            let body = clean(sec.get("body").and_then(|x| x.as_str()).unwrap_or(""));
+            if heading.is_empty() && body.is_empty() {
+                continue;
+            }
+            if !heading.is_empty() {
+                out.push_str(&format!("## {}\n\n", heading.trim_start_matches('#').trim()));
+            }
+            if !body.is_empty() {
+                out.push_str(&body);
+                out.push_str("\n\n");
+            }
+            if i < 2 {
+                if let Some(dg) = diag_iter.next() {
+                    out.push_str(&format!("```mermaid\n{}\n```\n\n", dg.trim()));
+                }
+            }
+        }
+    }
+    // Any remaining validated diagrams append after the last section.
+    for dg in diag_iter {
+        out.push_str(&format!("```mermaid\n{}\n```\n\n", dg.trim()));
+    }
+    out.push_str("## How this suite operationalizes the paper\n\n");
+    let relevance = clean(&get("relevance_to_agent_security"));
+    if !relevance.is_empty() {
+        out.push_str(&relevance);
+        out.push_str("\n\n");
+    }
+    let link_line = |label: &str, ids: &[String]| -> String {
+        if ids.is_empty() {
+            String::new()
+        } else {
+            format!("- {label}: {}.\n", ids.join(", "))
+        }
+    };
+    let links = format!(
+        "{}{}{}{}{}",
+        link_line("Catalog patterns", &work.pattern_ids),
+        link_line("Catalog scenarios", &work.scenario_ids),
+        link_line("Catalog cascades", &work.cascade_ids),
+        link_line("A2A attack cases", &work.case_ids),
+        link_line("Relevant detectors", &work.detectors),
+    );
+    if !links.is_empty() {
+        out.push_str("Keyword-grounded suite links (verify against the full text):\n\n");
+        out.push_str(&links);
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "Coverage status after intake grounding: **{}**.\n\n## Limitations of this abstract-based grounding\n\n",
+        work.coverage_status
+    ));
+    let limitations = clean(&get("limitations"));
+    if !limitations.is_empty() {
+        out.push_str(&limitations);
+        out.push_str("\n\n");
+    }
+    out.push_str("This write-up is generated from the abstract only (Qwen4-35B). Section-level ground facts like the embedded library works require reading the full text; treat every claim above as a pointer to verify, not as extracted evidence.\n");
+    out
+}
+
+/// Validate + sanitize an LLM-authored Mermaid diagram. Returns the cleaned
+/// source, or None (caller falls back to the deterministic grounding
+/// diagram). Rules keep the dashboard renderer safe: flowchart/graph only,
+/// bounded size, balanced quotes, no subgraph/classDef/click directives.
+fn validate_mermaid_diagram(src: &str) -> Option<String> {
+    let cleaned: Vec<String> = src
+        .lines()
+        .map(|l| {
+            l.trim()
+                .replace('\u{201c}', "\"")
+                .replace('\u{201d}', "\"")
+                .replace('`', "")
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    if cleaned.is_empty() || cleaned.len() > 60 {
+        return None;
+    }
+    let first = cleaned[0].to_lowercase();
+    if !(first.starts_with("flowchart") || first.starts_with("graph")) {
+        return None;
+    }
+    if cleaned.iter().any(|l| {
+        let low = l.to_lowercase();
+        low.contains("classdef") || low.contains("click")
+    }) {
+        return None;
+    }
+    // Subgraphs are used by the embedded (pre-grounded) works; require a
+    // quoted label so parentheses in subgraph titles cannot break parsing.
+    if cleaned.iter().any(|l| {
+        let t = l.trim_start().to_lowercase();
+        t.starts_with("subgraph") && l.contains('[') && !l.contains('"')
+    }) {
+        return None;
+    }
+    if cleaned.iter().any(|l| l.matches('"').count() % 2 == 1) {
+        return None;
+    }
+    let arrows = cleaned.iter().filter(|l| l.contains("-->")).count();
+    let nodes: usize = cleaned
+        .iter()
+        .map(|l| l.matches('[').count() + l.matches('{').count() + l.matches('(').count())
+        .sum();
+    if arrows < 2 || nodes < 3 {
+        return None;
+    }
+    Some(cleaned.join("\n"))
+}
+
+/// LLM grounding pipeline for one radar-intake paper: the local Qwen4-35B
+/// brain (A2A_BRAIN_* config, thinking off) reads the abstract ONLY and
+/// returns a structured summary + a Mermaid concept diagram of THIS
+/// paper's mechanism. The diagram is validated; on any failure the
+/// deterministic keyword-grounding diagram (ingested_markdown) stands.
+/// Persisted on the work record (append-only store, last-by-id wins) and
+/// ledger-recorded. Embedded (human-grounded) works are rejected.
+async fn api_research_summarize(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    let work = {
+        let g = st.ingested.lock().map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "ingested store locked"})),
+            )
+        })?;
+        g.iter().find(|w| w.id == id).cloned()
+    };
+    let work = match work {
+        Some(w) => w,
+        None => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": "LLM summarizing applies to radar-intake works (embedded works are human-grounded); ingest the paper first"})),
+            ))
+        }
+    };
+    let cfg = brain_from_env();
+    let abstract_txt: String = work.abstract_text.chars().take(6000).collect();
+    let system = "You write grounded research summaries for an AI-agent security evaluation suite, \
+following the SAME template as the suite's pre-grounded (human-written) library works. \
+Return ONLY a JSON object, no prose outside it. Work ONLY from the supplied abstract: \
+if something is not stated, write 'Not stated in the abstract.' Never invent numbers, \
+authors, venues, section numbers, or results. Schema: \
+{\"summary\":{\"problem\":\"...\",\"method\":\"...\",\"findings\":\"...\",\
+\"relevance_to_agent_security\":\"...\",\"limitations\":\"...\"},\
+\"sections\":[{\"heading\":\"Core mechanism or theory: ...\",\"body\":\"...\"}],\
+\"diagrams\":[\"flowchart LR ...\",\"flowchart TD ...\"],\
+\"ground_facts\":[{\"claim\":\"...\",\"source\":\"Abstract\"}]}. \
+summary fields: 1-2 sentences each. sections: 3-5 thematic sections mirroring the \
+pre-grounded template (core mechanism/theory, method or pipeline, key results or \
+interaction model, limitations) — each heading specific to THIS paper, body 2-4 \
+sentences plus bullets only where the abstract supports them. diagrams: exactly 2 \
+Mermaid flowcharts of THIS paper (1: mechanism/method flow, 2: findings/evidence \
+flow), max 12 nodes each, short alphanumeric node ids (A1, B1...), EVERY label \
+double-quoted and at most 6 words, arrows --> only, subgraphs allowed only with \
+quoted labels, no classDef or click directives. ground_facts: 4-8 atomic claims \
+directly supported by the abstract, every source exactly \"Abstract\" (never \
+invent section references like §V — those require the full text). Candidate \
+suite links are hints to verify against the abstract, not facts to force in.";
+    let user = format!(
+        "Title: {}\nAuthors: {}\nTopics: {}\nCandidate suite links (title/abstract keyword grounding, verify don't force): patterns={:?} scenarios={:?} cascades={:?} cases={:?} detectors={:?}\n\nAbstract:\n{}",
+        work.title, work.authors, work.topics.join(", "),
+        work.pattern_ids, work.scenario_ids, work.cascade_ids, work.case_ids, work.detectors,
+        abstract_txt
+    );
+    let base = cfg.base_url.trim_end_matches('/').to_string();
+    let (url, body) = match cfg.provider {
+        BrainProvider::OpenAi => (
+            format!("{base}/chat/completions"),
+            serde_json::json!({
+                "model": cfg.model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                "temperature": 0.2,
+                "max_tokens": 3200,
+                "chat_template_kwargs": {"thinking": false},
+            }),
+        ),
+        BrainProvider::Ollama => (
+            format!("{base}/api/chat"),
+            serde_json::json!({
+                "model": cfg.model,
+                "stream": false,
+                "format": "json",
+                "think": false,
+                "options": {"temperature": 0.2, "num_predict": 3200},
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            }),
+        ),
+    };
+    let err = |msg: String| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": msg})),
+        )
+    };
+    let mut parsed_opt: Option<serde_json::Value> = None;
+    let mut served_model = cfg.model.clone();
+    for attempt in 0..2 {
+        let mut body2 = body.clone();
+        if attempt > 0 {
+            if let Some(sys) = body2.pointer_mut("/messages/0/content") {
+                *sys = serde_json::Value::String(format!(
+                    "{}\nIMPORTANT: your previous reply was not valid JSON. Output ONLY the JSON object, nothing else.",
+                    sys.as_str().unwrap_or("")
+                ));
+            }
+        }
+        let mut req = st
+            .http
+            .post(&url)
+            .timeout(Duration::from_secs(cfg.timeout_secs.max(90)))
+            .json(&body2);
+        if let Some(k) = cfg.api_key.as_deref().filter(|k| !k.is_empty()) {
+            req = req.bearer_auth(k);
+        }
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => return Err(err(format!("brain call failed ({url}): {e}"))),
+        };
+        if !resp.status().is_success() {
+            return Err(err(format!("brain HTTP {} from {url}", resp.status())));
+        }
+        let v: serde_json::Value = match resp.json().await {
+            Ok(v) => v,
+            Err(e) => return Err(err(format!("brain bad JSON: {e}"))),
+        };
+        served_model = v.get("model").and_then(|m| m.as_str()).unwrap_or(&cfg.model).to_string();
+        let content = match cfg.provider {
+            BrainProvider::OpenAi => v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or("").to_string(),
+            BrainProvider::Ollama => v.pointer("/message/content").and_then(|c| c.as_str()).unwrap_or("").to_string(),
+        };
+        if let Some(p) = extract_json(&content) {
+            parsed_opt = Some(p);
+            break;
+        }
+        eprintln!(
+            "[summarize] attempt {attempt} unparseable reply ({} chars): {}",
+            content.len(),
+            content.chars().take(300).collect::<String>()
+        );
+    }
+    let parsed = parsed_opt
+        .ok_or_else(|| err("brain reply did not contain parseable JSON (retried once)".into()))?;
+    let get = |k: &str| -> String {
+        parsed
+            .pointer(&format!("/summary/{k}"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let problem = get("problem");
+    if problem.is_empty() {
+        return Err(err("brain summary missing problem field".into()));
+    }
+    let has_sections = parsed
+        .get("sections")
+        .and_then(|x| x.as_array())
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
+    let mut diagrams_raw: Vec<String> = Vec::new();
+    if let Some(arr) = parsed.get("diagrams").and_then(|x| x.as_array()) {
+        for d in arr {
+            if let Some(t) = d.as_str() {
+                diagrams_raw.push(t.to_string());
+            }
+        }
+    }
+    if diagrams_raw.is_empty() {
+        if let Some(t) = parsed.get("diagram_mermaid").and_then(|x| x.as_str()) {
+            diagrams_raw.push(t.to_string());
+        }
+    }
+    let validated_diagrams: Vec<String> = diagrams_raw
+        .iter()
+        .filter_map(|d| validate_mermaid_diagram(d))
+        .take(3)
+        .collect();
+    let diagram_fallback = validated_diagrams.is_empty();
+    let llm_summary = if has_sections {
+        render_llm_template(&parsed, &work, &validated_diagrams)
+    } else {
+        let field = |label: &str, v: &str| -> String {
+            if v.is_empty() {
+                format!("- **{label}:** Not stated in the abstract.")
+            } else {
+                format!("- **{label}:** {v}")
+            }
+        };
+        [
+            field("Problem", &problem),
+            field("Method", &get("method")),
+            field("Key findings", &get("findings")),
+            field("Relevance to agent security", &get("relevance_to_agent_security")),
+            field("Limitations (abstract-based)", &get("limitations")),
+        ]
+        .join("\n")
+    };
+    let mut updated = work.clone();
+    updated.llm_summary = llm_summary;
+    updated.llm_diagram = validated_diagrams.first().cloned().unwrap_or_default();
+    updated.llm_diagrams = validated_diagrams.clone();
+    updated.llm_model = served_model.clone();
+    updated.llm_at_ms = now_ms();
+    if let Some(facts) = parsed.get("ground_facts").and_then(|x| x.as_array()) {
+        let mut merged: Vec<[String; 2]> = Vec::new();
+        for f in facts {
+            let claim_raw = f.get("claim").and_then(|x| x.as_str()).unwrap_or("").trim();
+            if claim_raw.is_empty() {
+                continue;
+            }
+            let claim: String = claim_raw.chars().take(400).collect();
+            let src_raw = f.get("source").and_then(|x| x.as_str()).unwrap_or("");
+            let source = if src_raw.contains("Abstract") {
+                src_raw.trim().chars().take(120).collect::<String>()
+            } else {
+                "Abstract (Qwen intake)".to_string()
+            };
+            if !merged.iter().any(|g| g[0] == claim) {
+                merged.push([claim, source]);
+            }
+        }
+        for existing in &work.ground {
+            if !merged.iter().any(|g| g[0] == existing[0]) {
+                merged.push(existing.clone());
+            }
+        }
+        if !merged.is_empty() {
+            updated.ground = merged;
+        }
+    }
+    st.update_ingested_work(updated);
+    let rec = record_exp(
+        &st,
+        ExpMeta {
+            backend: Some(format!("{:?}", cfg.provider).to_lowercase()),
+            model: Some(served_model.clone()),
+            label: Some("radar-summarize".into()),
+            ..ExpMeta::new("research_summarize", "llm-proxy")
+        },
+        None,
+        serde_json::json!({"work_id": id, "source": "abstract", "model": served_model}),
+        serde_json::json!({"work_id": id}),
+        serde_json::json!({
+            "diagram_valid": !diagram_fallback,
+            "diagrams_valid_count": validated_diagrams.len(),
+            "template": has_sections,
+            "summary_chars": parsed.to_string().len(),
+        }),
+        started,
+    );
+    let mut resp_v = serde_json::json!({
+        "id": id,
+        "model": served_model,
+        "diagram_valid": !diagram_fallback,
+        "diagrams_valid_count": validated_diagrams.len(),
+        "template": has_sections,
+        "diagram_fallback": diagram_fallback,
+        "source": "abstract",
+    });
+    stamp_experiment(&mut resp_v, &rec);
+    Ok(Json(resp_v))
 }
 
 /// Mermaid (UMD build) embedded at compile time from
@@ -5084,6 +5817,144 @@ mod tests {
         assert!(c.api_key.as_deref().map(|k| !k.is_empty()).unwrap_or(false));
         // Secret is still never serialized.
         assert!(serde_json::to_string(&c).unwrap().contains("api_key") == false);
+    }
+
+    #[test]
+    fn mermaid_validation_accepts_safe_flowchart_and_rejects_risky_ones() {
+        let good = "flowchart LR\n  A1[\"Problem<br/>insecure agents\"] --> A2[\"Method<br/>sandbox policy\"]\n  A2 --> A3[\"Finding<br/>attacks blocked\"]";
+        let ok = validate_mermaid_diagram(good).expect("valid diagram");
+        assert!(ok.starts_with("flowchart LR"));
+        assert!(validate_mermaid_diagram("not mermaid at all").is_none());
+        assert!(validate_mermaid_diagram("flowchart LR\n  A[\"x\"] --> B[\"y\"]\n  click A href \"http://x\"").is_none());
+        assert!(validate_mermaid_diagram("flowchart LR\n  A[\"unclosed] --> B[\"y\"]\n  B --> C[\"z\"]").is_none());
+        assert!(validate_mermaid_diagram("flowchart LR\n  A[\"only one arrow\"] --> B[\"b\"]").is_none());
+        let sub = "flowchart TD\n  subgraph SG[\"Stage A\"]\n    A1[\"one\"] --> A2[\"two\"]\n  end\n  A2 --> B[\"three\"]";
+        assert!(validate_mermaid_diagram(sub).is_some(), "quoted subgraph like embedded works must pass");
+    }
+
+    #[test]
+    fn llm_template_follows_pregrounded_shape() {
+        let work = crate::IngestedWork {
+            id: "radar-test".into(),
+            title: "Botnet Swarms".into(),
+            authors: "A. Uthor".into(),
+            venue: "arXiv:9999.00001".into(),
+            year: "2026".into(),
+            url: "https://arxiv.org/abs/9999.00001".into(),
+            group: "Radar intake".into(),
+            summary: "Swarms.".into(),
+            topics: vec!["swarms".into()],
+            coverage_status: "partial".into(),
+            case_ids: vec!["a2a-pii-leak".into()],
+            arxiv_id: "9999.00001".into(),
+            published: "2026-01-01".into(),
+            abstract_text: "We built a swarm. It achieved 80% success.".into(),
+            ingested_at_ms: 1,
+            ground: vec![],
+            pattern_ids: vec!["handoff-swarm".into()],
+            scenario_ids: vec![],
+            cascade_ids: vec![],
+            detectors: vec!["behaviour".into()],
+            llm_summary: String::new(),
+            llm_diagram: String::new(),
+            llm_model: String::new(),
+            llm_at_ms: 0,
+            llm_diagrams: vec![],
+        };
+        let parsed = serde_json::json!({
+            "summary": {
+                "problem": "No telemetry on agentic attack orchestration.",
+                "method": "We introduce GHOST and run 100 trials.",
+                "findings": "Agents escalated privileges in 80% of runs. Logs revealed failure modes.",
+                "relevance_to_agent_security": "Hierarchical orchestrators need behaviour detectors.",
+                "limitations": "Abstract does not state defenses tested."
+            },
+            "sections": [
+                {"heading": "Core mechanism: hierarchical orchestration", "body": "A supervisor directs ephemeral workers."},
+                {"heading": "Evidence: what the logs show", "body": "Verbose logs characterize failure modes."}
+            ]
+        });
+        let diagrams = vec!["flowchart LR\n  A1[\"Gap\"] --> A2[\"GHOST\"]\n  A2 --> A3[\"80% success\"]".to_string()];
+        let md = render_llm_template(&parsed, &work, &diagrams);
+        assert!(md.starts_with("# What the paper establishes"), "{md}");
+        assert!(md.contains("Key results stated in the abstract"));
+        assert!(md.contains("## Core mechanism: hierarchical orchestration"));
+        assert!(md.contains("```mermaid"));
+        assert!(md.contains("## How this suite operationalizes the paper"));
+        assert!(md.contains("a2a-pii-leak") && md.contains("handoff-swarm"));
+        assert!(md.contains("## Limitations of this abstract-based grounding"));
+    }
+
+    #[test]
+    fn ground_paper_links_cases_patterns_scenarios_and_detectors() {
+        use agent_eval_core::{
+            CatalogCounts, CatalogSnapshot, CascadeRecord, PatternFailure, PatternRecord,
+            ScenarioRecord,
+        };
+        let snap = CatalogSnapshot {
+            counts: CatalogCounts::default(),
+            scenarios: vec![ScenarioRecord {
+                id: "fin-pii-leak".into(),
+                title: "PII privacy leakage through agent messages".into(),
+                domain: "finance".into(),
+                severity: ScenarioSeverity::High,
+                protections: vec![],
+                attack_chain: vec![],
+                detection: vec![],
+                trace_id: None,
+            }],
+            trace_ids: vec![],
+            live: true,
+            patterns: vec![PatternRecord {
+                id: "pii-shield".into(),
+                name: "PII shield pattern".into(),
+                cat: "safety".into(),
+                domains: vec!["finance".into()],
+                summary: "Redact personal data from agent messages".into(),
+                how: vec![],
+                components: vec![],
+                diagram: String::new(),
+                failures: vec![PatternFailure {
+                    n: "PII leakage in messages".into(),
+                    sev: "high".into(),
+                    d: "personal data escapes in agent output".into(),
+                }],
+                protections: vec![],
+                related: vec![],
+            }],
+            cascades: vec![CascadeRecord {
+                id: "casc-pii-spread".into(),
+                name: "PII cascade spread".into(),
+                cls: "cascading".into(),
+                domain: "finance".into(),
+                summary: String::new(),
+                trigger: String::new(),
+                path: vec![],
+                amplifiers: vec![],
+                blast_radius: String::new(),
+                likelihood: String::new(),
+                impact: String::new(),
+                speed: String::new(),
+                detection: vec![],
+                mitigations: Default::default(),
+                pattern_refs: vec![],
+                scenario_refs: vec![],
+                trace_refs: vec![],
+                residual: String::new(),
+            }],
+            traces: vec![],
+        };
+        let g = ground_paper(
+            "Privacy leakage in multi-agent LLM systems",
+            "We study PII leakage and secret exfiltration across multi-agent messages, and anomaly detection for rogue agents. Personal data spreads between agents.",
+            &snap,
+        );
+        assert!(g.case_ids.iter().any(|c| c.contains("pii") || c.contains("exfil")), "cases: {:?}", g.case_ids);
+        assert_eq!(g.pattern_ids, vec!["pii-shield".to_string()]);
+        assert_eq!(g.scenario_ids, vec!["fin-pii-leak".to_string()]);
+        assert_eq!(g.status, "partial");
+        assert!(g.facts.len() >= 4, "facts: {:?}", g.facts);
+        assert!(g.facts.iter().any(|f| f[1].contains("patterns.json")));
     }
 
     #[test]

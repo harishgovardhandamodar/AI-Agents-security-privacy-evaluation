@@ -420,3 +420,105 @@ pre-registered hypotheses, computed verdicts (incl. H1-rate and H4
 not-supported), lab probes, and an animated detection GIF (peer-swarm
 exfiltration trajectory, peak 17) in `REPORT.md`; runner is
 `run_experiment.py` (~600 runs, batch `swarm-guard-20261222`).
+
+### Dashboard workflow consolidation + metric definitions (follow-up)
+
+Rail optimized 12 tabs → 5 groups (**Agents · Simulate · Swarms · Ledger ·
+Research**) with pill sub-navigation for the 12 existing panes; old pane
+deep links (`#campaign`, `#a2a`, …) still resolve via `showPane()`.
+Swarms leads with a SWARM-GUARD workflow panel (batch → one-click ledger
+verification). Blast radius and related metrics are now defined in one
+place (`docs/METRICS.md` + help dialog): configured blast ladder 0–6 vs
+realized peak compromised/share, expected-loss formula with per-isolation
+containment (0.0–0.98), detection/early/MTTD/censored definitions,
+time-to-contain response lags (2/6/30 ticks), FP/precision pricing, and
+guarded-coverage/danger-window semantics for scaling charts.
+
+### Radar intake auto-grounding (follow-up)
+
+Ingested radar papers are no longer 1-fact stubs: `ground_paper()`
+scores title+abstract against the live catalog (patterns/scenarios/
+cascades at ≥3 distinctive tokens — loose ≥2 matching produced
+spurious links on off-topic papers and was tightened), the A2A
+attack-case taxonomy (≥2), and detector relevance keywords, storing
+ground facts with sources plus linked pattern/scenario/cascade/case
+ids on the persisted record. Coverage upgrades to `partial` on strong
+grounding (cases+patterns/scenarios, ≥2 patterns+scenario, or ≥2
+cases). Radar papers carry a `ground_preview` before intake (UI:
+"grounds to: n pattern(s) · … → intake status partial (k ground
+facts)"), ingested works surface real fact counts in the library and
+grounding tables in their detail markdown, and legacy persisted
+records keep working via serde defaults (abstract-only fallback).
+Verified live: ingested arXiv:2612.20060 (GHOST botnet swarms) with
+9 ground facts linking saga-compensation/handoff-swarm/
+hierarchical-teams/human-in-the-loop patterns and exfil-via-logs
+scenario (status rule since widened to partial for that shape).
+
+### Qwen4-35B LLM grounding pipeline for intake papers (follow-up)
+
+`POST /api/research/{id}/summarize` (operator-gated; same-origin
+browser exempt) sends a radar-intake paper's abstract — only the
+abstract, explicitly labelled everywhere — to the local Qwen4-35B-A3B
+brain (`brain_from_env()`, thinking off, temperature 0.2) with the
+keyword-grounding links as verify-don't-force hints. It must return
+strict JSON: problem/method/findings/agent-security relevance/
+limitations (missing evidence must be marked "Not stated in the
+abstract") plus a paper-specific Mermaid mechanism flowchart
+(≤12 nodes, quoted ≤6-word labels). The diagram is validated
+server-side (flowchart-only, ≤36 lines, balanced quotes, ≥2 arrows/
+≥3 nodes counting occurrences, no subgraph/classDef/click); invalid
+diagrams fall back to the deterministic keyword diagram while the
+summary is kept. Results persist on the ingested record
+(append-only store; `load_ingested` dedups last-by-id) and are
+ledger-recorded. Verified live twice on arXiv:2612.20060 (GHOST):
+~28s per call, diagram_valid=true, summary specific to the paper
+(GHOST method, 80%/65% abstract rates, honest limitations), detail
+view renders 1/1 diagrams with the ✨ Regenerate button driving the
+full loop in-browser.
+
+### Qwen template parity with pre-grounded works (follow-up)
+
+The summarize pipeline now asks Qwen4-35B for the embedded library's
+exact template shape — `# What the paper establishes` thesis +
+pull-quote + key-results framing, 3–5 thematic sections with inline
+Mermaid (subgraphs allowed when labels are quoted, matching embedded
+works), `## How this suite operationalizes the paper` (relevance +
+keyword-grounded links + coverage), abstract-honesty limitations —
+plus 4–8 atomic ground facts whose sources are forced to "Abstract"
+(never invented §-refs; those require full text like the embedded
+works). Structured replies assemble server-side
+(`render_llm_template`); the legacy bullet-summary shape still
+parses as fallback. First attempt at the larger output failed JSON
+parse (token cap), fixed with max_tokens 3200 + one retry carrying a
+strict-JSON reminder + server-side logging of unparseable replies.
+Verified live on GHOST: template=true, 2 valid diagrams, 17 ground
+facts in the detail table, "2/2 diagrams rendered".
+
+### SWARM-GUARD-2: finer/larger guardrail scaling + privacy variants (follow-up)
+
+New `POST /api/swarm/fleet` generalizes the showcase scaling treatment
+(seeded slot assignment, `run_swarm_fleet_full`) to arbitrary specs,
+sizes, coverages and forced archetypes. The v2 campaign
+(`run_scaling2.py`, batch `swarm-guard2-20261223`, ~1,210 runs) sweeps
+4 preset scenarios × fleets {15,60,120,240} × coverage 0–100% by 10pp
+× 5 reps, plus exfil-forced privacy variants (medical supervisor/
+peer, card peer). Findings: all four scenarios reach ≥90% of full
+detection at 90% coverage at swarm 240 (cov90=90% each); monotonicity
+holds within 10pp tolerance (6% violations); size effect at 50% is
+scenario-dependent (medical −27pp at 240, card +13pp); privacy peer
+exfiltration leaks widest (60% detected @50% coverage, peak 34 vs
+supervisor 22; animated demo shows 22 compromised vs 2 detected at
+tick 40). Detailed report `REPORT-2.md` with curves/heatmaps/GIF.
+
+### Pattern Sims as multi-agent/swarm hub (follow-up)
+
+The Pattern Sims pane (Simulate group) now aggregates the swarm
+surface: mock-run trace player with plane highlight, pattern picker,
+rogue swarm simulator (preset + forced archetype/topology +
+detector/control subsets + guarded coverage via `/api/swarm/fleet`,
+trajectory chart, plane-tagged rogue table), exhaustive catalog
+explorer (107 patterns / 46 scenarios / 180 cascades / 39 traces
+with click-through detail incl. Mermaid pattern diagrams and
+cascade propagation/mitigations), and an embedded showcase runner
+(tiles, lab probes, scaling heatmaps). Verified headless end-to-end
+(rogue sim collude/peer/50%: 83% detected, 5 tiles, 6 rogue rows).

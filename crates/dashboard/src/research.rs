@@ -379,6 +379,18 @@ pub struct IngestedWork {
     pub cascade_ids: Vec<String>,
     #[serde(default)]
     pub detectors: Vec<String>,
+    /// Qwen4-35B abstract-based summary (markdown) from the LLM grounding
+    /// pipeline; empty until /summarize runs. Never presented as full-text.
+    #[serde(default)]
+    pub llm_summary: String,
+    /// Validated Mermaid source from the same LLM run; empty = fall back
+    /// to the deterministic grounding diagram.
+    #[serde(default)]
+    pub llm_diagram: String,
+    #[serde(default)]
+    pub llm_model: String,
+    #[serde(default)]
+    pub llm_at_ms: u128,
 }
 
 pub fn ingested_slug(arxiv_id: &str) -> String {
@@ -482,14 +494,30 @@ pub fn ingested_markdown(w: &IngestedWork) -> String {
         }
     }
     dg.push_str("```\n");
+    let (diagram_title, diagram_block) = if !w.llm_diagram.trim().is_empty() {
+        ("Concept diagram (Qwen4-35B, abstract-based)", format!("```mermaid\n{}\n```\n", w.llm_diagram.trim()))
+    } else {
+        ("Concept diagram (auto-grounded at intake)", dg.clone())
+    };
+    let llm_section = if w.llm_summary.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            "## Summary ({}, abstract-based — verify against the full text)\n\n{}\n\n",
+            if w.llm_model.is_empty() { "Qwen4-35B".to_string() } else { w.llm_model.clone() },
+            w.llm_summary.trim()
+        )
+    };
     format!(
-        "# {}\n\n{} · {} · arXiv:{}\n\n## Abstract\n\n{}\n\n## Concept diagram (auto-grounded at intake)\n\n{}\n## Intake assessment\n\n- {}\n- Topics: {}.\n{}\n\n## Ground information (intake)\n\n| claim | source |\n|---|---|\n{}\n",
+        "# {}\n\n{} · {} · arXiv:{}\n\n## Abstract\n\n{}\n\n{}\n## {} \n\n{}\n## Intake assessment\n\n- {}\n- Topics: {}.\n{}\n\n## Ground information (intake)\n\n| claim | source |\n|---|---|\n{}\n",
         w.title,
         w.authors,
         w.venue,
         w.arxiv_id,
         w.abstract_text,
-        dg,
+        llm_section,
+        diagram_title,
+        diagram_block,
         status_note,
         w.topics.join(", "),
         links,
@@ -499,15 +527,22 @@ pub fn ingested_markdown(w: &IngestedWork) -> String {
 
 pub fn load_ingested(path: &std::path::Path) -> Vec<IngestedWork> {
     let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
-    text.lines()
-        .filter_map(|l| match serde_json::from_str::<IngestedWork>(l) {
-            Ok(r) => Some(r),
+    let mut last: std::collections::BTreeMap<String, (usize, IngestedWork)> = Default::default();
+    for (i, l) in text.lines().enumerate() {
+        match serde_json::from_str::<IngestedWork>(l) {
+            // Append-only updates (e.g. LLM grounding) re-append the whole
+            // record: keep the last version per id.
+            Ok(r) => {
+                last.insert(r.id.clone(), (i, r));
+            }
             Err(e) => {
                 eprintln!("research-ingested: skipping corrupt line in {}: {e}", path.display());
-                None
             }
-        })
-        .collect()
+        }
+    }
+    let mut v: Vec<(usize, IngestedWork)> = last.into_values().collect();
+    v.sort_by_key(|(i, _)| *i);
+    v.into_iter().map(|(_, r)| r).collect()
 }
 
 pub fn append_ingested(path: &std::path::Path, rec: &IngestedWork) {
@@ -573,6 +608,10 @@ mod tests {
             scenario_ids: vec![],
             cascade_ids: vec![],
             detectors: vec!["behaviour".into()],
+            llm_summary: String::new(),
+            llm_diagram: String::new(),
+            llm_model: String::new(),
+            llm_at_ms: 0,
         };
         let md = ingested_markdown(&w);
         assert!(md.contains("```mermaid"), "ingested paper needs a diagram:\n{md}");

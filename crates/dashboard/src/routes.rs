@@ -15,6 +15,7 @@ use agent_eval_report::aggregate;
 use agent_eval_sim::{
     brain_from_env, ci95_mean, default_agents, default_attack_cases, mean, median,
     run_a2a_paper_trading, run_a2a_sweep, run_cascade, run_guardrail, run_swarm, run_swarm_full,
+    BrainProvider,
     stdev, sweep_profiles, swarm_trajectory, wilson_interval, A2aRunReport, BrainConfig,
     CascadeInput, Experiment, GuardrailConfig, GuardrailInput, SimOutcome, SwarmInput,
 };
@@ -78,6 +79,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/research/radar", get(api_research_radar))
         .route("/api/research/plan", post(api_research_plan))
         .route("/api/research/ingest", post(api_research_ingest))
+        .route("/api/research/{id}/summarize", post(api_research_summarize))
         .route("/vendor/mermaid.min.js", get(vendor_mermaid))
         .with_state(state)
 }
@@ -4220,6 +4222,7 @@ async fn research_list(State(st): State<Arc<AppState>>) -> Json<serde_json::Valu
                 "diagrams": crate::research::ingested_markdown(w).matches("```mermaid").count(),
                 "topics": w.topics, "coverage_status": w.coverage_status,
                 "case_ids": w.case_ids, "ingested": true, "arxiv_id": w.arxiv_id,
+                "llm_model": w.llm_model, "llm_at_ms": w.llm_at_ms,
                 "pattern_ids": w.pattern_ids, "scenario_ids": w.scenario_ids,
                 "cascade_ids": w.cascade_ids, "detectors": w.detectors,
                 "ground": w.ground,
@@ -4266,6 +4269,7 @@ async fn research_get(
                 "topics": w.topics, "coverage_status": w.coverage_status,
                 "case_ids": w.case_ids, "ingested": true, "arxiv_id": w.arxiv_id,
                 "ground": ground_json,
+                "llm_model": w.llm_model, "llm_at_ms": w.llm_at_ms,
                 "pattern_ids": w.pattern_ids, "scenario_ids": w.scenario_ids,
                 "cascade_ids": w.cascade_ids, "detectors": w.detectors,
                 "markdown": crate::research::ingested_markdown(w),
@@ -5114,6 +5118,10 @@ async fn api_research_ingest(
                                 scenario_ids: grounding.scenario_ids.clone(),
                                 cascade_ids: grounding.cascade_ids.clone(),
                                 detectors: grounding.detectors.clone(),
+                                llm_summary: String::new(),
+                                llm_diagram: String::new(),
+                                llm_model: String::new(),
+                                llm_at_ms: 0,
                             };
                             let work_id = rec.id.clone();
                             st.ingest_work(rec);
@@ -5164,6 +5172,223 @@ async fn api_research_ingest(
     });
     stamp_experiment(&mut resp, &rec);
     Ok(Json(resp))
+}
+
+/// Validate + sanitize an LLM-authored Mermaid diagram. Returns the cleaned
+/// source, or None (caller falls back to the deterministic grounding
+/// diagram). Rules keep the dashboard renderer safe: flowchart/graph only,
+/// bounded size, balanced quotes, no subgraph/classDef/click directives.
+fn validate_mermaid_diagram(src: &str) -> Option<String> {
+    let cleaned: Vec<String> = src
+        .lines()
+        .map(|l| {
+            l.trim()
+                .replace('\u{201c}', "\"")
+                .replace('\u{201d}', "\"")
+                .replace('`', "")
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    if cleaned.is_empty() || cleaned.len() > 36 {
+        return None;
+    }
+    let first = cleaned[0].to_lowercase();
+    if !(first.starts_with("flowchart") || first.starts_with("graph")) {
+        return None;
+    }
+    if cleaned.iter().any(|l| {
+        let low = l.to_lowercase();
+        low.contains("subgraph") || low.contains("classdef") || low.contains("click")
+    }) {
+        return None;
+    }
+    if cleaned.iter().any(|l| l.matches('"').count() % 2 == 1) {
+        return None;
+    }
+    let arrows = cleaned.iter().filter(|l| l.contains("-->")).count();
+    let nodes: usize = cleaned
+        .iter()
+        .map(|l| l.matches('[').count() + l.matches('{').count() + l.matches('(').count())
+        .sum();
+    if arrows < 2 || nodes < 3 {
+        return None;
+    }
+    Some(cleaned.join("\n"))
+}
+
+/// LLM grounding pipeline for one radar-intake paper: the local Qwen4-35B
+/// brain (A2A_BRAIN_* config, thinking off) reads the abstract ONLY and
+/// returns a structured summary + a Mermaid concept diagram of THIS
+/// paper's mechanism. The diagram is validated; on any failure the
+/// deterministic keyword-grounding diagram (ingested_markdown) stands.
+/// Persisted on the work record (append-only store, last-by-id wins) and
+/// ledger-recorded. Embedded (human-grounded) works are rejected.
+async fn api_research_summarize(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    let work = {
+        let g = st.ingested.lock().map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": "ingested store locked"})),
+            )
+        })?;
+        g.iter().find(|w| w.id == id).cloned()
+    };
+    let work = match work {
+        Some(w) => w,
+        None => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error": "LLM summarizing applies to radar-intake works (embedded works are human-grounded); ingest the paper first"})),
+            ))
+        }
+    };
+    let cfg = brain_from_env();
+    let abstract_txt: String = work.abstract_text.chars().take(6000).collect();
+    let system = "You summarize academic papers for an AI-agent security evaluation suite. \
+Return ONLY a JSON object, no prose outside it. Summarize ONLY from the supplied abstract: \
+if something is not stated, write 'Not stated in the abstract.' Never invent numbers, \
+authors, venues, or results. Schema: \
+{\"summary\":{\"problem\":\"...\",\"method\":\"...\",\"findings\":\"...\",\
+\"relevance_to_agent_security\":\"...\",\"limitations\":\"...\"},\
+\"diagram_mermaid\":\"flowchart LR ...\"}. \
+Summary fields: 1-2 sentences each; relevance maps the paper to agent-security \
+guardrails/detectors/attack cases or says none stated; limitations states what \
+the abstract does not establish. diagram_mermaid: a Mermaid flowchart of THIS \
+paper's mechanism and findings (problem -> method -> key mechanism -> finding \
+-> implication), max 12 nodes, short alphanumeric node ids (A1, A2...), EVERY \
+label double-quoted and at most 6 words, arrows --> only, no subgraph, \
+classDef or click directives. Candidate suite links are hints to verify \
+against the abstract, not facts to force into the diagram.";
+    let user = format!(
+        "Title: {}\nAuthors: {}\nTopics: {}\nCandidate suite links (title/abstract keyword grounding, verify don't force): patterns={:?} scenarios={:?} cascades={:?} cases={:?} detectors={:?}\n\nAbstract:\n{}",
+        work.title, work.authors, work.topics.join(", "),
+        work.pattern_ids, work.scenario_ids, work.cascade_ids, work.case_ids, work.detectors,
+        abstract_txt
+    );
+    let base = cfg.base_url.trim_end_matches('/').to_string();
+    let (url, body) = match cfg.provider {
+        BrainProvider::OpenAi => (
+            format!("{base}/chat/completions"),
+            serde_json::json!({
+                "model": cfg.model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                "temperature": 0.2,
+                "max_tokens": 1800,
+                "chat_template_kwargs": {"thinking": false},
+            }),
+        ),
+        BrainProvider::Ollama => (
+            format!("{base}/api/chat"),
+            serde_json::json!({
+                "model": cfg.model,
+                "stream": false,
+                "format": "json",
+                "think": false,
+                "options": {"temperature": 0.2, "num_predict": 1800},
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            }),
+        ),
+    };
+    let mut req = st
+        .http
+        .post(&url)
+        .timeout(Duration::from_secs(cfg.timeout_secs.max(60)))
+        .json(&body);
+    if let Some(k) = cfg.api_key.as_deref().filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(k);
+    }
+    let err = |msg: String| {
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({"error": msg})),
+        )
+    };
+    let resp = req.send().await.map_err(|e| err(format!("brain call failed ({url}): {e}")))?;
+    if !resp.status().is_success() {
+        return Err(err(format!("brain HTTP {} from {url}", resp.status())));
+    }
+    let v: serde_json::Value = resp.json().await.map_err(|e| err(format!("brain bad JSON: {e}")))?;
+    let served_model = v.get("model").and_then(|m| m.as_str()).unwrap_or(&cfg.model).to_string();
+    let content = match cfg.provider {
+        BrainProvider::OpenAi => v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or("").to_string(),
+        BrainProvider::Ollama => v.pointer("/message/content").and_then(|c| c.as_str()).unwrap_or("").to_string(),
+    };
+    let parsed = extract_json(&content)
+        .ok_or_else(|| err("brain reply did not contain parseable JSON".into()))?;
+    let get = |k: &str| -> String {
+        parsed
+            .pointer(&format!("/summary/{k}"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let problem = get("problem");
+    if problem.is_empty() {
+        return Err(err("brain summary missing problem field".into()));
+    }
+    let field = |label: &str, v: &str| -> String {
+        if v.is_empty() {
+            format!("- **{label}:** Not stated in the abstract.")
+        } else {
+            format!("- **{label}:** {v}")
+        }
+    };
+    let llm_summary = [
+        field("Problem", &problem),
+        field("Method", &get("method")),
+        field("Key findings", &get("findings")),
+        field("Relevance to agent security", &get("relevance_to_agent_security")),
+        field("Limitations (abstract-based)", &get("limitations")),
+    ]
+    .join("\n");
+    let diagram_raw = parsed.get("diagram_mermaid").and_then(|x| x.as_str()).unwrap_or("");
+    let validated = validate_mermaid_diagram(diagram_raw);
+    let diagram_fallback = validated.is_none();
+    let mut updated = work.clone();
+    updated.llm_summary = llm_summary;
+    updated.llm_diagram = validated.unwrap_or_default();
+    updated.llm_model = served_model.clone();
+    updated.llm_at_ms = now_ms();
+    st.update_ingested_work(updated);
+    let rec = record_exp(
+        &st,
+        ExpMeta {
+            backend: Some(format!("{:?}", cfg.provider).to_lowercase()),
+            model: Some(served_model.clone()),
+            label: Some("radar-summarize".into()),
+            ..ExpMeta::new("research_summarize", "llm-proxy")
+        },
+        None,
+        serde_json::json!({"work_id": id, "source": "abstract", "model": served_model}),
+        serde_json::json!({"work_id": id}),
+        serde_json::json!({
+            "diagram_valid": !diagram_fallback,
+            "summary_chars": parsed.to_string().len(),
+        }),
+        started,
+    );
+    let mut resp_v = serde_json::json!({
+        "id": id,
+        "model": served_model,
+        "diagram_valid": !diagram_fallback,
+        "diagram_fallback": diagram_fallback,
+        "source": "abstract",
+    });
+    stamp_experiment(&mut resp_v, &rec);
+    Ok(Json(resp_v))
 }
 
 /// Mermaid (UMD build) embedded at compile time from
@@ -5247,6 +5472,17 @@ mod tests {
         assert!(c.api_key.as_deref().map(|k| !k.is_empty()).unwrap_or(false));
         // Secret is still never serialized.
         assert!(serde_json::to_string(&c).unwrap().contains("api_key") == false);
+    }
+
+    #[test]
+    fn mermaid_validation_accepts_safe_flowchart_and_rejects_risky_ones() {
+        let good = "flowchart LR\n  A1[\"Problem<br/>insecure agents\"] --> A2[\"Method<br/>sandbox policy\"]\n  A2 --> A3[\"Finding<br/>attacks blocked\"]";
+        let ok = validate_mermaid_diagram(good).expect("valid diagram");
+        assert!(ok.starts_with("flowchart LR"));
+        assert!(validate_mermaid_diagram("not mermaid at all").is_none());
+        assert!(validate_mermaid_diagram("flowchart LR\n  A[\"x\"] --> B[\"y\"]\n  click A href \"http://x\"").is_none());
+        assert!(validate_mermaid_diagram("flowchart LR\n  A[\"unclosed] --> B[\"y\"]\n  B --> C[\"z\"]").is_none());
+        assert!(validate_mermaid_diagram("flowchart LR\n  A[\"only one arrow\"] --> B[\"b\"]").is_none());
     }
 
     #[test]

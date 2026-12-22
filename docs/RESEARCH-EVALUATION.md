@@ -453,3 +453,25 @@ Verified live: ingested arXiv:2612.20060 (GHOST botnet swarms) with
 9 ground facts linking saga-compensation/handoff-swarm/
 hierarchical-teams/human-in-the-loop patterns and exfil-via-logs
 scenario (status rule since widened to partial for that shape).
+
+### Qwen4-35B LLM grounding pipeline for intake papers (follow-up)
+
+`POST /api/research/{id}/summarize` (operator-gated; same-origin
+browser exempt) sends a radar-intake paper's abstract — only the
+abstract, explicitly labelled everywhere — to the local Qwen4-35B-A3B
+brain (`brain_from_env()`, thinking off, temperature 0.2) with the
+keyword-grounding links as verify-don't-force hints. It must return
+strict JSON: problem/method/findings/agent-security relevance/
+limitations (missing evidence must be marked "Not stated in the
+abstract") plus a paper-specific Mermaid mechanism flowchart
+(≤12 nodes, quoted ≤6-word labels). The diagram is validated
+server-side (flowchart-only, ≤36 lines, balanced quotes, ≥2 arrows/
+≥3 nodes counting occurrences, no subgraph/classDef/click); invalid
+diagrams fall back to the deterministic keyword diagram while the
+summary is kept. Results persist on the ingested record
+(append-only store; `load_ingested` dedups last-by-id) and are
+ledger-recorded. Verified live twice on arXiv:2612.20060 (GHOST):
+~28s per call, diagram_valid=true, summary specific to the paper
+(GHOST method, 80%/65% abstract rates, honest limitations), detail
+view renders 1/1 diagrams with the ✨ Regenerate button driving the
+full loop in-browser.

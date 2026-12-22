@@ -19,8 +19,8 @@ pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome, LayerScore}
 pub use rng::SeededRng;
 pub use stats::{ci95_mean, mean, median, percentile, stdev, wilson_interval};
 pub use swarm::{
-    run_swarm, run_swarm_full, swarm_trajectory, ArchetypeDetection, SwarmInput, SwarmOutcome,
-    SwarmRogueResult, SwarmTick,
+    run_swarm, run_swarm_fleet_full, run_swarm_full, swarm_trajectory, topology_graph,
+    AgentProfile, ArchetypeDetection, SwarmInput, SwarmOutcome, SwarmRogueResult, SwarmTick,
 };
 
 pub use a2a_trading::{

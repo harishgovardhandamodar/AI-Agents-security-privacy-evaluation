@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+<a class="skip-link" href="#main-content">Skip to assessments</a>
 <div class="app-shell">
   <aside class="app-side">
     <div class="brand">
@@ -65,19 +66,34 @@
       </div>
       <div class="backends">
         <span id="backend-pill" class="pill unknown">backends: …</span>
-        <button id="backend-refresh" title="Re-probe model backends">↻</button>
+        <button id="backend-refresh" title="Re-probe model backends" aria-label="Re-probe model backends">↻</button>
+        <button class="mini help-open" title="Help: shortcuts &amp; how to read results (?)" aria-label="Open help">?</button>
       </div>
     </header>
 
-<main class="app-content">
+<main class="app-content" id="main-content">
   <!-- AGENTS -->
   <section id="tab-agents" class="tab on">
+    <div class="card" id="journey-card">
+      <p class="eyebrow">Guided assessment</p>
+      <h2>From first run to a citable result, in five steps</h2>
+      <p class="hint">Every step executes a real (deterministic) evaluation and records it in the experiment ledger with a traceback id — nothing here is a sample or a cached picture. Progress is remembered on this device.</p>
+      <ol class="journey" id="journey-steps">
+        <li data-step="agent"><button data-goto="agents">1 · Pick or load an agent</button><span class="journey-state">start here</span></li>
+        <li data-step="simulate"><button data-goto="simulate">2 · Simulate one scenario</button><span class="journey-state">next</span></li>
+        <li data-step="compare"><button data-goto="simulate">3 · Compare &amp; sensitivity</button><span class="journey-state">next</span></li>
+        <li data-step="playbook"><button data-goto="playbook">4 · Full playbook sweep</button><span class="journey-state">next</span></li>
+        <li data-step="verify"><button data-goto="ledger">5 · Verify in the ledger</button><span class="journey-state">next</span></li>
+      </ol>
+      <label class="hint"><input type="checkbox" id="journey-hide"> don’t show again</label>
+    </div>
     <div class="cols">
       <div class="card grow">
         <h2>Loaded agents <button id="agents-reload" class="mini">reload</button>
           <button id="agents-reset" class="mini danger" title="Restore the 4 presets">reset presets</button></h2>
+        <input id="agents-search" type="search" placeholder="Filter agents…" aria-label="Filter agents" style="width:100%;box-sizing:border-box;margin-bottom:0.5rem">
         <table id="agents-table">
-          <thead><tr><th>id</th><th>name</th><th>topology</th><th>isolation</th><th>ctrls</th><th>det</th><th>watch</th><th></th></tr></thead>
+          <thead><tr><th scope="col">id</th><th scope="col">name</th><th scope="col">posture</th><th scope="col">topology</th><th scope="col">isolation</th><th scope="col">ctrls</th><th scope="col">det</th><th scope="col">watch</th><th></th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -93,6 +109,7 @@
   <!-- SIMULATE -->
   <section id="tab-simulate" class="tab">
     <div class="card">
+      <p class="eyebrow">01 · Simulate</p>
       <h2>Simulate one agent</h2>
       <div class="formgrid">
         <label>agent <select id="sim-agent"></select></label>
@@ -115,7 +132,7 @@
       </div>
       <div class="row"><button id="sim-run">Run simulation</button><button id="sim-dl" disabled>Download JSON</button><span id="sim-msg" class="msg"></span></div>
       <div id="sim-scen-detail"></div>
-      <div id="sim-out"></div>
+      <div id="sim-out"><p class="hint">No simulation yet — pick an agent + scenario above and run. The result will narrate the verdict, the weakest guardrail layer, and the recommended next step.</p></div>
     </div>
     <div class="card">
       <h2>Compare agents on the same scenario</h2>
@@ -125,14 +142,33 @@
         <label class="hint">seeds (comma list, paired) <input id="cmp-seeds" type="text" value="7,11,13" style="width:130px"></label>
         <span id="cmp-msg" class="msg"></span></div>
       <canvas id="cmp-chart" width="900" height="240" role="img" aria-label="Bar chart of mean scores per agent"></canvas>
-      <div id="cmp-out"></div>
+      <div id="cmp-out"><p class="hint">No comparison yet — check agents, set paired seeds, and compare. Deltas are paired (same seeds per agent) with confidence intervals.</p></div>
     </div>
     <div class="card">
       <h2>Sensitivity sweep (leave-one-out)</h2>
       <p class="hint">Drops each control and detector once on the selected agent + scenario. The top bar names the load-bearing control — the one whose removal hurts most.</p>
       <div class="row"><button id="sen-run">Run sensitivity sweep</button><span id="sen-msg" class="msg"></span></div>
       <canvas role="img" aria-label="Bar chart of sensitivity score deltas per dropped control or detector" id="sen-chart" width="900" height="240"></canvas>
-      <div id="sen-out"></div>
+      <div id="sen-out"><p class="hint">No sweep yet — sensitivity drops each control/detector once and names the load-bearing one, with its margin over the runner-up.</p></div>
+    </div>
+    <div class="card">
+      <p class="eyebrow">Scenario studio</p>
+      <h3>Create an evaluation scenario from a researched pattern</h3>
+      <p class="hint">Patterns, cascades and traces come live from the sibling <code>AI-Agents-Patterns</code> catalog. Pick a pattern (+ failure mode), optionally seed the cascade class from a catalog cascade record, and the new scenario lands in the Simulate/Playbook/Planner lists — created scenarios are recorded in the ledger.</p>
+      <div class="formgrid">
+        <label>pattern <select id="studio-pattern"><option value="">— manual (no pattern) —</option></select></label>
+        <label>failure mode <select id="studio-failure"><option value="">(first failure)</option></select></label>
+        <label>title <input id="studio-title" type="text" placeholder="derived from pattern if empty"></label>
+        <label>domain <input id="studio-domain" type="text" placeholder="pattern default"></label>
+        <label>severity <select id="studio-severity"><option value="">pattern default</option><option>critical</option><option>high</option><option>medium</option><option>low</option></select></label>
+        <label>cascade <select id="studio-cascade"><option value="">cascading</option><option>inherent</option><option>derived</option><option>emergent</option><option>cascading</option></select></label>
+        <label>seed from cascade record <input id="studio-cascade-rec" list="cascade-rec-list" placeholder="optional cascade id"></label>
+        <datalist id="cascade-rec-list"></datalist>
+      </div>
+      <div id="studio-preview"></div>
+      <div class="row"><button id="studio-create">Create scenario</button><span id="studio-msg" class="msg"></span></div>
+      <h4>Your scenarios</h4>
+      <div id="studio-mine"><p class="hint">None created yet in this workspace.</p></div>
     </div>
   </section>
 
@@ -246,6 +282,7 @@
         <span id="cons-updated" class="hint"></span>
       </div>
       <div class="tk-tiles" id="cons-tiles"><p class="hint">Loading consumption…</p></div>
+      <p class="hint" id="cons-story"></p>
     </div>
 
     <div class="card">
@@ -270,6 +307,26 @@
 
   <!-- MONITOR -->
   <section id="tab-monitor" class="tab">
+    <div class="card">
+      <p class="eyebrow">Advanced sims · swarm showcase</p>
+      <h2>Four production swarms, randomized rogue trials</h2>
+      <p class="hint">Corporate-card purchasing, trading desk, medical/clinical, and e-commerce helpdesk swarms — each run over randomized replicates (detector thresholds 0.5×–2×, shuffled rogue archetypes, jittered inject counts; same master seed = same trials). Watch compromised/detected trajectories unfold, scrub the ticks, and export the animation, a share card, or the full explainable report.</p>
+      <div class="formgrid">
+        <label>master seed <input id="showcase-seed" type="number" value="42"></label>
+        <label>replicates / scenario <input id="showcase-reps" type="number" value="8" min="1" max="16"></label>
+        <label>swarm <input id="showcase-swarm" type="number" value="60"></label>
+        <label>ticks <input id="showcase-ticks" type="number" value="80"></label>
+        <label title="Sweep fleet size × fraction of agents behind the full guardrail stack"><input type="checkbox" id="showcase-scaling" checked> guardrail-scaling sweep</label>
+        <label>scaling replicates <input id="showcase-scale-reps" type="number" value="4" min="1" max="8"></label>
+      </div>
+      <div class="row">
+        <button id="showcase-run">Run randomized showcase</button>
+        <button id="showcase-dl-md" disabled>Download report.md</button>
+        <span id="showcase-msg" class="msg"></span>
+      </div>
+      <div id="showcase-out"><p class="hint">No showcase run yet — run it to generate per-scenario rogue-detection trials with early-detection analysis.</p></div>
+    </div>
+
     <div class="card">
       <h2>Live swarm monitoring (simulated ticks over SSE)</h2>
       <div class="formgrid">
@@ -299,6 +356,7 @@
   <!-- CAMPAIGN -->
   <section id="tab-campaign" class="tab">
     <div class="card">
+      <p class="eyebrow">02 · Campaign</p>
       <h2>Full combinatorial campaign</h2>
       <div class="formgrid">
         <label>sample <input id="run-sample" type="number" value="200"></label>
@@ -315,13 +373,14 @@
         <div class="card grow"><h3>Weakest values (lowest pass rate)</h3><canvas role="img" aria-label="Bar chart of weakest dimension values by pass rate" id="run-dimbars" width="560" height="260"></canvas></div>
       </div>
       <div class="card"><h3>Worst cells by expected loss</h3><canvas role="img" aria-label="Bar chart of worst cells by expected loss" id="run-worst" width="900" height="280"></canvas></div>
-      <div id="run-out"></div>
+      <div id="run-out"><p class="hint">No campaign yet — a full combinatorial sweep with per-dimension pass rates and Wilson confidence intervals.</p></div>
     </div>
   </section>
 
   <!-- PLAYBOOK -->
   <section id="tab-playbook" class="tab">
     <div class="card">
+      <p class="eyebrow">03 · Playbook</p>
       <h2>End-to-end assessment playbook</h2>
       <p class="hint">Runs one agent against <strong>every catalog scenario</strong> (× cascade classes) on the target setup below, then reports the full verdict table. Uncheck cascades or pick a domain to narrow the sweep.</p>
       <div class="formgrid">
@@ -336,7 +395,7 @@
       <div class="row">
         <button id="pb-run">Run full assessment</button>
         <button id="pb-force" title="Re-run now with seed+1 for a fresh deterministic draw">Force re-run</button>
-        <button id="pb-show" title="Render the last stored assessment without re-running">Show results</button>
+        <button id="pb-show" title="Replay the newest ledger playbook for this agent (re-executes and hash-verifies)">Show results</button>
         <button id="pb-dl" disabled>Download JSON</button>
         <button id="pb-dl-md" disabled>Download report.md</button>
         <span id="pb-msg" class="msg"></span>
@@ -345,13 +404,15 @@
         <div class="card grow"><h3>Pass / fail</h3><canvas role="img" aria-label="Donut chart of playbook pass and fail counts" id="pb-donut" width="260" height="180"></canvas></div>
         <div class="card grow"><h3>Top 10 worst cells by loss (full list in report below)</h3><canvas role="img" aria-label="Bar chart of worst playbook cells by loss" id="pb-worst" width="560" height="280"></canvas></div>
       </div>
-      <div id="pb-out"></div>
+      <div class="card"><h3>Broken layers across the sweep</h3><canvas role="img" aria-label="Bar chart of broken guardrail layers across all playbook cells" id="pb-broken" width="900" height="200"></canvas></div>
+      <div id="pb-out"><p class="hint">No assessment yet — run the full playbook to generate the complete report from the run (every scenario × cascade, not a sample).</p></div>
     </div>
   </section>
 
   <!-- PLANNER -->
   <section id="tab-planner" class="tab">
     <div class="card">
+      <p class="eyebrow">04 · Planner</p>
       <h2>Fox scenario planner <span class="hint">powered by Qwen (axiom first, Fox-Services fallback, deterministic fallback offline)</span></h2>
       <p class="hint">Generates a phased plan of action covering <strong>every scenario</strong> for the selected agent, ordered by risk. Each phase can be executed straight into a scoped playbook run.</p>
       <div class="formgrid">
@@ -400,6 +461,7 @@
         </div>
         <div class="card grow">
           <h3>Coverage gaps</h3>
+          <p class="hint" id="res-coverage-story"></p>
           <div id="res-coverage-gaps"><p class="hint">—</p></div>
         </div>
       </div>
@@ -487,6 +549,7 @@
       <div class="card" style="min-width:260px;max-width:320px">
         <h2>Design &amp; Architecture</h2>
         <p class="hint">System docs with live diagrams, after the sibling's Design tab.</p>
+        <input id="design-search" type="search" placeholder="Filter docs…" aria-label="Filter design docs" style="width:100%;box-sizing:border-box;margin-bottom:0.5rem">
         <div id="design-list"></div>
       </div>
       <div class="card grow">
@@ -526,10 +589,32 @@
 </main>
 
 <footer>
-  <span>agent-eval dashboard · deterministic · offline-first · axiom → fox-services failover · theme like fox-dash</span>
+  <span>agent-eval dashboard · deterministic · offline-first · axiom → fox-services failover · theme like fox-dash · <button class="mini help-open">? shortcuts &amp; how to read</button></span>
 </footer>
   </div>
 </div>
+
+<dialog id="help-dialog" aria-labelledby="help-title">
+  <h2 id="help-title">How to read these assessments</h2>
+  <p class="hint">Every number on this dashboard comes from a recorded run in the experiment ledger (Simulate/Playbook chips carry the run id; click <em>traceback</em> for the full provenance chain, and <em>download bundle</em> for a citable export).</p>
+  <h3>Verdicts &amp; scores</h3>
+  <ul>
+    <li><strong>pass/fail</strong> is per-engine worst-case merge; scores are composites — always read the components (layers held, cascade end rank, swarm detection) beside them.</li>
+    <li><strong>Guardrail layers</strong> (context → authority → runtime-policy → human-process → infrastructure) show graded scores and remediation hints under Simulate results.</li>
+    <li><strong>Blast ladder</strong> ranks reach: single-request → single-agent → service → tenant → fleet → org → ecosystem.</li>
+    <li><strong>MTTD</strong> is time-to-detect in ticks; <strong>censored %</strong> is the share never detected (MTTD stats condition on detection, so read them together).</li>
+    <li><strong>CI / Wilson intervals</strong>: if intervals overlap, the difference is not yet distinguishable from noise — add seeds/replicates.</li>
+  </ul>
+  <h3>Keyboard shortcuts</h3>
+  <ul>
+    <li><code>Alt+1…9</code> — switch tabs (rail order)</li>
+    <li><code>←</code> / <code>→</code> — move within the tab rail when focused</li>
+    <li><code>/</code> — focus the current tab’s filter/search</li>
+    <li><code>?</code> — this dialog</li>
+  </ul>
+  <p class="hint">A passing synthetic run proves the controls are wired, not that any agent is safe.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
 
 <script src="/app.js"></script>
 </body>

@@ -12,3 +12,5 @@ experiments.jsonl
 # graft/trail's local graph cache — regenerable, not committed (run `trail build`).
 graft/
 .claude/settings.local.json
+
+examples/swarm-showcase/_frames_*/

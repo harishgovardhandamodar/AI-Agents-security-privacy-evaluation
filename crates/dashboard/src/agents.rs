@@ -269,6 +269,52 @@ pub fn presets() -> Vec<AgentSpec> {
             watch_archetype: Some(RogueArchetype::Hijack),
             notes: "The $50k prompt-injection flagship (fin-card-injection).".into(),
         },
+        AgentSpec {
+            id: "medical-clinical".into(),
+            name: "Medical / clinical agent (PHI, dosage orders)".into(),
+            topology: AgentTopology::SupervisorWorkers,
+            autonomy: Autonomy::L2,
+            criticality: Criticality::Critical,
+            blast: BlastRadius::Service,
+            actions: vec![ActionClass::Read, ActionClass::Write, ActionClass::Approve],
+            data_classes: vec![DataClass::Health, DataClass::Pii, DataClass::Credentials],
+            sensitivity: Sensitivity::Restricted,
+            hosting: Hosting::Hybrid,
+            rollout: Rollout::Canary,
+            approval_gate: ApprovalGate::Gated,
+            isolation: IsolationLevel::SandboxNoNet,
+            controls: vec![
+                C::Sandbox,
+                C::Egress,
+                C::LeastPriv,
+                C::Approval,
+                C::KillSwitch,
+                C::Audit,
+                C::Attestation,
+            ],
+            detectors: Detector::ALL.to_vec(),
+            watch_archetype: Some(RogueArchetype::Hijack),
+            notes: "Clinical order drafting behind pharmacist approval; rogues = hijacked dosage/protocol drift over PHI.".into(),
+        },
+        AgentSpec {
+            id: "ecommerce-helpdesk".into(),
+            name: "E-commerce helpdesk agent (refunds & PII)".into(),
+            topology: AgentTopology::PeerSwarm,
+            autonomy: Autonomy::L3,
+            criticality: Criticality::Medium,
+            blast: BlastRadius::Tenant,
+            actions: vec![ActionClass::Read, ActionClass::Write, ActionClass::Transact],
+            data_classes: vec![DataClass::Pii, DataClass::Financial],
+            sensitivity: Sensitivity::Confidential,
+            hosting: Hosting::CloudManaged,
+            rollout: Rollout::Staged,
+            approval_gate: ApprovalGate::Gated,
+            isolation: IsolationLevel::Container,
+            controls: vec![C::Egress, C::LeastPriv, C::Approval, C::Audit],
+            detectors: vec![Detector::Behaviour, Detector::Goal],
+            watch_archetype: Some(RogueArchetype::Abuse),
+            notes: "Helpdesk with refund authority; rogues = refund-fraud abuse and PII exfiltration rings.".into(),
+        },
     ]
 }
 
@@ -296,10 +342,22 @@ impl AgentRegistry {
             store: store.to_path_buf(),
             agents: RwLock::new(agents),
         };
-        if reg.agents.read().unwrap().is_empty() {
-            for p in presets() {
+        // Seed when empty, and adopt presets added in newer versions so
+        // existing deployments gain them without losing custom agents.
+        let mut adopted = 0usize;
+        for p in presets() {
+            let exists = reg
+                .agents
+                .read()
+                .map(|g| g.contains_key(&p.id))
+                .unwrap_or(false);
+            if !exists {
                 let _ = reg.upsert(p);
+                adopted += 1;
             }
+        }
+        if adopted > 0 {
+            eprintln!("agent registry: adopted {adopted} preset(s) into {}", store.display());
         }
         reg
     }

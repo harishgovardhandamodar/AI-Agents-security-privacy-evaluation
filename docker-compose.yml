@@ -48,6 +48,10 @@ services:
       A2A_BRAIN_CAPTURE_THINKING: "${A2A_BRAIN_CAPTURE_THINKING:-true}"
       # Consumption tab: Fox-Dash (../FoxServicesSparkDash) telemetry, host loopback.
       FOXDASH_URL: "${FOXDASH_URL:-http://127.0.0.1:5555}"
+      # Sibling AI-Agents-Patterns catalog (patterns/scenarios/cascades/traces),
+      # bind-mounted read-only below; live catalog when present, pinned
+      # fallback when the sibling checkout is absent.
+      AGENT_EVAL_CATALOG_DIR: "${AGENT_EVAL_CATALOG_DIR:-/AI-Agents-Patterns/data}"
       # Persisted ledgers on the /data volume (survive restarts).
       CONSUMPTION_STORE: "${CONSUMPTION_STORE:-/data/consumption.jsonl}"
       EXPERIMENT_LEDGER: "${EXPERIMENT_LEDGER:-/data/experiments.jsonl}"
@@ -65,6 +69,7 @@ services:
       LLM_READ_TIMEOUT: "${LLM_READ_TIMEOUT:-120}"
     volumes:
       - ./data:/data
+      - ../AI-Agents-Patterns/data:/AI-Agents-Patterns/data:ro
       - ${QWEN4_API_KEY_FILE:-/home/fox/.hermes/runtimes/llamacpp/.api_key}:/run/secrets/qwen4_api_key:ro
     read_only: true
     tmpfs:

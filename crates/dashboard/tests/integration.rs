@@ -1635,3 +1635,25 @@ async fn radar_ingest_bulk_adds_to_library_and_dedupes() {
     let resp = c.post(format!("http://{addr}/api/research/ingest")).json(&serde_json::json!({"arxiv_ids": []})).send().await.unwrap();
     assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn ui_storytelling_surfaces_present() {
+    let (addr, c) = spawn_server().await;
+    let html: String = c.get(format!("http://{addr}/")).send().await.unwrap().text().await.unwrap();
+    for needle in [
+        "id=\"journey-card\"", "id=\"help-dialog\"", "id=\"main-content\"",
+        "id=\"agents-search\"", "id=\"design-search\"", "id=\"pb-broken\"",
+        "id=\"pb-dl-md\"", "id=\"cons-story\"", "id=\"res-coverage-story\"",
+        "class=\"skip-link\"", "help-open",
+    ] {
+        assert!(html.contains(needle), "index.html missing {needle}");
+    }
+    let js: String = c.get(format!("http://{addr}/app.js")).send().await.unwrap().text().await.unwrap();
+    for needle in [
+        "simStoryCard", "playbookStoryCard", "campaignStoryCard", "compareStoryCard",
+        "senStoryCard", "a2aStoryCard", "guardrailDetailHtml", "drawPbBroken",
+        "markJourney", "initStoryUx", "agentPosture", "relTime",
+    ] {
+        assert!(js.contains(needle), "app.js missing {needle}");
+    }
+}

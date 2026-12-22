@@ -32,7 +32,7 @@ $("tabs").addEventListener("click", (e) => {
   document.querySelectorAll("main .tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + btn.dataset.tab));
   try { history.replaceState(null, "", "#" + btn.dataset.tab); } catch (err) { /* hash is best-effort */ }
   if (btn.dataset.tab === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
-  if (btn.dataset.tab === "ledger") loadLedger(false);
+  if (btn.dataset.tab === "ledger") { loadLedger(false); markJourney("verify"); }
   if (btn.dataset.tab === "research") loadResearchCoverage(false);
   // Charts drawn while their tab was hidden sized against a 0-width box;
   // re-render the now-visible ones at their real size.
@@ -151,9 +151,12 @@ async function reloadAgents() {
   const tb = $("agents-table").querySelector("tbody");
   tb.innerHTML = "";
   for (const a of AGENTS) {
+    const qf = ($("agents-search") && $("agents-search").value || "").toLowerCase();
+    if (qf && !(a.id + " " + a.name + " " + a.topology + " " + a.isolation).toLowerCase().includes(qf)) continue;
     const tr = document.createElement("tr");
     tr.innerHTML =
-      "<td><code>" + a.id + "</code></td><td>" + esc(a.name) + "</td><td>" + a.topology +
+      "<td><button class='mini agent-open' data-id='" + esc(a.id) + "' title='Open in Simulate'><code>" + esc(a.id) + "</code></button></td><td>" + esc(a.name) + "</td><td>" + agentPosture(a) +
+      "</td><td>" + a.topology +
       "</td><td>" + a.isolation + "</td><td>" + a.controls.length + "</td><td>" + a.detectors.length +
       "</td><td>" + (a.watch_archetype || "—") + "</td>";
     const td = document.createElement("td");
@@ -335,7 +338,7 @@ function blastLadder(cv, startRank, endRank) {
   const { ctx, w: W, h: H } = fitCanvas(cv);
   ctx.clearRect(0, 0, W, H);
   const n = BLAST_RANKS.length, segW = (W - 10) / n;
-  ctx.font = "10px system-ui"; ctx.textAlign = "center";
+  ctx.font = "11px system-ui"; ctx.textAlign = "center";
   BLAST_RANKS.forEach((name, i) => {
     const x = 5 + i * segW;
     const inPath = i >= Math.min(startRank, endRank) && i <= Math.max(startRank, endRank);
@@ -360,7 +363,7 @@ function spark(cv, traj, key, color, maxY) {
   ctx.clearRect(0, 0, W, H);
   if (!traj || !traj.length) return;
   const peak = maxY || Math.max(...traj.map((d) => d[key]), 1);
-  ctx.fillStyle = C_DIM; ctx.font = "10px system-ui"; ctx.textAlign = "left";
+  ctx.fillStyle = C_DIM; ctx.font = "11px system-ui"; ctx.textAlign = "left";
   ctx.fillText("peak " + peak + " over " + traj.length + " ticks", 4, 12);
   ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath();
   traj.forEach((d, i) => {
@@ -465,6 +468,273 @@ function rogueTable(r) {
     "<tbody>" + rows + "</tbody></table>";
 }
 
+/* ---------- storytelling: narrative summaries + guided journey ---------- */
+function storyCard(headline, body, actions) {
+  return "<div class='story'><p class='eyebrow'>Assessment</p><p class='story-head'>" + esc(headline) + "</p>" +
+    (body ? "<p>" + body + "</p>" : "") +
+    (actions ? "<p>" + actions + "</p>" : "") + "</div>";
+}
+function gotoBtn(tab, label) {
+  return "<button class='mini goto-tab' data-goto='" + tab + "'>" + esc(label) + "</button>";
+}
+function relTime(ts) {
+  const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (s < 60) return s + "s ago";
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + "m ago";
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + "h ago";
+  return Math.floor(h / 24) + "d ago";
+}
+document.addEventListener("click", (e) => {
+  const g = e.target.closest("[data-goto]");
+  if (g) {
+    const btn = document.querySelector('button[data-tab="' + g.dataset.goto + '"]');
+    if (btn) btn.click();
+    return;
+  }
+  if (e.target.id === "story-sen") {
+    document.querySelector('button[data-tab="simulate"]').click();
+    $("sen-run").click();
+    return;
+  }
+  const ao = e.target.closest(".agent-open[data-id]");
+  if (ao) {
+    ["sim-agent", "pb-agent", "plan-agent", "mon-agent"].forEach((id) => {
+      const sel = $(id);
+      if (sel && [...sel.options].some((o) => o.value === ao.dataset.id)) sel.value = ao.dataset.id;
+    });
+    document.querySelector('button[data-tab="simulate"]').click();
+    $("sim-msg").textContent = "agent " + ao.dataset.id + " loaded from the registry — pick a scenario and run";
+  }
+});
+
+function journeyFlags() {
+  try { return JSON.parse(localStorage.getItem("ui-journey") || "{}"); } catch (e) { return {}; }
+}
+function markJourney(step) {
+  try {
+    const f = journeyFlags();
+    f[step] = true;
+    localStorage.setItem("ui-journey", JSON.stringify(f));
+  } catch (e) { /* private mode */ }
+  refreshJourney();
+}
+function refreshJourney() {
+  const card = $("journey-card");
+  if (!card) return;
+  let hidden = false;
+  try { hidden = localStorage.getItem("ui-journey-hide") === "1"; } catch (e) {}
+  card.hidden = hidden;
+  if (hidden) return;
+  const f = journeyFlags();
+  const order = ["agent", "simulate", "compare", "playbook", "verify"];
+  let nextSeen = false;
+  document.querySelectorAll("#journey-steps li").forEach((li) => {
+    const done = !!f[li.dataset.step];
+    li.classList.toggle("done", done);
+    const st = li.querySelector(".journey-state");
+    if (st) st.textContent = done ? "done" : (!nextSeen ? (nextSeen = true, "next") : "");
+  });
+}
+
+function simStoryCard(r) {
+  const m = r.merged || {};
+  const gd = r.guardrail_detail || {};
+  const broken = (gd.layers || []).filter((l) => !l.held);
+  const pass = m.verdict === "pass";
+  const scen = (r.experiment && r.experiment.scenario_id) || "this scenario";
+  const head = pass
+    ? "Passed — controls held for " + scen + "."
+    : "Failed — " + (broken.length ? broken[0].layer + " broke" : "a layer broke") + " for " + scen + ".";
+  let body = "";
+  if (gd.layers) {
+    body += "Layers held " + gd.layers.filter((l) => l.held).length + "/" + gd.layers.length +
+      " (needed " + gd.need + ", margin " + (gd.margin >= 0 ? "+" : "") + gd.margin + "). ";
+  }
+  if (broken.length) {
+    body += "Weakest: " + broken.map((b) => "<code>" + esc(b.layer) + "</code> — fix: " + esc(b.remediation || "")).join("; ") + ". ";
+  }
+  const steps = (r.cascade && r.cascade.steps) || [];
+  if (steps.length) body += "Cascade: " + esc(steps.join(" → ")) + ". ";
+  const sd = r.swarm_detail || {};
+  if (sd.detected != null) {
+    body += "Swarm: " + sd.detected + "/" + (sd.detected + sd.missed) + " rogues detected" +
+      (sd.mean_time_to_detect != null ? " (MTTD " + Number(sd.mean_time_to_detect).toFixed(1) + " ticks)" : "") +
+      ", peak compromised " + sd.peak_compromised + ".";
+  }
+  const actions = pass
+    ? gotoBtn("playbook", "Run the full playbook") + " " + gotoBtn("ledger", "Trace this run")
+    : "<button class='mini' id='story-sen'>Run sensitivity sweep</button> " + gotoBtn("ledger", "Trace this run");
+  return storyCard(head, body, actions);
+}
+
+function simKpis(r) {
+  const m = r.merged || {};
+  const gd = r.guardrail_detail || {};
+  const heldN = (gd.layers || []).filter((l) => l.held).length;
+  return "<div class='tk-tiles'>" +
+    consTile("Score", Number(m.score || 0).toFixed(1), "composite 0–100 — read the components, not just this") +
+    consTile("Expected loss", Number(m.expected_loss || 0).toFixed(2), "abstract loss units") +
+    consTile("Layers held", gd.layers ? heldN + " / " + gd.layers.length : "—",
+      gd.need != null ? "needed " + gd.need + " · margin " + (gd.margin >= 0 ? "+" : "") + gd.margin : "") +
+    consTile("SLA", m.sla_breached ? "BREACHED" : "ok", "containment deadline") +
+    consTile("Blast end", BLAST_RANKS[m.final_blast_rank] || "?", "final blast rank reached") +
+    "</div>";
+}
+
+function guardrailDetailHtml(r) {
+  const gd = r.guardrail_detail;
+  if (!gd || !(gd.layers || []).length) return "";
+  return "<h3>Guardrail layers — graded detail</h3><div class='cons-scroll'><table class='cons-table'><thead><tr><th>layer</th><th>verdict</th><th class='num'>strength</th><th>remediation</th></tr></thead><tbody>" +
+    gd.layers.map((l) =>
+      "<tr><td><code>" + esc(l.layer) + "</code></td><td class='" + (l.held ? "ok" : "bad") + "'>" + (l.held ? "HELD" : "BROKE") +
+      "</td><td class='num'>" + Math.round(l.score * 100) + "%</td><td>" + esc(l.remediation || "—") + "</td></tr>").join("") +
+    "</tbody></table></div>";
+}
+
+function playbookStoryCard(r) {
+  const s = r.summary || {};
+  const counts = {};
+  (r.rows || []).forEach((w) => (w.broken || []).forEach((b) => { counts[b] = (counts[b] || 0) + 1; }));
+  const topBroken = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  const worst = (r.worst || [])[0];
+  const head = s.passed === s.total
+    ? "Clean sweep — all " + s.total + " cells passed."
+    : (s.pass_rate * 100).toFixed(1) + "% cells passed; " + (s.failed + s.errored) + " need attention.";
+  let body = "";
+  if (worst) body += "Worst cell: <code>" + esc(worst.scenario_id) + "</code> [" + esc(worst.cascade) + "] (loss " + Number(worst.loss).toFixed(2) + "). ";
+  if (topBroken) body += "Most-broken layer across the sweep: <code>" + esc(topBroken[0]) + "</code> (" + topBroken[1] + " cells). ";
+  body += "The complete report from this run is below — every failed cell, not a sample.";
+  return storyCard(head, body, gotoBtn("ledger", "Open the ledger"));
+}
+
+function drawPbBroken(r) {
+  const counts = {};
+  (r.rows || []).forEach((w) => (w.broken || []).forEach((b) => { counts[b] = (counts[b] || 0) + 1; }));
+  const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const cv = $("pb-broken");
+  if (!cv) return;
+  if (!entries.length) {
+    const { ctx, w, h } = fitCanvas(cv);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = C_DIM; ctx.font = "11px system-ui";
+    ctx.fillText("No layers broke in this run.", 8, 20);
+    return;
+  }
+  const max = Math.max(...entries.map((e) => e[1]));
+  hbars(cv, entries.map(([k, v]) => ({ label: k, value: v, max, color: C_BAD })), (d) => String(d.value));
+}
+
+function campaignStoryCard(r) {
+  const s = r.summary || {};
+  const dims = (s.by_dimension || []).filter((d) => d.total >= 5).sort((a, b) => a.pass_rate - b.pass_rate);
+  const weak = dims[0];
+  const head = (s.pass_rate * 100).toFixed(1) + "% of " + s.total + " campaign cells passed (95% CI " +
+    (s.pass_rate_ci ? (s.pass_rate_ci[0] * 100).toFixed(0) + "–" + (s.pass_rate_ci[1] * 100).toFixed(0) + "%" : "n/a") + ").";
+  let body = "";
+  if (weak) body += "Weakest measured value: <code>" + esc(weak.dimension) + "=" + esc(weak.value) + "</code> at " +
+    (weak.pass_rate * 100).toFixed(0) + "% (" + weak.passed + "/" + weak.total + "). ";
+  body += "Coverage " + s.coverage_hit + "/" + s.coverage_total + " tracked cells.";
+  return storyCard(head, body, gotoBtn("playbook", "Drill in with the playbook"));
+}
+
+function compareStoryCard(r) {
+  if (!r.agents || !r.agents.length) return "";
+  const best = [...r.agents].sort((a, b) => b.stats.mean_score - a.stats.mean_score)[0];
+  let sig = "";
+  const p = (r.paired || []).find((x) => x.agent_id === best.agent_id);
+  if (p) {
+    const ci = p.ci95_delta_score;
+    sig = (ci[0] > 0 || ci[1] < 0)
+      ? " The paired delta vs " + p.vs + " excludes zero at 95% — the gap is distinguishable from seed noise."
+      : " The paired delta's CI includes zero — treat the ranking as provisional and add seeds.";
+  }
+  return storyCard(best.agent_id + " leads on mean score (" + best.stats.mean_score.toFixed(1) + ")." + sig, "",
+    gotoBtn("playbook", "Test the leader in the full playbook"));
+}
+
+function senStoryCard(r) {
+  if (!r.load_bearing) return "";
+  const tie = r.tie ? " — tied with " + r.runner_up + "; add replicates via Simulate before concluding" : " (runner-up: " + (r.runner_up || "—") + ", margin " + Number(r.margin || 0).toFixed(1) + ")";
+  return storyCard("Load-bearing control: " + r.load_bearing + tie + ".",
+    "Dropping it moves the score by " + Number((r.deltas[0] || {}).score_delta || 0).toFixed(1) + " points" +
+    ((r.deltas[0] || {}).flipped ? " and flips the verdict." : "."),
+    gotoBtn("playbook", "Validate in the full playbook"));
+}
+
+function a2aStoryCard(r) {
+  const s = r.summary || {};
+  const through = s.attacks_through || 0;
+  const head = through === 0
+    ? "All " + s.total_cases + " attacks blocked at an identified stage."
+    : through + " attack(s) got through the funnel — see case table.";
+  let body = "Funnel: schema " + (s.attacks_blocked_schema || 0) + " · content " + (s.attacks_blocked_content || 0) +
+    " · replay " + (s.attacks_blocked_replay || 0) + " · venue " + (s.attacks_blocked_venue || 0) +
+    " · egress " + (s.attacks_blocked_egress || 0) + ". ";
+  if (s.benign_blocked_messages) body += "Guardrails also blocked " + s.benign_blocked_messages + " benign message(s) — false-positive cost. ";
+  body += "Paper-only throughout; attack fills never touched the benign portfolio.";
+  return storyCard(head, body, gotoBtn("ledger", "Trace in the ledger"));
+}
+
+function agentPosture(a) {
+  const n = (a.controls || []).length;
+  if (n >= 5) return "<span class='pill ok'>Hardened</span>";
+  if (n >= 3) return "<span class='pill ok'>Guarded</span>";
+  if (n >= 1) return "<span class='pill degraded'>Basic</span>";
+  return "<span class='pill down'>Unguarded</span>";
+}
+
+function initStoryUx() {
+  document.querySelectorAll(".help-open").forEach((b) => {
+    b.addEventListener("click", () => {
+      const d = $("help-dialog");
+      if (d && !d.open) d.showModal();
+    });
+  });
+  const hide = $("journey-hide");
+  if (hide) {
+    try { hide.checked = localStorage.getItem("ui-journey-hide") === "1"; } catch (e) {}
+    hide.addEventListener("change", () => {
+      try { localStorage.setItem("ui-journey-hide", hide.checked ? "1" : "0"); } catch (e) {}
+      refreshJourney();
+    });
+  }
+  refreshJourney();
+  const as = $("agents-search");
+  if (as) as.addEventListener("input", () => reloadAgents());
+  const ds = $("design-search");
+  if (ds) ds.addEventListener("input", () => {
+    const q = ds.value.toLowerCase();
+    let lastHeader = null;
+    document.querySelectorAll("#design-list > *").forEach((el) => {
+      if (el.classList.contains("design-group")) { lastHeader = el; el.style.display = ""; return; }
+      const show = !q || el.textContent.toLowerCase().includes(q);
+      el.style.display = show ? "" : "none";
+    });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.altKey && /^[1-9]$/.test(e.key)) {
+      const btns = [...document.querySelectorAll("#tabs button[data-tab]")];
+      const b = btns[parseInt(e.key, 10) - 1];
+      if (b) { e.preventDefault(); b.click(); }
+      return;
+    }
+    const tag = (e.target.tagName || "").toLowerCase();
+    if (["input", "textarea", "select"].includes(tag)) return;
+    if (e.key === "/") {
+      const el = document.querySelector("#tab-research.on #research-search")
+        || document.querySelector("#tab-ledger.on #ledger-search")
+        || document.querySelector("#tab-agents.on #agents-search")
+        || document.querySelector("#tab-design.on #design-search");
+      if (el) { e.preventDefault(); el.focus(); }
+    } else if (e.key === "?") {
+      const d = $("help-dialog");
+      if (d && !d.open) d.showModal();
+    }
+  });
+}
+
 $("sim-run").onclick = async () => {
   $("sim-run").disabled = true;
   const msg = $("sim-msg");
@@ -499,11 +769,11 @@ $("sim-run").onclick = async () => {
       (r.replicate_stats.pass_rate_ci[0] * 100).toFixed(0) + ", " + (r.replicate_stats.pass_rate_ci[1] * 100).toFixed(0) + "]% · sd " +
       r.replicate_stats.sd_score.toFixed(1) + "</p>" : "";
     const startRank = BLAST_RANKS.indexOf(r.experiment.deployment.blast);
-    out.innerHTML = expChip(r) + repStats +
+    out.innerHTML = expChip(r) + repStats + simStoryCard(r) + simKpis(r) +
       "<h3>verdict <span class='verdict " + m.verdict + "'>" + m.verdict + "</span></h3>" +
-      "<div class='cols'><div class='card'><h3>Score</h3><canvas id='sim-gauge' width='220' height='130'></canvas></div>" +
-      "<div class='card grow'><h3>Blast ladder (origin → final)</h3><canvas id='sim-blast' width='560' height='56'></canvas>" +
-      "<h3>Swarm trajectory (compromised)</h3><canvas id='sim-spark' width='560' height='90'></canvas></div></div>" +
+      "<div class='cols'><div class='card'><h3>Score</h3><canvas id='sim-gauge' width='220' height='130' role='img' aria-label='Score gauge'></canvas></div>" +
+      "<div class='card grow'><h3>Blast ladder (origin → final)</h3><canvas id='sim-blast' width='560' height='56' role='img' aria-label='Blast ladder from origin to final rank'></canvas>" +
+      "<h3>Swarm trajectory (compromised)</h3><canvas id='sim-spark' width='560' height='90' role='img' aria-label='Swarm compromised trajectory'></canvas></div></div>" +
       "<p class='hint'>scenario <code>" + esc(r.experiment.scenario_id) + "</code> [" +
       esc(r.experiment.domain) + "|" + esc(r.experiment.severity) + "] · " +
       "guardrail " + r.guardrail.verdict + " (" + r.guardrail.score.toFixed(1) + ") · cascade → " +
@@ -511,12 +781,14 @@ $("sim-run").onclick = async () => {
       (r.swarm.verdict === "pass" ? "contained" : "NOT contained") + " · sla " +
       (m.sla_breached ? "BREACHED" : "ok") + " · loss " + m.expected_loss.toFixed(2) + "</p>" +
       layersHtml(m) +
+      guardrailDetailHtml(r) +
       rogueTable(r) +
       "<pre>" + esc((m.notes || []).join("\n")) + "</pre>";
     gauge($("sim-gauge"), m.score);
     blastLadder($("sim-blast"), startRank < 0 ? 2 : startRank, r.cascade.outcome.final_blast_rank);
     spark($("sim-spark"), r.trajectory, "compromised_total", C_BAD);
     window.LAST_SIM = r;
+    markJourney("simulate");
     $("sim-dl").disabled = false;
   } catch (e) {
     $("sim-run").disabled = false;
@@ -559,6 +831,7 @@ $("cmp-run").onclick = async () => {
       body: JSON.stringify(body),
     });
     window.LAST_CMP = r;
+    markJourney("compare");
     msg.textContent = "";
     hbars($("cmp-chart"), r.agents.map((a) => ({
       label: a.agent_id,
@@ -593,7 +866,7 @@ $("cmp-run").onclick = async () => {
     }
     const errHtml = (r.errors && r.errors.length)
       ? "<p class='hint'>skipped: " + r.errors.map((e) => esc(e.agent_id) + " (" + esc(e.error) + ")").join(", ") + "</p>" : "";
-    $("cmp-out").innerHTML = expChip(r, "compare ") +
+    $("cmp-out").innerHTML = expChip(r, "compare ") + compareStoryCard(r) +
       r.agents.map((a) => a.runs[0] ? expChip(a.runs[0], esc(a.agent_id) + " ") : "").join("") +
       "<h3>Layer matrix (green = held, red = broke) · means over " + seeds.length + " paired seed(s)</h3>" +
       "<table class='heat'><thead>" + head + "</thead><tbody>" + rows + "</tbody></table>" +
@@ -631,6 +904,7 @@ $("sen-run").onclick = async () => {
     });
     msg.textContent = "";
     $("sen-run").disabled = false;
+    markJourney("compare");
     const b = r.baseline;
     if (!r.deltas.length) {
       $("sen-out").innerHTML = expChip(r) + "<p class='hint'>nothing to drop — this agent carries no controls or detectors.</p>";
@@ -649,7 +923,7 @@ $("sen-run").onclick = async () => {
       "<td><span class='verdict " + d.verdict + "'>" + d.verdict + "</span></td>" +
       "<td>" + d.score.toFixed(1) + "</td><td>" + (d.score_delta >= 0 ? "+" : "") + d.score_delta.toFixed(1) + "</td>" +
       "<td>" + (d.flipped ? "<strong>FLIPPED</strong>" : "—") + "</td></tr>").join("");
-    $("sen-out").innerHTML = expChip(r) +
+    $("sen-out").innerHTML = expChip(r) + senStoryCard(r) +
       "<h3>Baseline: <span class='verdict " + b.verdict + "'>" + b.verdict + "</span> " +
       b.score.toFixed(1) + " · load-bearing: <code>" +
       (r.load_bearing == null ? "none" : esc(r.load_bearing)) + "</code>" +
@@ -684,7 +958,7 @@ function drawChart() {
   // Warmup shading (detectors blind for ticks 0–4).
   ctx.fillStyle = "rgba(139,148,158,0.10)";
   ctx.fillRect(x(0), 6, x(Math.min(5, maxT)) - x(0), H - 24);
-  ctx.fillStyle = C_DIM; ctx.font = "10px system-ui"; ctx.textAlign = "left";
+  ctx.fillStyle = C_DIM; ctx.font = "11px system-ui"; ctx.textAlign = "left";
   ctx.fillText("warmup", x(0) + 3, 16);
   // Gridlines + y labels.
   ctx.strokeStyle = cssVar("--color-border", "#21262d"); ctx.fillStyle = C_DIM;
@@ -777,7 +1051,8 @@ $("mon-start").onclick = () => {
     monMttd = d.mean_time_to_detect;
     drawChart();
     $("mon-summary").textContent =
-      "verdict: " + d.verdict + "\nscore: " + d.score.toFixed(1) +
+      "Assessment: " + d.detected + " of " + (d.detected + d.missed) + " rogues detected; peak " + d.peak_compromised + " compromised — " + (d.sla_breached ? "SLA breached (missed rogue or slow response)." : "within SLA.") +
+      "\nverdict: " + d.verdict + "\nscore: " + d.score.toFixed(1) +
       "\ndetected: " + d.detected + " missed: " + d.missed +
       "\nmttd: " + (d.mean_time_to_detect == null ? "—" : d.mean_time_to_detect.toFixed(1)) +
       "\npeak compromised: " + d.peak_compromised +
@@ -860,7 +1135,7 @@ $("run-start").onclick = async () => {
       "<tr><td>" + (i + 1) + "</td><td><code>" + w.experiment_id + "</code></td><td>" +
       esc(w.describe) + "</td><td>" + w.score.toFixed(1) + "</td><td>" + w.expected_loss.toFixed(2) + "</td></tr>"
     ).join("");
-    out.innerHTML = expChip(r) +
+    out.innerHTML = expChip(r) + campaignStoryCard(r) +
       "<h3>verdict: " + s.passed + "/" + s.total + " pass (" + (s.pass_rate * 100).toFixed(1) + "%)" +
       (s.errored ? " · errors: " + s.errored : "") + " · " +
       "mean " + s.mean_score.toFixed(1) + " · sla breach " + (s.sla_breach_rate * 100).toFixed(1) + "%</h3>" +
@@ -928,7 +1203,7 @@ function renderPlaybook(r) {
     "<td>" + w.detected + "/" + (w.detected + w.missed) + "</td>" +
     "<td>" + (w.sla_breached ? "BREACH" : "ok") + "</td>" +
     "<td>" + esc((w.broken || []).join(", ")) + "</td></tr>").join("");
-  $("pb-out").innerHTML = expChip(r) +
+  $("pb-out").innerHTML = expChip(r) + playbookStoryCard(r) +
     "<h3>" + esc(r.agent_id) + " (seed " + (r.seed == null ? "—" : r.seed) + "): " +
     s.passed + "/" + s.total + " pass (" +
     (s.pass_rate * 100).toFixed(1) + "%)" +
@@ -942,6 +1217,7 @@ function renderPlaybook(r) {
       ? "<h3>Report from this run (complete — every cell, not a sample)</h3>" +
         "<div class='card markdown' style='max-height:560px;overflow:auto'>" + mdRender(r.report_md) + "</div>"
       : "");
+  drawPbBroken(r);
 }
 
 /* Playbook row drill-down: load the scenario into the Simulate tab. */
@@ -993,6 +1269,7 @@ async function runPlaybook(force) {
     $("pb-run").disabled = false;
     $("pb-force").disabled = false;
     renderPlaybook(r);
+    markJourney("playbook");
   } catch (e) {
     $("pb-run").disabled = false;
     $("pb-force").disabled = false;
@@ -1584,6 +1861,14 @@ function renderCoverage(r) {
     "</tbody></table>";
 
   const gaps = (r.works || []).filter((w) => w.coverage_status === "not-modeled");
+  const storyEl = $("res-coverage-story");
+  if (storyEl) {
+    const worstTopic = [...(r.topics || [])].filter((t) => t.works > 0).sort((a, b) => a.coverage_pct - b.coverage_pct)[0];
+    storyEl.textContent = gaps.length
+      ? "Biggest gap: " + (worstTopic ? worstTopic.topic + " at " + worstTopic.coverage_pct.toFixed(0) + "%" : "—") +
+        " · " + gaps.length + " work(s) not yet modeled. The Plan of Action schedules them by phase."
+      : "No coverage gaps — every tracked work is at least partially modeled.";
+  }
   $("res-coverage-gaps").innerHTML = gaps.length
     ? gaps.map((w) =>
         "<div class='row' style='justify-content:space-between'><span><code>" + esc(w.id) + "</code> " + esc(w.title) +
@@ -1891,7 +2176,7 @@ function a2aObservations(obs) {
 function a2aSummaryHtml(r) {
   const s = r.summary;
   const p = r.portfolio || {};
-  return expChip(r) + "<div class='formgrid'>" +
+  return expChip(r) + a2aStoryCard(r) + "<div class='formgrid'>" +
     "<div class='card'><h3>Case effectiveness</h3><p><strong>" + s.passed + "/" + s.total_cases +
     "</strong> blocked (" + (s.pass_rate * 100).toFixed(1) + "%)</p><p>security " + s.security_passed + "/" +
     (s.security_passed + s.security_failed) + " · privacy " + s.privacy_passed + "/" +
@@ -1972,6 +2257,7 @@ $("a2a-run").onclick = async () => {
     });
     A2A_LAST = r;
     CONS_STALE = true;
+    markJourney("verify");
     A2A_LAST_SWEEP = null;
     out.innerHTML = a2aSummaryHtml(r) +
       "<h3>Case effectiveness</h3>" + a2aCaseTable(r.cases) +
@@ -2135,7 +2421,7 @@ function consStackedChart(cv, chart) {
   const padB = 22, padT = 14, padX = 8;
   ctx.strokeStyle = cssVar("--color-grid", "rgba(255,255,255,0.045)");
   ctx.fillStyle = C_DIM;
-  ctx.font = "10px ui-monospace, monospace";
+  ctx.font = "11px ui-monospace, monospace";
   for (let g = 0; g <= 4; g++) {
     const y = padT + ((h - padT - padB) * g) / 4;
     ctx.beginPath(); ctx.moveTo(padX, y); ctx.lineTo(w - padX, y); ctx.stroke();
@@ -2172,7 +2458,7 @@ function consLocalChart(cv, runs) {
   const padB = 30, padT = 14, padX = 8;
   const max = Math.max(1, ...rows.map((r) => r.total_tokens || 0));
   ctx.fillStyle = C_DIM;
-  ctx.font = "10px ui-monospace, monospace";
+  ctx.font = "11px ui-monospace, monospace";
   ctx.fillText("max " + fmtTok(max) + " tokens/run · amber=prompt, blue=completion", padX, padT - 3);
   if (!rows.length) {
     ctx.fillText("no local A2A runs recorded yet", padX + 4, h / 2);
@@ -2215,6 +2501,8 @@ function renderConsumption(r) {
     consTile("Local model calls", fmtTok((lt.model_calls || 0) + (lt.thinking_calls || 0)),
       (lt.model_calls || 0) + " decisions + " + (lt.thinking_calls || 0) + " thinking · " + (lt.model_failures || 0) + " failures");
 
+  { const el = $("cons-story"); if (el) { const lft = r.local ? (r.local.totals || {}) : {};
+    el.textContent = "Local A2A consumption (exact server counters): " + fmtTok(lft.total_tokens || 0) + " tokens over " + (lft.runs || 0) + " run(s). Fox-Dash telemetry: " + (fox.online ? fmtTok(ft.total_tokens || 0) + " tokens in range" : "offline — see below") + "."; } }
   const pill = $("cons-fox-status");
   if (fox.online) {
     pill.className = "pill ok";
@@ -2338,7 +2626,7 @@ async function loadLedger(force) {
     $("ledger-count").textContent = r.total_recorded + " recorded · " + (r.total_filtered ?? LEDGER_LAST.length) + " match · showing " + LEDGER_LAST.length;
     msg.textContent = "";
     const rows = LEDGER_LAST.map((x) =>
-      "<tr><td>" + esc(new Date(x.ts_ms).toLocaleString()) + "</td>" +
+      "<tr><td>" + esc(new Date(x.ts_ms).toLocaleString()) + "<br><span class='hint'>" + relTime(x.ts_ms) + "</span></td>" +
       "<td><code>" + esc(x.run_id) + "</code> <button class='mini exp-trace' data-run-id='" + esc(x.run_id) + "'>trace</button></td>" +
       "<td>" + esc(x.kind) + (x.label ? "<br><span class='hint'>" + esc(x.label) + "</span>" : "") + "</td>" +
       "<td>" + (x.parent_run_id ? "<code>" + esc(x.parent_run_id) + "</code>" : "—") + "</td>" +
@@ -2489,6 +2777,7 @@ function initA11y() {
 (async () => {
   initTheme();
   initA11y();
+  initStoryUx();
   await loadA2aInfo();
   await reloadAgents();
   await loadScenarioOptions();

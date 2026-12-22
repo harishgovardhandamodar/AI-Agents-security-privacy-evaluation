@@ -509,3 +509,16 @@ scenario-dependent (medical −27pp at 240, card +13pp); privacy peer
 exfiltration leaks widest (60% detected @50% coverage, peak 34 vs
 supervisor 22; animated demo shows 22 compromised vs 2 detected at
 tick 40). Detailed report `REPORT-2.md` with curves/heatmaps/GIF.
+
+### Pattern Sims as multi-agent/swarm hub (follow-up)
+
+The Pattern Sims pane (Simulate group) now aggregates the swarm
+surface: mock-run trace player with plane highlight, pattern picker,
+rogue swarm simulator (preset + forced archetype/topology +
+detector/control subsets + guarded coverage via `/api/swarm/fleet`,
+trajectory chart, plane-tagged rogue table), exhaustive catalog
+explorer (107 patterns / 46 scenarios / 180 cascades / 39 traces
+with click-through detail incl. Mermaid pattern diagrams and
+cascade propagation/mitigations), and an embedded showcase runner
+(tiles, lab probes, scaling heatmaps). Verified headless end-to-end
+(rogue sim collude/peer/50%: 83% detected, 5 tiles, 6 rogue rows).

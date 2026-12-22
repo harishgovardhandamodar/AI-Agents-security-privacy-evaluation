@@ -193,7 +193,7 @@
   <section id="tab-patternsims" class="tab">
     <div class="card">
       <p class="eyebrow">Simulate · pattern catalog (AI-Agents-Patterns parity)</p>
-      <h2>Pattern simulations — mock-run player</h2>
+      <h2>Pattern simulations (multi-agents &amp; swarms) — mock-run player, rogue simulator, exhaustive catalog</h2>
       <p class="hint">The sibling catalog's Live View, in the eval dashboard: <strong>39 mock execution traces</strong> (blocked/degraded/allowed) with control-flow diagrams, typed steps and event streams. Replay a catalog mock run here, then run the <em>same scenario id</em> in the deterministic engine (Simulate) and compare design-time intent vs measured verdict. Catalog mock runs are design-time replays — labelled as such, never presented as engine results.</p>
       <div class="formgrid">
         <label>trace <select id="ps-trace"><option value="">loading catalog traces…</option></select></label>
@@ -240,6 +240,66 @@
       </div>
       <div id="ps-pattern-detail"><p class="hint">No pattern selected.</p></div>
       <div class="row"><button id="ps-pattern-studio" disabled>Create scenario from this pattern →</button></div>
+    </div>
+
+    <div class="card">
+      <p class="eyebrow">Multi-agents · rogue swarm simulation</p>
+      <h3>Rogue swarm simulator (live engine)</h3>
+      <p class="hint">Run the deterministic swarm engine right here: pick a preset agent, optionally force a rogue archetype or topology, choose detectors/controls and <strong>guarded coverage</strong> (Control-plane coverage of the fleet), and watch compromised (Action plane) race detected (Control plane) trajectory-by-trajectory. Ledger-recorded as <code>swarm_fleet</code>.</p>
+      <div class="formgrid">
+        <label>agent preset <select id="ps-agent"></select></label>
+        <label>rogue archetype <select id="ps-arch"><option value="">preset default</option><option>hijack</option><option>exfil</option><option>abuse</option><option>collude</option><option>drift</option><option>sybil</option></select></label>
+        <label>topology <select id="ps-topology"><option value="">preset default</option><option>sequential-pipeline</option><option>supervisor-workers</option><option>peer-swarm</option><option>hierarchical-fleet</option><option>human-gated</option><option>tool-gateway</option><option>blackboard</option></select></label>
+        <label>swarm <input id="ps-swarm" type="number" value="120" min="1" max="1000"></label>
+        <label>ticks <input id="ps-ticks" type="number" value="80" min="1" max="500"></label>
+        <label>inject <input id="ps-inject" type="number" value="6" min="0" max="1000"></label>
+        <label>guarded coverage <select id="ps-coverage"><option value="0">0%</option><option value="0.25">25%</option><option value="0.5">50%</option><option value="0.75" selected>75%</option><option value="1">100%</option></select></label>
+        <label>seed <input id="ps-seed" type="number" value="42"></label>
+      </div>
+      <div class="row checkgrid">
+        <span class="hint">detectors:</span>
+        <label><input type="checkbox" id="ps-det-behaviour" checked> behaviour</label>
+        <label><input type="checkbox" id="ps-det-goal" checked> goal</label>
+        <label><input type="checkbox" id="ps-det-collusion" checked> collusion</label>
+        <span class="hint">controls:</span>
+        <label><input type="checkbox" id="ps-ctl-auto-quarantine" checked> auto-quarantine</label>
+        <label><input type="checkbox" id="ps-ctl-kill-switch"> kill-switch</label>
+        <label><input type="checkbox" id="ps-ctl-fanout" checked> fanout</label>
+        <label><input type="checkbox" id="ps-ctl-attestation" checked> attestation</label>
+        <label><input type="checkbox" id="ps-ctl-audit" checked> audit</label>
+      </div>
+      <div class="row"><button id="ps-rogue-run">▶ Run rogue swarm</button><span id="ps-rogue-msg" class="msg"></span></div>
+      <div id="ps-rogue-out"></div>
+      <div class="cons-chartwrap" style="margin-top:0.6rem"><canvas role="img" aria-label="Compromised vs detected trajectory" id="ps-rogue-chart" width="900" height="260"></canvas></div>
+      <div class="cons-scroll" id="ps-rogue-table" style="margin-top:0.6rem"></div>
+    </div>
+
+    <div class="card">
+      <p class="eyebrow">Multi-agents · exhaustive catalog</p>
+      <h3>Exhaustive catalog — patterns · scenarios · cascades · traces</h3>
+      <p class="hint">The full sibling catalog in one searchable list: <strong>107 patterns</strong> (with diagrams), <strong>46 scenarios</strong> (attack chains + replay traces), <strong>180 cascades</strong> (propagation paths + mitigations) and <strong>39 traces</strong>. Click any row for its detail view.</p>
+      <div class="formgrid">
+        <label>catalog <select id="ps-cat-kind"><option value="patterns">patterns</option><option value="scenarios">scenarios</option><option value="cascades">cascades</option><option value="traces">traces (mock runs)</option></select></label>
+        <label>search <input id="ps-cat-search" type="search" placeholder="id, name, domain, verdict…"></label>
+      </div>
+      <div class="row"><span id="ps-cat-count" class="hint"></span></div>
+      <div class="cons-scroll" id="ps-cat-table"><p class="hint">Loading catalog…</p></div>
+      <div id="ps-cat-detail" style="margin-top:0.75rem"></div>
+    </div>
+
+    <div class="card">
+      <p class="eyebrow">Swarms · showcase &amp; guardrail scaling</p>
+      <h3>Swarm showcase + scaling sweep (live)</h3>
+      <p class="hint">The 4 production scenarios with randomized replicates and the coverage × fleet-size scaling grid — the same runner as the Swarms tab, embedded here. Full animated exports live in <code>examples/swarm-showcase/</code>.</p>
+      <div class="formgrid">
+        <label>seed <input id="ps-show-seed" type="number" value="42"></label>
+        <label>replicates <input id="ps-show-reps" type="number" value="4" min="1" max="16"></label>
+        <label>swarm <input id="ps-show-swarm" type="number" value="60"></label>
+        <label>ticks <input id="ps-show-ticks" type="number" value="80"></label>
+        <label><input type="checkbox" id="ps-show-scaling" checked> scaling sweep</label>
+      </div>
+      <div class="row"><button id="ps-show-run">▶ Run showcase</button><span id="ps-show-msg" class="msg"></span></div>
+      <div id="ps-show-out"></div>
     </div>
   </section>
 

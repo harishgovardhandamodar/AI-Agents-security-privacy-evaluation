@@ -1846,6 +1846,15 @@ async fn pattern_sims_traces_player_data() {
     let pid = pats["patterns"][0]["id"].as_str().unwrap();
     let p: serde_json::Value = c.get(format!("http://{addr}/api/patterns/{pid}")).send().await.unwrap().json().await.unwrap();
     assert_eq!(p["id"], pid);
+    // Exhaustive catalog explorer backing lists.
+    let cascs: serde_json::Value = c.get(format!("http://{addr}/api/cascades")).send().await.unwrap().json().await.unwrap();
+    assert!(cascs["cascades"].as_array().unwrap().len() >= 100, "exhaustive cascades: {}", cascs["cascades"].as_array().unwrap().len());
+    let cid = cascs["cascades"][0]["id"].as_str().unwrap();
+    let casc: serde_json::Value = c.get(format!("http://{addr}/api/cascades/{cid}")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(casc["id"], cid);
+    assert!(casc["summary"].is_string());
+    let scens: serde_json::Value = c.get(format!("http://{addr}/api/scenarios")).send().await.unwrap().json().await.unwrap();
+    assert!(scens["scenarios"].as_array().unwrap().len() >= 40);
 }
 
 #[tokio::test]

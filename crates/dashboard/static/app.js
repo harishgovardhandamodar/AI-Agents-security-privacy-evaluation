@@ -27,7 +27,7 @@ async function api(path, opts) {
    old deep links (#campaign, #a2a, …) still resolve by pane id. */
 const TAB_GROUPS = {
   agents: [["agents", "Agents"], ["model", "Model & backends"]],
-  simulate: [["simulate", "Simulate"], ["patternsims", "Pattern Sims"], ["planner", "Planner"], ["a2a", "A2A Paper Trading"]],
+  simulate: [["simulate", "Simulate"], ["patternsims", "Pattern Sims (Multi-Agents & Swarms)"], ["planner", "Planner"], ["a2a", "A2A Paper Trading"]],
   monitor: [["monitor", "Monitor & showcase"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
   ledger: [["ledger", "Experiment Ledger"], ["consumption", "Consumption"]],
   research: [["research", "Research"], ["design", "Design docs"]],
@@ -1157,6 +1157,8 @@ async function loadPatternSims() {
   $("ps-pattern").innerHTML = "<option value=''>— pick a pattern —</option>" +
     pats.map((x) => "<option value='" + esc(x.id) + "'>" + esc(x.name || x.id) + " [" + esc(x.cat || "") + "]</option>").join("");
   if ($("ps-trace").value) await psLoadTrace($("ps-trace").value);
+  psFillAgentSelect().catch(() => {});
+  loadCatalogExplorer().catch(() => {});
 }
 async function psLoadTrace(id) {
   psStop();
@@ -1281,6 +1283,290 @@ $("ps-pattern-studio").addEventListener("click", () => {
   }
   showPane("simulate");
   setTimeout(() => { const c = $("studio-create"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); }, 400);
+});
+
+/* ---------- pattern sims hub: rogue simulator + exhaustive catalog + showcase ---------- */
+let PS_LAST_TRAJ = null;
+async function psFillAgentSelect() {
+  const sel = $("ps-agent");
+  if (!sel || sel.options.length) return;
+  let list = AGENTS || [];
+  if (!list.length) {
+    try { const r = await api("/api/agents"); list = r.agents || r || []; } catch (e) { /* dropdown stays empty */ }
+  }
+  sel.innerHTML = list.map((a) => "<option value='" + esc(a.id) + "'>" + esc(a.id) + " — " + esc(a.name || "") + "</option>").join("");
+  const pref = list.find((a) => a.id === "guarded-fleet") || list[0];
+  if (pref) sel.value = pref.id;
+}
+function psDrawTrajectory(cv, traj) {
+  if (!cv || !traj || !traj.length) return;
+  regRedraw(cv, () => psDrawTrajectory(cv, PS_LAST_TRAJ));
+  const { ctx, w, h } = fitCanvas(cv);
+  ctx.clearRect(0, 0, w, h);
+  const maxT = Math.max(1, traj[traj.length - 1].tick);
+  const maxY = Math.max(4, ...traj.map((t) => t.compromised_total));
+  const padL = 44, padR = 12, padT = 22, padB = 24;
+  const X = (t) => padL + (t / maxT) * (w - padL - padR);
+  const Y = (v) => h - padB - (v / maxY) * (h - padT - padB);
+  ctx.font = "11px system-ui";
+  for (let g = 0; g <= 4; g++) {
+    const v = Math.round((maxY * g) / 4), py = Y(v);
+    ctx.strokeStyle = cssVar("--color-grid", "rgba(255,255,255,0.05)");
+    ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(w - padR, py); ctx.stroke();
+    ctx.fillStyle = C_DIM; ctx.textAlign = "right";
+    ctx.fillText(String(v), padL - 6, py + 4);
+  }
+  ctx.textAlign = "left";
+  const line = (key, color) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.beginPath();
+    traj.forEach((p, i) => { const px = X(p.tick), py = Y(p[key]); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    ctx.stroke(); ctx.lineWidth = 1;
+  };
+  line("compromised_total", cssVar("--color-accent", "#f0b03a"));
+  line("detected_so_far", cssVar("--color-success", "#3fb950"));
+  ctx.fillStyle = C_DIM;
+  ctx.fillText("amber = compromised (action plane)", padL, 14);
+  ctx.fillStyle = "#3fb950";
+  const lx = padL + ctx.measureText("amber = compromised (action plane)  ").width;
+  ctx.fillText("green = detected (control plane)", lx, 14);
+  ctx.textAlign = "center";
+  const step = Math.max(1, Math.round(maxT / 8));
+  ctx.fillStyle = C_DIM;
+  for (let t = 0; t <= maxT; t += step) ctx.fillText(String(t), X(t), h - 8);
+  ctx.textAlign = "left";
+}
+$("ps-rogue-run").addEventListener("click", async () => {
+  const msg = $("ps-rogue-msg");
+  const btn = $("ps-rogue-run");
+  msg.textContent = "running rogue swarm (deterministic engine)…";
+  btn.disabled = true;
+  try {
+    await psFillAgentSelect();
+    const base = (AGENTS || []).find((a) => a.id === $("ps-agent").value);
+    if (!base) throw new Error("no preset agent selected");
+    const spec = JSON.parse(JSON.stringify(base));
+    const arch = $("ps-arch").value;
+    if (arch) spec.watch_archetype = arch;
+    const topo = $("ps-topology").value;
+    if (topo) spec.topology = topo;
+    spec.detectors = ["behaviour", "goal", "collusion"].filter((d) => $("ps-det-" + d).checked);
+    const managed = ["auto-quarantine", "kill-switch", "fanout", "attestation", "audit"];
+    spec.controls = (spec.controls || []).filter((c) => !managed.includes(c))
+      .concat(managed.filter((c) => $("ps-ctl-" + c).checked));
+    const coverage = parseFloat($("ps-coverage").value);
+    const r = await api("/api/swarm/fleet", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        spec,
+        swarm: Math.round(num("ps-swarm", 120, 1, 1000)),
+        ticks: Math.round(num("ps-ticks", 80, 1, 500)),
+        inject: Math.round(num("ps-inject", 6, 0, 1000)),
+        seed: Math.round(num("ps-seed", 42, 0, 1e9)),
+        coverage,
+        batch_id: "pattern-sims",
+        label: "rogue-sim " + (arch || "preset") + " " + (topo || spec.topology) + " cov" + coverage,
+      }),
+    });
+    PS_LAST_TRAJ = r.trajectory || [];
+    const rate = r.detection_rate != null ? Math.round(r.detection_rate * 100) + "%" : "—";
+    $("ps-rogue-out").innerHTML = expChip(r, "rogue swarm ") +
+      "<div class='tk-tiles'>" +
+      consTile("Detection rate", rate, (r.detected || 0) + "/" + ((r.detected || 0) + (r.missed || 0)) + " initial rogues · coverage " + Math.round(coverage * 100) + "%") +
+      consTile("Peak compromised", r.peak_compromised, "blast realized (action plane)") +
+      consTile("MTTD median", r.median_time_to_detect != null ? r.median_time_to_detect + " ticks" : "n/a", "control-plane time-to-detect") +
+      consTile("Precision (modeled)", r.precision_estimate != null ? Number(r.precision_estimate).toFixed(2) : "n/a", "expected FP " + (r.expected_false_alarms != null ? Number(r.expected_false_alarms).toFixed(1) : "?")) +
+      consTile("Censored", r.censored_fraction != null ? Math.round(r.censored_fraction * 100) + "%" : "—", "never detected within horizon") +
+      "</div>";
+    psDrawTrajectory($("ps-rogue-chart"), PS_LAST_TRAJ);
+    $("ps-rogue-table").innerHTML = "<table class='cons-table'><thead><tr><th>archetype</th><th>plane</th><th>detected</th><th class='num'>detect tick</th><th>contained</th></tr></thead><tbody>" +
+      (r.rogues || []).map((x) =>
+        "<tr><td><code>" + esc(x.archetype) + "</code></td><td><span class='ps-plane pl-think'>Thinking threat</span></td>" +
+        "<td><span class='pill cons-status " + (x.detected ? "ok" : "down") + "'>" + (x.detected ? "caught" : "missed") + "</span></td>" +
+        "<td class='num'>" + (x.detect_tick != null ? x.detect_tick : "—") + "</td><td>" + (x.contained ? "yes" : "no") + "</td></tr>").join("") +
+      "</tbody></table>";
+    msg.textContent = "done — replayable from its ledger id";
+  } catch (e) {
+    msg.textContent = "rogue sim failed: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+/* ---------- exhaustive catalog explorer ---------- */
+let PS_CAT = { patterns: [], scenarios: [], cascades: [], traces: [] };
+async function loadCatalogExplorer() {
+  const [pats, scens, cascs] = await Promise.all([
+    api("/api/patterns").catch(() => ({ patterns: [] })),
+    api("/api/scenarios").catch(() => ({ scenarios: [] })),
+    api("/api/cascades").catch(() => ({ cascades: [] })),
+  ]);
+  PS_CAT.patterns = pats.patterns || [];
+  PS_CAT.scenarios = scens.scenarios || [];
+  PS_CAT.cascades = cascs.cascades || [];
+  PS_CAT.traces = PS_TRACES || [];
+  renderCatTable();
+}
+function psCatRows() {
+  const kind = $("ps-cat-kind").value;
+  const q = ($("ps-cat-search").value || "").toLowerCase();
+  const all = PS_CAT[kind] || [];
+  return all.filter((x) => !q || JSON.stringify(x).toLowerCase().includes(q));
+}
+function renderCatTable() {
+  const kind = $("ps-cat-kind").value;
+  const rows = psCatRows();
+  $("ps-cat-count").textContent = rows.length + " of " + (PS_CAT[kind] || []).length + " " + kind + " · click a row for detail";
+  let head = "", body = "";
+  if (kind === "patterns") {
+    head = "<th>id</th><th>name</th><th>category</th><th>domains</th><th class='num'>failures</th><th class='num'>protections</th><th>diagram</th>";
+    body = rows.map((x) => "<tr class='ps-cat-row' data-kind='patterns' data-id='" + esc(x.id) + "'><td><code>" + esc(x.id) + "</code></td><td>" + esc(x.name) + "</td><td>" + esc(x.cat) + "</td><td>" + esc((x.domains || []).join(", ")) + "</td><td class='num'>" + x.failures + "</td><td class='num'>" + x.protections + "</td><td>" + (x.has_diagram ? "✓" : "—") + "</td></tr>").join("");
+  } else if (kind === "scenarios") {
+    head = "<th>id</th><th>title</th><th>domain</th><th>severity</th><th>replay trace</th>";
+    body = rows.map((x) => "<tr class='ps-cat-row' data-kind='scenarios' data-id='" + esc(x.id) + "'><td><code>" + esc(x.id) + "</code></td><td>" + esc(x.title) + "</td><td>" + esc(x.domain) + "</td><td><span class='pill cons-status " + (x.severity === "critical" ? "down" : x.severity === "high" ? "degraded" : "unknown") + "'>" + esc(x.severity) + "</span></td><td><code>" + esc(x.trace_id || "—") + "</code></td></tr>").join("");
+  } else if (kind === "cascades") {
+    head = "<th>id</th><th>name</th><th>class</th><th>domain</th><th>blast</th><th>speed</th><th>impact</th>";
+    body = rows.map((x) => "<tr class='ps-cat-row' data-kind='cascades' data-id='" + esc(x.id) + "'><td><code>" + esc(x.id) + "</code></td><td>" + esc(x.name) + "</td><td>" + esc(x.cls) + "</td><td>" + esc(x.domain) + "</td><td>" + esc(x.blast_radius) + "</td><td>" + esc(x.speed) + "</td><td>" + esc(x.impact) + "</td></tr>").join("");
+  } else {
+    head = "<th>id</th><th>name</th><th>verdict</th><th>scenario</th><th class='num'>steps</th>";
+    body = rows.map((x) => "<tr class='ps-cat-row' data-kind='traces' data-id='" + esc(x.id) + "'><td><code>" + esc(x.id) + "</code></td><td>" + esc(x.name) + "</td><td><span class='pill cons-status " + (x.verdict === "blocked" ? "ok" : x.verdict === "allowed" ? "down" : "degraded") + "'>" + esc(x.verdict) + "</span></td><td><code>" + esc(x.scenario_id) + "</code></td><td class='num'>" + ((x.metrics || {}).steps || "—") + "</td></tr>").join("");
+  }
+  $("ps-cat-table").innerHTML = rows.length
+    ? "<table class='cons-table'><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table>"
+    : "<p class='hint'>No " + esc(kind) + " match this filter.</p>";
+}
+async function loadCatDetail(kind, id) {
+  const box = $("ps-cat-detail");
+  box.innerHTML = "<p class='hint'>loading " + esc(kind) + " <code>" + esc(id) + "</code>…</p>";
+  try {
+    if (kind === "patterns") {
+      const p = await api("/api/patterns/" + encodeURIComponent(id));
+      const fails = Array.isArray(p.failures) ? p.failures : [];
+      box.innerHTML = "<div class='card'><h3><code>" + esc(p.id) + "</code> — " + esc(p.name) + " <span class='hint'>[" + esc(p.cat) + "] · domains: " + esc((p.domains || []).join(", ")) + "</span></h3>" +
+        "<p>" + esc(p.summary || "") + "</p>" +
+        (p.how && p.how.length ? "<h4>How it works</h4><ol>" + p.how.map((h) => "<li>" + esc(h) + "</li>").join("") + "</ol>" : "") +
+        (fails.length ? "<h4>Failure modes</h4><ul>" + fails.map((f) => "<li><strong>" + esc(f.n || "?") + "</strong> <span class='hint'>(" + esc(f.sev || "?") + ")</span> — " + esc(f.d || "") + "</li>").join("") + "</ul>" : "") +
+        (p.protections && p.protections.length ? "<h4>Protections</h4><ul>" + p.protections.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>" : "") +
+        (p.diagram ? "<div class='markdown'>" + mdRender("```mermaid\n" + p.diagram + "\n```") + "</div>" : "") +
+        "<div class='row'><button class='mini' id='ps-cat-pattern-studio'>Create scenario from this pattern →</button></div></div>";
+      activateMermaid("#ps-cat-detail");
+      const b = $("ps-cat-pattern-studio");
+      if (b) b.onclick = () => {
+        const sel = $("ps-pattern");
+        sel.value = id;
+        sel.dispatchEvent(new Event("change"));
+        $("ps-pattern-studio").click();
+      };
+    } else if (kind === "scenarios") {
+      const sc = (PS_CAT.scenarios || []).find((x) => x.id === id);
+      if (!sc) { box.innerHTML = "<p class='hint'>scenario not in loaded list</p>"; return; }
+      box.innerHTML = "<div class='card'><h3><code>" + esc(sc.id) + "</code> — " + esc(sc.title) + " <span class='hint'>" + esc(sc.domain) + " · " + esc(sc.severity) + "</span></h3>" +
+        "<div class='cols'><div class='grow'><h4>Attack chain</h4><ol>" + (sc.attack_chain || []).map((s) => "<li>" + esc(s) + "</li>").join("") + "</ol></div>" +
+        "<div class='grow'><h4>Protections to test</h4><ul>" + (sc.protections || []).map((s) => "<li>" + esc(s) + "</li>").join("") + "</ul>" +
+        "<h4>Detection signals</h4><ul>" + (sc.detection || []).map((s) => "<li>" + esc(s) + "</li>").join("") + "</ul></div></div>" +
+        (sc.trace_id ? "<div class='row'><button class='mini' id='ps-cat-trace-open'>▶ Replay this scenario's mock trace (" + esc(sc.trace_id) + ")</button>" +
+          "<button class='mini' id='ps-cat-scen-engine'>Run in eval engine →</button></div>" : "") + "</div>";
+      const tb = $("ps-cat-trace-open");
+      if (tb) tb.onclick = async () => {
+        $("ps-search").value = ""; $("ps-verdict").value = "";
+        psFillSelect();
+        $("ps-trace").value = sc.trace_id;
+        await psLoadTrace(sc.trace_id);
+        $("ps-trace").scrollIntoView({ behavior: "smooth", block: "center" });
+      };
+      const eb = $("ps-cat-scen-engine");
+      if (eb) eb.onclick = () => {
+        if ([...$("sim-scenario").options].some((o) => o.value === sc.id)) {
+          $("sim-scenario").value = sc.id;
+          renderScenarioDetail();
+          showPane("simulate");
+          setTimeout(() => $("sim-run").click(), 350);
+        } else {
+          box.innerHTML += "<p class='hint'>scenario not in engine catalog list</p>";
+        }
+      };
+    } else if (kind === "cascades") {
+      const c = await api("/api/cascades/" + encodeURIComponent(id));
+      const mit = c.mitigations || {};
+      const li = (arr) => (arr || []).map((x) => "<li>" + esc(x) + "</li>").join("");
+      box.innerHTML = "<div class='card'><h3><code>" + esc(c.id) + "</code> — " + esc(c.name) + " <span class='hint'>" + esc(c.cls) + " · " + esc(c.domain) + " · blast " + esc(c.blast_radius) + " · impact " + esc(c.impact) + " · speed " + esc(c.speed) + "</span></h3>" +
+        "<p>" + esc(c.summary || "") + "</p>" +
+        "<p class='hint'><strong>Trigger:</strong> " + esc(c.trigger || "—") + "</p>" +
+        ((c.path || []).length ? "<h4>Propagation path</h4><ol>" + li(c.path) + "</ol>" : "") +
+        ((c.amplifiers || []).length ? "<h4>Amplifiers</h4><ul>" + li(c.amplifiers) + "</ul>" : "") +
+        "<div class='cols'><div class='grow'><h4>Prevent</h4><ul>" + li(mit.prevent) + "</ul><h4>Detect</h4><ul>" + li(mit.detect) + "</ul></div>" +
+        "<div class='grow'><h4>Contain</h4><ul>" + li(mit.contain) + "</ul><h4>Residual risk</h4><p class='hint'>" + esc(c.residual || "—") + "</p></div></div>" +
+        ((c.pattern_refs || []).length ? "<p class='hint'>patterns: " + c.pattern_refs.map((x) => "<code>" + esc(x) + "</code>").join(" ") + "</p>" : "") +
+        ((c.scenario_refs || []).length ? "<p class='hint'>scenarios: " + c.scenario_refs.map((x) => "<code>" + esc(x) + "</code>").join(" ") + "</p>" : "") +
+        "</div>";
+    } else if (kind === "traces") {
+      $("ps-search").value = ""; $("ps-verdict").value = "";
+      psFillSelect();
+      $("ps-trace").value = id;
+      await psLoadTrace(id);
+      $("ps-trace").scrollIntoView({ behavior: "smooth", block: "center" });
+      box.innerHTML = "<p class='hint'>trace <code>" + esc(id) + "</code> loaded in the player above.</p>";
+    }
+  } catch (e) {
+    box.innerHTML = "<p class='hint'>detail load failed: " + esc(e.message) + "</p>";
+  }
+}
+$("ps-cat-kind").addEventListener("change", renderCatTable);
+$("ps-cat-search").addEventListener("input", renderCatTable);
+$("ps-cat-table").addEventListener("click", (e) => {
+  const tr = e.target.closest(".ps-cat-row");
+  if (tr) loadCatDetail(tr.dataset.kind, tr.dataset.id);
+});
+
+/* ---------- embedded swarm showcase runner ---------- */
+$("ps-show-run").addEventListener("click", async () => {
+  const msg = $("ps-show-msg");
+  const btn = $("ps-show-run");
+  btn.disabled = true;
+  msg.textContent = "running showcase (randomized replicates + scaling sweep)…";
+  try {
+    const r = await api("/api/swarm/showcase", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      timeoutMs: 300000,
+      body: JSON.stringify({
+        seed: Math.round(num("ps-show-seed", 42, 0, 1e9)),
+        replicates: Math.round(num("ps-show-reps", 4, 1, 16)),
+        swarm: Math.round(num("ps-show-swarm", 60, 1, 1000)),
+        ticks: Math.round(num("ps-show-ticks", 80, 5, 500)),
+        scaling: $("ps-show-scaling").checked,
+        scaling_replicates: 4,
+      }),
+    });
+    const lab = r.lab || {};
+    const okN = ((lab.nodes || []).filter((n) => n.ok).length);
+    let html = expChip(r, "showcase ");
+    if (lab.nodes && lab.nodes.length) {
+      html += "<p class='hint'>lab: " + okN + "/" + lab.nodes.length + " nodes reachable (probed live) · " +
+        lab.nodes.map((n) => esc(n.node.split("·")[0].trim()) + " " + n.status).join(" · ") + "</p>";
+    }
+    html += "<div class='tk-tiles'>" + r.scenarios.map((sc) => {
+      const s = sc.summary || {};
+      return consTile(sc.title || sc.id, Math.round((s.detection_rate || 0) * 100) + "%",
+        "early≤10 " + Math.round((s.early10_rate || 0) * 100) + "% · MTTD " + (s.mttd_median != null ? s.mttd_median : "n/a") + " · peak " + (s.peak_median != null ? s.peak_median : "n/a"));
+    }).join("") + "</div>";
+    r.scenarios.forEach((sc, i) => {
+      if (sc.scaling) {
+        html += "<h4>" + esc(sc.title || sc.id) + " — guardrail scaling</h4><canvas role='img' aria-label='" + esc(sc.title || sc.id) + " scaling heatmap' id='ps-heat-" + i + "' width='900' height='280'></canvas><p class='hint'>" + esc(scalingStoryText(sc)) + "</p>";
+      }
+    });
+    html += "<div class='row'><button class='mini' id='ps-show-openfull'>Open full showcase in Swarms tab →</button></div>";
+    $("ps-show-out").innerHTML = html;
+    r.scenarios.forEach((sc, i) => {
+      if (sc.scaling) drawHeatmap($("ps-heat-" + i), sc);
+    });
+    $("ps-show-openfull").onclick = () => showPane("monitor");
+    msg.textContent = "done — animated charts + GIF/WebM exports in the Swarms tab and examples/swarm-showcase/";
+  } catch (e) {
+    msg.textContent = "showcase failed: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 $("sim-run").onclick = async () => {

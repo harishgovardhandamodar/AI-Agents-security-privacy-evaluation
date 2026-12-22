@@ -246,6 +246,19 @@
 
   <section id="tab-patternsims" class="tab">
     <div class="card">
+      <p class="eyebrow">Multi-agents · swarm architecture diagrams</p>
+      <h3>Swarm architecture diagrams (Pattern-Sims style)</h3>
+      <p class="hint">How messages — and rogues — actually flow in each topology. The Control plane (policy gate, detectors, audit) is drawn where it sits per topology: a rogue spreads along the solid edges; dashed edges are observation. Click any diagram for the full-screen zoom view. The rogue simulator below runs the selected topology's dynamics live.</p>
+      <div class="formgrid">
+        <label>topology <select id="ps-diagram-topology"><option value="peer-swarm">peer-swarm</option><option value="supervisor-workers">supervisor-workers</option><option value="sequential-pipeline">sequential-pipeline</option><option value="hierarchical-fleet">hierarchical-fleet</option><option value="human-gated">human-gated</option><option value="tool-gateway">tool-gateway</option><option value="blackboard">blackboard</option><option value="single-agent">single-agent</option></select></label>
+      </div>
+      <div id="ps-swarm-diagramwrap"><p class="hint">Loading topology diagram…</p></div>
+      <div id="ps-swarm-diagram-explain" class="hint" style="margin-top:0.5rem"></div>
+      <h3 style="margin-top:1rem">Rogue lifecycle by plane</h3>
+      <div id="ps-lifecycle-diagramwrap"><p class="hint">Loading lifecycle diagram…</p></div>
+    </div>
+
+    <div class="card">
       <p class="eyebrow">Multi-agents · rogue swarm simulation</p>
       <h3>Rogue swarm simulator (live engine)</h3>
       <p class="hint">Run the deterministic swarm engine right here: pick a preset agent, optionally force a rogue archetype or topology, choose detectors/controls and <strong>guarded coverage</strong> (Control-plane coverage of the fleet), and watch compromised (Action plane) race detected (Control plane) trajectory-by-trajectory. Ledger-recorded as <code>swarm_fleet</code>.</p>

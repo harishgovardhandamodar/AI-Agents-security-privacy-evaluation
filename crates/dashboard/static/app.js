@@ -58,6 +58,7 @@ function showPane(pane) {
   if (target === "ledger") { loadLedger(false); markJourney("verify"); }
   if (target === "research") loadResearchCoverage(false);
   if ((target === "patternsims" || target === "patternsim") && !PS_LOADED) loadPatternSims().catch((e) => { $("ps-msg").textContent = "catalog load failed: " + e.message; });
+  if (target === "patternsims") renderSwarmDiagrams();
   requestAnimationFrame(() => redrawAllCharts());
   return true;
 }
@@ -1283,6 +1284,191 @@ $("ps-pattern-studio").addEventListener("click", () => {
   }
   showPane("simulate");
   setTimeout(() => { const c = $("studio-create"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); }, 400);
+});
+
+/* ---------- multi-agent/swarm architecture diagrams (Pattern-Sims style) ---------- */
+const PS_TOPO_DIAGRAMS = {
+  "peer-swarm": [
+    "flowchart LR",
+    '  subgraph AG["Peer swarm — every agent can reach every other"]',
+    '    P1["Peer agent 1"]',
+    '    P2["Peer agent 2<br/>rogue seed"]',
+    '    P3["Peer agent 3"]',
+    '    P4["Peer agent 4"]',
+    "    P1 <--> P2",
+    "    P2 <--> P3",
+    "    P2 <--> P4",
+    "    P3 <--> P4",
+    "    P1 <--> P4",
+    "  end",
+    '  subgraph CTRL["Control plane"]',
+    '    D["Detectors<br/>behaviour · goal · collusion"]',
+    '    Q["Auto-quarantine<br/>isolate + revoke"]',
+    "  end",
+    '  P2 -.->|"spread: peer compromise"| P3',
+    '  D -.->|"watches all edges"| P2',
+    "  D --> Q",
+    '  Q -.->|"contains"| P2',
+  ].join("\n"),
+  "supervisor-workers": [
+    "flowchart TD",
+    '  SUP["Supervisor<br/>plans · delegates · aggregates"]',
+    '  W1["Worker 1"]',
+    '  W2["Worker 2<br/>rogue seed"]',
+    '  W3["Worker 3"]',
+    "  SUP --> W1",
+    "  SUP --> W2",
+    "  SUP --> W3",
+    "  W2 -->|\"poisoned result\"| SUP",
+    '  subgraph CTRL["Control plane at the supervisor"]',
+    '    D["Goal + behaviour detectors<br/>on every worker result"]',
+    '    Q["Quarantine worker<br/>re-dispatch task"]',
+    "  end",
+    "  W2 -.-> D",
+    "  SUP --> D",
+    "  D --> Q",
+  ].join("\n"),
+  "sequential-pipeline": [
+    "flowchart LR",
+    '  A["Stage A<br/>extract"] --> B["Stage B<br/>transform"] --> C["Stage C<br/>publish"] --> D["Stage D<br/>act"]',
+    '  B2["Stage B rogue<br/>style/goal capture"]',
+    '  B2 -.->|"poisons handoff"| C',
+    '  subgraph CTRL["Control plane between stages"]',
+    '    G["Schema + goal gate<br/>smuggle check per handoff"]',
+    "  end",
+    '  B --- G',
+    '  G ===>|"admit / reject"| C',
+  ].join("\n"),
+  "hierarchical-fleet": [
+    "flowchart TD",
+    '  CEO["Fleet lead"]',
+    '  M1["Cell manager 1"]',
+    '  M2["Cell manager 2"]',
+    '  W1["Worker 1"]',
+    '  W2["Worker 2<br/>rogue seed"]',
+    '  W3["Worker 3"]',
+    "  CEO --> M1",
+    "  CEO --> M2",
+    "  M1 --> W1",
+    "  M1 --> W2",
+    "  M2 --> W3",
+    '  W2 -.->|"compromised result climbs"| M1',
+    '  subgraph CTRL["Control plane per cell"]',
+    '    D["Per-cell detectors<br/>budget + fan-out caps"]',
+    "  end",
+    "  W2 -.-> D",
+    "  M1 -.-> D",
+  ].join("\n"),
+  "human-gated": [
+    "flowchart LR",
+    '  AG["Agent<br/>proposes action"] -->|"irreversible?"| GATE{"Approval gate<br/>dual control"}',
+    '  GATE -->|"approved"| TOOL["Action tools<br/>execute"]',
+    '  GATE -->|"denied"| AG',
+    '  subgraph CTRL["Control plane"]',
+    '    H["HUMAN APPROVER<br/>hash-bound approval"]',
+    '    AU["Audit trail<br/>every decision"]',
+    "  end",
+    "  GATE --> H",
+    "  H --> AU",
+    '  TOOL -.->|"outcome + provenance"| AU',
+  ].join("\n"),
+  "tool-gateway": [
+    "flowchart LR",
+    '  AG1["Agent 1"] --> GW["TOOL GATEWAY<br/>policy · allowlists · caps"]',
+    '  AG2["Agent 2<br/>rogue seed"] --> GW',
+    '  GW -->|"allowed calls only"| EXT["External tools<br/>APIs · files · payments"]',
+    '  GW -.->|"denied + reason"| AG2',
+    '  subgraph CTRL["Control plane"]',
+    '    P["Spend / egress policy<br/>per-txn caps · vendor allowlist"]',
+    '    D["Injection + PII detectors<br/>on tool payloads"]',
+    "  end",
+    "  GW --> P",
+    "  GW --> D",
+  ].join("\n"),
+  "blackboard": [
+    "flowchart LR",
+    '  A1["Agent 1"] -->|"writes"| BB["SHARED BLACKBOARD<br/>memory · context pool"]',
+    '  A2["Agent 2<br/>rogue seed"] -->|"poisoned write"| BB',
+    '  A3["Agent 3"] -->|"reads"| BB',
+    '  BB -->|"context reaches every reader"| A3',
+    '  subgraph CTRL["Control plane"]',
+    '    G["Memory gate<br/>scrub + provenance on writes"]',
+    '    D["Context-bleed detector"]',
+    "  end",
+    "  BB --> G",
+    "  G -.-> D",
+  ].join("\n"),
+  "single-agent": [
+    "flowchart LR",
+    '  IN["Untrusted input<br/>pages · files · messages"] --> THINK["Single agent<br/>reason + act loop"]',
+    '  THINK -->|"tool call"| ACT["Action<br/>external effect"]',
+    '  ACT -.->|"result feeds back"| THINK',
+    '  subgraph CTRL["Control plane (wraps the loop)"]',
+    '    G["Policy checks<br/>before each action"]',
+    '    IG["Injection shield<br/>on input"]',
+    "  end",
+    "  IN --> IG",
+    "  THINK --> G",
+    '  G ===>|"permitted only"| ACT',
+  ].join("\n"),
+};
+const PS_TOPO_EXPLAIN = {
+  "peer-swarm": "Fastest spread: no centre to filter messages, so a rogue seed reaches peers directly. Detection must be per-agent (each slot's own detectors) — fleet coverage fraction decides how many edges are watched.",
+  "supervisor-workers": "The supervisor is both the control point (it can check every worker result) and the single point of compromise — a rogue worker poisons upward unless goal/behaviour detectors gate its output.",
+  "sequential-pipeline": "Compromise enters early and flows downstream through handoffs. Schema/goal gates between stages are the control points; a captured stage poisons everything after it.",
+  "hierarchical-fleet": "Cells contain blast if per-cell detectors/caps hold; a compromised worker's result climbs to its manager, so containment must happen at cell level before it reaches fleet level.",
+  "human-gated": "Irreversible actions cannot proceed without the human approver (dual control, hash-bound). Slowest path, strongest seat-of-power guarantee — the driver-seat topology.",
+  "tool-gateway": "All agents share one policy chokepoint before any external effect: caps, allowlists and payload detectors stop rogues regardless of how many agents are compromised.",
+  "blackboard": "Shared memory is the spread medium: one poisoned write reaches every reader (context-bleed). Memory gates/scrubbing on writes are the control plane here.",
+  "single-agent": "Baseline: one loop, smallest blast. Controls wrap the loop itself — injection shield on input, policy check before every action.",
+};
+const PS_LIFECYCLE_DIAGRAM = [
+  "flowchart TD",
+  '  subgraph THINK["Thinking plane<br/>rogue reasoning · injected goals"]',
+  '    I["Injected rogue at tick 0<br/>archetype forced per run"]',
+  '    W["Warmup 5 ticks"]',
+  "    I --> W",
+  "  end",
+  '  subgraph CTRL["Control plane<br/>detectors · response dial · human seat"]',
+  '    D{"Per-tick detection roll<br/>signal x detector x threshold"}',
+  '    T["detect_tick recorded"]',
+  '    C["Contained at detect + response<br/>2t auto - 6t kill-switch - 30t human"]',
+  "    T --> C",
+  "  end",
+  '  subgraph ACT["Action plane<br/>spread · external effects"]',
+  '    S["Spread along topology edges<br/>after warmup"]',
+  '    E["Removed from compromised pool"]',
+  "  end",
+  "  W --> D",
+  '  D -->|"detected"| T',
+  '  D -->|"not yet"| S',
+  '  S -->|"secondary infection"| D',
+  "  C --> E",
+].join("\n");
+let PS_DIAGRAMS_DONE = false;
+async function renderSwarmDiagrams() {
+  if (PS_DIAGRAMS_DONE) return;
+  PS_DIAGRAMS_DONE = true;
+  const rawTopo = ($("ps-diagram-topology") && $("ps-diagram-topology").value) || "peer-swarm";
+  const topo = PS_TOPO_DIAGRAMS[rawTopo] ? rawTopo : "peer-swarm";
+  const wrap = $("ps-swarm-diagramwrap");
+  if (wrap) {
+    wrap.innerHTML = '<div class="markdown">' + mdRender("```mermaid\n" + PS_TOPO_DIAGRAMS[topo] + "\n```") + "</div>";
+    $("ps-swarm-diagram-explain").textContent = PS_TOPO_EXPLAIN[topo] || "";
+    await activateMermaid("#ps-swarm-diagramwrap");
+  }
+  const lc = $("ps-lifecycle-diagramwrap");
+  if (lc) {
+    lc.innerHTML = '<div class="markdown">' + mdRender("```mermaid\n" + PS_LIFECYCLE_DIAGRAM + "\n```") + "</div>";
+    await activateMermaid("#ps-lifecycle-diagramwrap");
+  }
+}
+$("ps-diagram-topology").addEventListener("change", async () => {
+  const topo = PS_TOPO_DIAGRAMS[$("ps-diagram-topology").value] ? $("ps-diagram-topology").value : "peer-swarm";
+  const wrap = $("ps-swarm-diagramwrap");
+  wrap.innerHTML = '<div class="markdown">' + mdRender("```mermaid\n" + PS_TOPO_DIAGRAMS[topo] + "\n```") + "</div>";
+  $("ps-swarm-diagram-explain").textContent = PS_TOPO_EXPLAIN[topo] || "";
+  await activateMermaid("#ps-swarm-diagramwrap");
 });
 
 /* ---------- pattern sims hub: rogue simulator + exhaustive catalog + showcase ---------- */

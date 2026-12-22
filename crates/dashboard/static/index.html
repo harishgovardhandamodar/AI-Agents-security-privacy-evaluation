@@ -166,6 +166,55 @@
     </div>
   </section>
 
+  <!-- PATTERN SIMS: sibling catalog mock-run player + engine bridges -->
+  <section id="tab-patternsims" class="tab">
+    <div class="card">
+      <p class="eyebrow">Simulate · pattern catalog (AI-Agents-Patterns parity)</p>
+      <h2>Pattern simulations — mock-run player</h2>
+      <p class="hint">The sibling catalog's Live View, in the eval dashboard: <strong>39 mock execution traces</strong> (blocked/degraded/allowed) with control-flow diagrams, typed steps and event streams. Replay a catalog mock run here, then run the <em>same scenario id</em> in the deterministic engine (Simulate) and compare design-time intent vs measured verdict. Catalog mock runs are design-time replays — labelled as such, never presented as engine results.</p>
+      <div class="formgrid">
+        <label>trace <select id="ps-trace"><option value="">loading catalog traces…</option></select></label>
+        <label>filter text <input id="ps-search" type="search" placeholder="name, scenario, summary…"></label>
+        <label>verdict <select id="ps-verdict"><option value="">all</option><option>blocked</option><option>degraded</option><option>allowed</option></select></label>
+        <label>speed <select id="ps-speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+      </div>
+      <div class="row">
+        <button id="ps-play">▶ Play</button>
+        <button id="ps-prev" class="mini">← Back</button>
+        <button id="ps-next" class="mini">Step →</button>
+        <button id="ps-reset" class="mini">Reset</button>
+        <span id="ps-count" class="hint"></span>
+        <span id="ps-msg" class="msg"></span>
+      </div>
+      <div class="ps-progress"><div id="ps-bar"></div></div>
+      <div id="ps-meta"><p class="hint">Pick a trace to load its diagram, steps and events.</p></div>
+      <div class="cols">
+        <div class="grow" id="ps-diagramwrap"><p class="hint">Control-flow diagram appears here.</p></div>
+        <div class="grow">
+          <h3>Steps</h3>
+          <div id="ps-steps"><p class="hint">No trace loaded.</p></div>
+          <h3>Event log</h3>
+          <div id="ps-events" class="ps-events"><p class="hint">—</p></div>
+        </div>
+      </div>
+      <div id="ps-detail"></div>
+      <div class="row">
+        <button id="ps-run-engine" disabled>Run this scenario in the eval engine →</button>
+        <span class="hint">same scenario id, deterministic engine (ledger-recorded)</span>
+      </div>
+    </div>
+    <div class="card">
+      <p class="eyebrow">Simulate · pattern → scenario bridge</p>
+      <h3>Design a sim from a catalog pattern</h3>
+      <p class="hint">Pick any of the 107 catalog patterns, read its failure modes and protections, then hand it to the Scenario Studio (below in Simulate) to create a runnable evaluation scenario.</p>
+      <div class="formgrid">
+        <label>pattern <select id="ps-pattern"><option value="">loading patterns…</option></select></label>
+      </div>
+      <div id="ps-pattern-detail"><p class="hint">No pattern selected.</p></div>
+      <div class="row"><button id="ps-pattern-studio" disabled>Create scenario from this pattern →</button></div>
+    </div>
+  </section>
+
   <!-- A2A PAPER TRADING -->
   <section id="tab-a2a" class="tab">
     <div class="card">

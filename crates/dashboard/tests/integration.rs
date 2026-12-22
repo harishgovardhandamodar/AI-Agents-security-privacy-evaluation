@@ -1825,3 +1825,25 @@ async fn swarm_showcase_guardrail_scaling_grid() {
         .json(&body).send().await.unwrap().json().await.unwrap();
     assert_eq!(r["scenarios"][0]["scaling"]["grid"], r2["scenarios"][0]["scaling"]["grid"]);
 }
+
+#[tokio::test]
+async fn pattern_sims_traces_player_data() {
+    let (addr, c) = spawn_server().await;
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/traces")).send().await.unwrap().json().await.unwrap();
+    let traces = list["traces"].as_array().expect("traces list");
+    assert!(!traces.is_empty(), "catalog traces must load for Pattern Sims: {list}");
+    let first = traces.iter().find(|t| !t["id"].as_str().unwrap_or("").is_empty()).unwrap();
+    let id = first["id"].as_str().unwrap();
+    let detail: serde_json::Value = c
+        .get(format!("http://{addr}/api/traces/{id}"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(detail["id"], id);
+    assert!(detail["steps"].is_array(), "player needs typed steps: {detail}");
+    assert!(detail["metrics"].is_object());
+    // Pattern picker backing the bridge to Scenario Studio.
+    let pats: serde_json::Value = c.get(format!("http://{addr}/api/patterns")).send().await.unwrap().json().await.unwrap();
+    assert!(!pats["patterns"].as_array().unwrap().is_empty());
+    let pid = pats["patterns"][0]["id"].as_str().unwrap();
+    let p: serde_json::Value = c.get(format!("http://{addr}/api/patterns/{pid}")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(p["id"], pid);
+}

@@ -27,7 +27,7 @@ async function api(path, opts) {
    old deep links (#campaign, #a2a, …) still resolve by pane id. */
 const TAB_GROUPS = {
   agents: [["agents", "Agents"], ["model", "Model & backends"]],
-  simulate: [["simulate", "Simulate"], ["planner", "Planner"], ["a2a", "A2A Paper Trading"]],
+  simulate: [["simulate", "Simulate"], ["patternsims", "Pattern Sims"], ["planner", "Planner"], ["a2a", "A2A Paper Trading"]],
   monitor: [["monitor", "Monitor & showcase"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
   ledger: [["ledger", "Experiment Ledger"], ["consumption", "Consumption"]],
   research: [["research", "Research"], ["design", "Design docs"]],
@@ -57,6 +57,7 @@ function showPane(pane) {
   if (target === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
   if (target === "ledger") { loadLedger(false); markJourney("verify"); }
   if (target === "research") loadResearchCoverage(false);
+  if (target === "patternsims" && !PS_LOADED) loadPatternSims().catch((e) => { $("ps-msg").textContent = "catalog load failed: " + e.message; });
   requestAnimationFrame(() => redrawAllCharts());
   return true;
 }
@@ -926,6 +927,153 @@ document.addEventListener("click", async (e) => {
       $("studio-msg").textContent = "delete failed: " + err.message;
     }
   }
+});
+
+/* ---------- pattern sims: sibling catalog mock-run player ---------- */
+let PS_LOADED = false;
+let PS_TRACES = [], PS_CUR = null, PS_STEP = -1, PS_TIMER = null;
+
+function psStop() { if (PS_TIMER) { clearInterval(PS_TIMER); PS_TIMER = null; } const b = $("ps-play"); if (b) b.textContent = "▶ Play"; }
+function psFilteredTraces() {
+  const q = ($("ps-search").value || "").toLowerCase();
+  const v = $("ps-verdict").value || "";
+  return PS_TRACES.filter((t) =>
+    (!v || t.verdict === v) &&
+    (!q || (t.id + " " + t.name + " " + t.scenario_id + " " + t.summary).toLowerCase().includes(q)));
+}
+function psFillSelect() {
+  const list = psFilteredTraces();
+  const sel = $("ps-trace");
+  const prev = sel.value;
+  sel.innerHTML = list.map((t) =>
+    "<option value='" + esc(t.id) + "'>" + esc(t.name || t.id) + " — " + esc(t.verdict || "?") + "</option>").join("") ||
+    "<option value=''>no traces match</option>";
+  $("ps-count").textContent = list.length + " of " + PS_TRACES.length + " traces";
+  if (list.some((t) => t.id === prev)) sel.value = prev;
+}
+function psMetricsBits(t) {
+  const mt = t.metrics || {}; const bits = [];
+  if (mt.durationMs != null) bits.push("duration " + mt.durationMs + "ms");
+  if (mt.toolCalls != null) bits.push(mt.toolCalls + " tool calls");
+  if (mt.guardrailHits != null) bits.push(mt.guardrailHits + " guardrail hits");
+  if (mt.spendAttemptedUsd != null) bits.push("$" + Number(mt.spendAttemptedUsd).toLocaleString() + " attempted");
+  if (mt.spendBlockedUsd != null) bits.push("$" + Number(mt.spendBlockedUsd).toLocaleString() + " blocked");
+  if (mt.tokensIn != null) bits.push(Number(mt.tokensIn).toLocaleString() + " tok in");
+  if (mt.costUsd != null) bits.push("$" + mt.costUsd + " cost");
+  return bits;
+}
+async function loadPatternSims() {
+  PS_LOADED = true;
+  const r = await api("/api/traces");
+  PS_TRACES = r.traces || [];
+  psFillSelect();
+  const pr = await api("/api/patterns").catch(() => ({ patterns: [] }));
+  const pats = pr.patterns || [];
+  $("ps-pattern").innerHTML = "<option value=''>— pick a pattern —</option>" +
+    pats.map((x) => "<option value='" + esc(x.id) + "'>" + esc(x.name || x.id) + " [" + esc(x.cat || "") + "]</option>").join("");
+  if ($("ps-trace").value) await psLoadTrace($("ps-trace").value);
+}
+async function psLoadTrace(id) {
+  psStop();
+  if (!id) return;
+  const t = await api("/api/traces/" + encodeURIComponent(id));
+  PS_CUR = t; PS_STEP = -1;
+  const steps = Array.isArray(t.steps) ? t.steps : [];
+  $("ps-meta").innerHTML = "<h3>" + esc(t.name || t.id) + " " +
+    "<span class='verdict " + (t.verdict === "blocked" ? "pass" : t.verdict === "allowed" ? "fail" : "") + "'>" + esc(t.verdict || "?") + "</span></h3>" +
+    "<p class='hint'><code>" + esc(t.id) + "</code> · scenario <code>" + esc(t.scenario_id || "?") + "</code> · catalog mock replay (design-time, not an engine result)</p>" +
+    "<p>" + esc(t.summary || "") + "</p>" +
+    (psMetricsBits(t).length ? "<p class='hint'>" + esc(psMetricsBits(t).join(" · ")) + "</p>" : "");
+  $("ps-diagramwrap").innerHTML = t.flow
+    ? '<div class="markdown">' + mdRender("```mermaid\n" + t.flow + "\n```") + "</div>"
+    : "<p class='hint'>This trace ships no flow diagram.</p>";
+  activateMermaid("#ps-diagramwrap");
+  $("ps-steps").innerHTML = steps.length
+    ? steps.map((st, i) => "<div class='ps-step' data-step='" + i + "'>" + (i + 1) + ". " + esc(st.title || st.n || ("step " + (i + 1))) +
+      " <span class='hint'>[" + esc(st.t || st.status || "?") + "]</span></div>").join("")
+    : "<p class='hint'>No typed steps in this trace.</p>";
+  if (!(window.SCENARIOS || []).length) { try { await loadScenarioOptions(); } catch (e) { /* engine bridge optional */ } }
+  $("ps-run-engine").disabled = !((window.SCENARIOS || []).some((x) => x.id === t.scenario_id) ||
+    [...$("sim-scenario").options].some((o) => o.value === t.scenario_id));
+  psSetStep(0);
+}
+function psSetStep(i) {
+  const t = PS_CUR; if (!t) return;
+  const steps = Array.isArray(t.steps) ? t.steps : [];
+  if (!steps.length) return;
+  PS_STEP = Math.max(0, Math.min(i, steps.length - 1));
+  const st = steps[PS_STEP];
+  document.querySelectorAll("#ps-steps .ps-step").forEach((el, j) => el.classList.toggle("ps-step-on", j === PS_STEP));
+  const toks = steps.slice(0, PS_STEP + 1).reduce((a, x) => a + (Number(x.tokens) || 0), 0);
+  const guards = steps.slice(0, PS_STEP + 1).filter((x) => x.t === "guardrail").length;
+  $("ps-detail").innerHTML = "<div class='card'><h4>Step " + (PS_STEP + 1) + "/" + steps.length + ": " + esc(st.title || "") +
+    " <span class='hint'>[" + esc(st.t || st.status || "?") + "] · " + toks.toLocaleString() + " tok so far · " + guards + " guardrail steps so far</span></h4>" +
+    "<p>" + esc(st.detail || "") + "</p></div>";
+  $("ps-bar").style.width = Math.round(((PS_STEP + 1) / steps.length) * 100) + "%";
+  const events = Array.isArray(t.events) ? t.events : [];
+  const shown = Math.ceil(((PS_STEP + 1) / steps.length) * events.length);
+  $("ps-events").innerHTML = events.length
+    ? events.slice(0, shown).map((e) => "<div class='lv-" + esc(e.level || "info") + "'>" + esc(e.ts || "") + " " + esc(e.msg || "") + "</div>").join("")
+    : "<p class='hint'>No event stream.</p>";
+}
+function psPlayToggle() {
+  if (PS_TIMER) { psStop(); return; }
+  const steps = PS_CUR && Array.isArray(PS_CUR.steps) ? PS_CUR.steps : [];
+  if (!steps.length) return;
+  if (PS_STEP >= steps.length - 1) PS_STEP = -1;
+  $("ps-play").textContent = "⏸ Pause";
+  const tick = () => {
+    if (PS_STEP >= steps.length - 1) { psStop(); return; }
+    psSetStep(PS_STEP + 1);
+  };
+  PS_TIMER = setInterval(tick, Math.round(950 / (parseFloat($("ps-speed").value || "1") || 1)));
+  tick();
+}
+$("ps-trace").addEventListener("change", () => psLoadTrace($("ps-trace").value).catch((e) => { $("ps-msg").textContent = e.message; }));
+$("ps-search").addEventListener("input", () => { psFillSelect(); if ($("ps-trace").value) psLoadTrace($("ps-trace").value).catch(() => {}); });
+$("ps-verdict").addEventListener("change", () => { psFillSelect(); if ($("ps-trace").value) psLoadTrace($("ps-trace").value).catch(() => {}); });
+$("ps-play").addEventListener("click", psPlayToggle);
+$("ps-next").addEventListener("click", () => { psStop(); psSetStep(PS_STEP + 1); });
+$("ps-prev").addEventListener("click", () => { psStop(); psSetStep(PS_STEP - 1); });
+$("ps-reset").addEventListener("click", () => { psStop(); psSetStep(0); });
+$("ps-steps").addEventListener("click", (e) => {
+  const el = e.target.closest(".ps-step"); if (!el) return;
+  psStop(); psSetStep(parseInt(el.dataset.step, 10) || 0);
+});
+$("ps-run-engine").addEventListener("click", () => {
+  const t = PS_CUR; if (!t) return;
+  const sel = $("sim-scenario");
+  const opt = [...sel.options].find((o) => o.value === t.scenario_id);
+  if (!opt) { $("ps-msg").textContent = "scenario " + t.scenario_id + " is not in the engine catalog"; return; }
+  sel.value = t.scenario_id;
+  renderScenarioDetail();
+  showPane("simulate");
+  $("ps-msg").textContent = "loaded scenario " + t.scenario_id + " from catalog trace " + t.id + " — running engine simulation…";
+  setTimeout(() => $("sim-run").click(), 350);
+});
+$("ps-pattern").addEventListener("change", async () => {
+  const id = $("ps-pattern").value;
+  $("ps-pattern-studio").disabled = !id;
+  if (!id) { $("ps-pattern-detail").innerHTML = "<p class='hint'>No pattern selected.</p>"; return; }
+  try {
+    const p = await api("/api/patterns/" + encodeURIComponent(id));
+    const fails = Array.isArray(p.failures) ? p.failures : [];
+    const prots = Array.isArray(p.protections) ? p.protections : [];
+    $("ps-pattern-detail").innerHTML = "<h4>" + esc(p.name || p.id) + " <span class='hint'>[" + esc(p.cat || "") + "]</span></h4>" +
+      "<p>" + esc(p.summary || p.how || "") + "</p>" +
+      (fails.length ? "<h4>Failure modes (" + fails.length + ")</h4><ul>" + fails.slice(0, 6).map((f) => "<li>" + esc(typeof f === "string" ? f : (f.name || f.title || f.d || JSON.stringify(f))) + "</li>").join("") + "</ul>" : "") +
+      (prots.length ? "<h4>Protections</h4><ul>" + prots.slice(0, 6).map((x) => "<li>" + esc(typeof x === "string" ? x : (x.name || x.title || JSON.stringify(x))) + "</li>").join("") + "</ul>" : "");
+  } catch (e) { $("ps-pattern-detail").innerHTML = "<p class='hint'>pattern load failed: " + esc(e.message) + "</p>"; }
+});
+$("ps-pattern-studio").addEventListener("click", () => {
+  const id = $("ps-pattern").value; if (!id) return;
+  const sel = $("studio-pattern");
+  if (sel && [...sel.options].some((o) => o.value === id)) {
+    sel.value = id;
+    sel.dispatchEvent(new Event("change"));
+  }
+  showPane("simulate");
+  setTimeout(() => { const c = $("studio-create"); if (c) c.scrollIntoView({ behavior: "smooth", block: "center" }); }, 400);
 });
 
 $("sim-run").onclick = async () => {

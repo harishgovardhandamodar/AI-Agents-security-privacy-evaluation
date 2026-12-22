@@ -149,23 +149,6 @@ body { font-family: system-ui, -apple-system, sans-serif; background: var(--colo
 .ps-progress { height: 8px; background: var(--color-surface-hover); border-radius: 4px; margin: 8px 0 12px; overflow: hidden; }
 .ps-progress > div { height: 100%; width: 0%; background: var(--color-accent); transition: width .2s; }
 .ps-cat-row { cursor: pointer; }
-/* Pattern Sims: wider boxes so content runs shorter (less wrapping) */
-#tab-patternsims .cols { align-items: flex-start; }
-#tab-patternsims #ps-diagramwrap { flex: 1 1 540px; min-width: min(540px, 100%); }
-#tab-patternsims .cols > .grow { flex: 1.35 1 460px; }
-#tab-patternsims #ps-diagramwrap { max-height: 680px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: 10px; padding: 10px; box-sizing: border-box; }
-#tab-patternsims #ps-diagramwrap .mermaid svg { display: block; margin-inline: auto; }
-#tab-patternsims #ps-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(245px, 1fr)); gap: 6px; }
-#tab-patternsims #ps-steps .ps-step { margin: 0; }
-#tab-patternsims .ps-step .ps-plane { font-size: 0.62rem; padding: 0.02rem 0.45rem; margin-left: 0.3rem; }
-#tab-patternsims .formgrid label { flex: 1 1 230px; }
-#tab-patternsims .formgrid input, #tab-patternsims .formgrid select { width: 100%; box-sizing: border-box; }
-#tab-patternsims #ps-cat-table td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 340px; }
-#tab-patternsims #ps-cat-table td:first-child { max-width: 230px; }
-@media (max-width: 1100px) {
-  #tab-patternsims #ps-steps { grid-template-columns: 1fr; }
-  #tab-patternsims #ps-diagramwrap { flex-basis: 100%; }
-}
 .ps-step { border: 1px solid var(--color-border); border-radius: 8px; padding: 6px 10px; margin: 4px 0; cursor: pointer; font-size: 0.88rem; }
 .ps-step:hover { background: var(--color-surface-hover); }
 .ps-plane { display: inline-block; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; border: 1px solid var(--color-border); border-radius: 999px; padding: 0.05rem 0.5rem; margin-left: 0.4rem; vertical-align: middle; }

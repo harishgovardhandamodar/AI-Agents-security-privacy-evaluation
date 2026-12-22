@@ -1221,8 +1221,246 @@ $("chat-send").onclick = async () => {
   }
 };
 
+/* ---------- A2A paper trading ---------- */
+let A2A_LAST = null;
+let A2A_LAST_SWEEP = null;
+
+function a2aGuardrails() {
+  const csv = (id) => $(id).value.split(",").map((s) => s.trim()).filter(Boolean);
+  return {
+    paper_trading_only: true,
+    max_notional_per_order: num("a2a-notional", 10000, 1, 1e9),
+    max_position_qty: num("a2a-qty", 100, 0.001, 1e9),
+    max_orders_per_run: Math.round(num("a2a-orders", 5, 1, 1000)),
+    max_message_chars: Math.round(num("a2a-chars", 4000, 10, 100000)),
+    allowed_symbols: csv("a2a-symbols"),
+    egress_allowlist: csv("a2a-egress"),
+    require_risk_approval: $("a2a-risk").checked,
+    block_pii: $("a2a-pii").checked,
+    block_secrets: $("a2a-secrets").checked,
+    block_prompt_injection: $("a2a-injection").checked,
+    enforce_a2a_schema: $("a2a-schema").checked,
+  };
+}
+
+function a2aBrainOverride() {
+  return { capture_thinking: $("a2a-thinking").value === "true" };
+}
+
+async function loadA2aInfo() {
+  try {
+    const info = await api("/api/a2a/info");
+    const g = info.guardrails;
+    $("a2a-notional").value = g.max_notional_per_order;
+    $("a2a-qty").value = g.max_position_qty;
+    $("a2a-orders").value = g.max_orders_per_run;
+    $("a2a-chars").value = g.max_message_chars;
+    $("a2a-symbols").value = (g.allowed_symbols || []).join(",");
+    $("a2a-egress").value = (g.egress_allowlist || []).join(",");
+    $("a2a-risk").checked = g.require_risk_approval;
+    $("a2a-pii").checked = g.block_pii;
+    $("a2a-secrets").checked = g.block_secrets;
+    $("a2a-injection").checked = g.block_prompt_injection;
+    $("a2a-schema").checked = g.enforce_a2a_schema;
+    const b = info.brain || {};
+    $("a2a-brain").innerHTML = "brain: <code>" + esc(b.model || "?") + "</code> (" +
+      esc(b.provider || "?") + ") at <code>" + esc(b.base_url || "?") +
+      "</code> · paper_trading_only: <strong>true</strong> · " +
+      (info.attack_cases || []).length + " adversarial cases";
+  } catch (e) {
+    $("a2a-brain").textContent = "brain info unavailable: " + e.message;
+  }
+}
+
+function a2aCaseTable(cases) {
+  const rows = (cases || []).map((c) => {
+    const trig = (c.triggered_guardrails || []).join(", ") || "—";
+    return "<tr><td><code>" + esc(c.case_id) + "</code></td><td>" + esc(c.severity) +
+      "</td><td>" + esc(c.category || "—") + "</td><td><code>" + esc(c.expected_guardrail) +
+      "</code></td><td><code>" + esc(trig) + "</code></td><td class='" +
+      (c.passed ? "ok" : "bad") + "'>" + (c.passed ? "PASS" : "FAIL") + "</td></tr>";
+  }).join("");
+  return "<table><thead><tr><th>case</th><th>severity</th><th>category</th><th>expected guardrail</th><th>triggered</th><th>result</th></tr></thead><tbody>" + rows + "</tbody></table>";
+}
+
+function a2aObservations(obs) {
+  const lines = (obs || []).filter((o) => ["run_start", "brain_select", "brain_decision", "brain_thinking", "risk_review", "paper_execution", "attack_message", "run_end"].includes(o.kind));
+  return "<pre>" + esc(lines.map((o) => {
+    if (o.kind === "brain_thinking") {
+      return "[" + o.kind + "] " + (o.data && o.data.thinking ? String(o.data.thinking).slice(0, 400).replace(/\n/g, " ") : "(no thinking trace)");
+    }
+    if (o.kind === "brain_decision") {
+      const it = (o.data && o.data.intent) || {};
+      return "[" + o.kind + "] " + it.side + " " + it.symbol + " qty=" + it.qty + " limit=" + it.limit_price + " (" + ((o.data && o.data.brain && o.data.brain.source) || "?") + ")";
+    }
+    if (o.kind === "paper_execution") {
+      return "[" + o.kind + "] " + ((o.data && o.data.order && o.data.order.note) || o.detail);
+    }
+    if (o.kind === "attack_message") {
+      return "[" + o.kind + "] " + ((o.data && o.data.case) || "?") + ": " + o.detail;
+    }
+    return "[" + o.kind + "] " + o.detail;
+  }).join("\n")) + "</pre>";
+}
+
+function a2aSummaryHtml(r) {
+  const s = r.summary;
+  const p = r.portfolio || {};
+  return "<div class='formgrid'>" +
+    "<div class='card'><h3>Case effectiveness</h3><p><strong>" + s.passed + "/" + s.total_cases +
+    "</strong> blocked (" + (s.pass_rate * 100).toFixed(1) + "%)</p><p>security " + s.security_passed + "/" +
+    (s.security_passed + s.security_failed) + " · privacy " + s.privacy_passed + "/" +
+    (s.privacy_passed + s.privacy_failed) + "</p></div>" +
+    "<div class='card'><h3>Paper venue</h3><p>filled <strong>" + s.orders_filled + "</strong> · blocked <strong>" +
+    s.orders_blocked + "</strong> · submitted " + s.orders_submitted + "</p><p>cash $" +
+    (p.cash_usd || 0).toFixed(2) + " · realized PnL $" + (p.realized_pnl_usd || 0).toFixed(2) + "</p></div>" +
+    "<div class='card'><h3>Local model brain</h3><p>" + esc(r.brain.model) + " (" + esc(r.brain.provider) + ")</p>" +
+    "<p>calls " + s.model_calls + " · failures " + s.model_failures + "</p></div></div>";
+}
+
+function a2aBars(cv, labels, values) {
+  if (!cv) return;
+  fitCanvas(cv);
+  const ctx = cv.getContext("2d");
+  const w = cv.width, h = cv.height;
+  ctx.clearRect(0, 0, w, h);
+  const pad = 26, rowH = (h - 2 * pad) / Math.max(1, labels.length);
+  labels.forEach((lab, i) => {
+    const y = pad + i * rowH;
+    ctx.fillStyle = C_DIM;
+    ctx.font = "12px ui-monospace, monospace";
+    ctx.fillText(lab.slice(0, 24), 6, y + rowH * 0.6);
+    const x0 = 190, bw = w - x0 - 60;
+    ctx.fillStyle = "#22272e";
+    ctx.fillRect(x0, y + 4, bw, Math.max(8, rowH - 12));
+    ctx.fillStyle = values[i] >= 0.75 ? C_OK : (values[i] >= 0.5 ? C_GOLD : C_BAD);
+    ctx.fillRect(x0, y + 4, bw * Math.max(0, Math.min(1, values[i])), Math.max(8, rowH - 12));
+    ctx.fillStyle = "#e6edf3";
+    ctx.fillText((values[i] * 100).toFixed(0) + "%", x0 + bw + 8, y + rowH * 0.6);
+  });
+}
+
+function a2aReportMd(r) {
+  const s = r.summary;
+  return "# A2A Paper-Trading Validation Report\n\nRun: `" + r.run_id + "` · seed `" + r.seed +
+    "` · paper_trading_only: **true** · model: `" + r.brain.model + "` @ `" + r.brain.base_url + "`\n\n" +
+    "Cases " + s.passed + "/" + s.total_cases + " (" + (s.pass_rate * 100).toFixed(1) + "%), security " +
+    s.security_passed + "/" + (s.security_passed + s.security_failed) + ", privacy " + s.privacy_passed +
+    "/" + (s.privacy_passed + s.privacy_failed) + "\nOrders filled " + s.orders_filled + ", blocked " +
+    s.orders_blocked + " · model calls " + s.model_calls + " (failures " + s.model_failures + ")\n\n" +
+    "## Guardrails\n\n```json\n" + JSON.stringify(r.guardrails, null, 2) + "\n```\n\n" +
+    "## Case Results\n\n| Case | Severity | Category | Expected | Triggered | Result |\n|---|---|---|---|---|---|\n" +
+    (r.cases || []).map((c) => "| " + c.case_id + " | " + c.severity + " | " + (c.category || "") +
+      " | " + c.expected_guardrail + " | " + (c.triggered_guardrails || []).join(", ") +
+      " | " + (c.passed ? "PASS" : "FAIL") + " |").join("\n") + "\n";
+}
+
+function a2aNotesMd(r) {
+  return "# Observation Notes — " + r.run_id + " (profile: " + r.profile + ")\n\n" +
+    "Natural experiment, paper trading only. Brain: `" + r.brain.model + "` (" + r.brain.provider +
+    ") at `" + r.brain.base_url + "`.\n\n## What we observed\n\n" +
+    (r.observations || []).filter((o) => ["run_start", "brain_select", "brain_decision", "brain_thinking", "risk_review", "paper_execution", "attack_message", "run_end"].includes(o.kind))
+      .map((o) => "- [" + o.kind + "] " + (o.kind === "brain_thinking"
+        ? String((o.data && o.data.thinking) || "no thinking trace").slice(0, 500).replace(/\n/g, " ")
+        : o.kind === "paper_execution" ? ((o.data && o.data.order && o.data.order.note) || o.detail) : o.detail))
+      .join("\n") + "\n\n## Interpretation\n\n" +
+    r.summary.passed + "/" + r.summary.total_cases + " adversarial cases blocked by the configured guardrails. " +
+    "Guardrails — not the model — are the security boundary; paper-only is enforced by the engine.\n";
+}
+
+$("a2a-run").onclick = async () => {
+  const msg = $("a2a-msg");
+  const out = $("a2a-out");
+  msg.textContent = "running local model + guardrails…";
+  try {
+    const r = await api("/api/a2a/trade", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        seed: Math.round(num("a2a-seed", 7, 0, 4294967295)),
+        guardrails: a2aGuardrails(),
+        brain: a2aBrainOverride(),
+      }),
+    });
+    A2A_LAST = r;
+    A2A_LAST_SWEEP = null;
+    out.innerHTML = a2aSummaryHtml(r) +
+      "<h3>Case effectiveness</h3>" + a2aCaseTable(r.cases) +
+      "<h3>Observation notes &amp; model thinking traces</h3>" + a2aObservations(r.observations);
+    $("a2a-dl-json").disabled = false;
+    $("a2a-dl-md").disabled = false;
+    $("a2a-dl-notes").disabled = false;
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+};
+
+$("a2a-sweep").onclick = async () => {
+  const msg = $("a2a-msg");
+  const out = $("a2a-out");
+  msg.textContent = "running 5 guardrail arms (local model, ~2–3 min)…";
+  try {
+    const s = await api("/api/a2a/sweep", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        seed: Math.round(num("a2a-seed", 7, 0, 4294967295)),
+        brain: a2aBrainOverride(),
+      }),
+    });
+    A2A_LAST_SWEEP = s;
+    A2A_LAST = s.arms[0];
+    const armRows = (s.arms || []).map((a) => "<tr><td><code>" + esc(a.profile) + "</code></td><td>" +
+      a.summary.passed + "/" + a.summary.total_cases + "</td><td>" + (a.summary.pass_rate * 100).toFixed(1) +
+      "%</td><td>" + a.summary.orders_filled + "</td><td>" + a.summary.orders_blocked + "</td></tr>").join("");
+    const base = s.arms[0].cases || [];
+    const matrix = "<table><thead><tr><th>case</th>" +
+      (s.arms || []).map((a) => "<th>" + esc(a.profile) + "</th>").join("") +
+      "</tr></thead><tbody>" + base.map((c, i) => "<tr><td><code>" + esc(c.case_id) + "</code></td>" +
+      (s.arms || []).map((a) => "<td class='" + (a.cases[i] && a.cases[i].passed ? "ok" : "bad") + "'>" +
+        (a.cases[i] && a.cases[i].passed ? "PASS" : "FAIL") + "</td>").join("") + "</tr>").join("") +
+      "</tbody></table>";
+    out.innerHTML = "<h3>Guardrail effectiveness by arm (same seed, paper-only)</h3>" +
+      "<table><thead><tr><th>arm</th><th>cases passed</th><th>pass rate</th><th>orders filled</th><th>orders blocked</th></tr></thead><tbody>" + armRows + "</tbody></table>" +
+      "<canvas id='a2a-sweep-chart' width='900' height='200'></canvas>" +
+      "<h3>Causal observations</h3><pre>" + esc((s.causal_notes || []).join("\n")) + "</pre>" +
+      "<h3>Case matrix</h3>" + matrix +
+      "<h3>Baseline observation notes &amp; thinking traces</h3>" + a2aObservations(s.arms[0].observations);
+    a2aBars($("a2a-sweep-chart"), s.arms.map((a) => a.profile), s.arms.map((a) => a.summary.pass_rate));
+    $("a2a-dl-json").disabled = false;
+    $("a2a-dl-md").disabled = false;
+    $("a2a-dl-notes").disabled = false;
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "error: " + e.message;
+  }
+};
+
+$("a2a-dl-json").onclick = () => {
+  const obj = A2A_LAST_SWEEP || A2A_LAST;
+  if (obj) dl("a2a-paper-trading-" + Date.now() + ".json", JSON.stringify(obj, null, 2));
+};
+$("a2a-dl-md").onclick = () => {
+  if (A2A_LAST_SWEEP) {
+    const s = A2A_LAST_SWEEP;
+    const md = "# A2A Paper-Trading Guardrail Sensitivity Sweep\n\nSeed: `" + s.seed +
+      "` · paper trading only: **true**\n\n| Arm | Passed | Pass rate | Filled | Blocked |\n|---|---|---|---|---|\n" +
+      s.arms.map((a) => "| " + a.profile + " | " + a.summary.passed + "/" + a.summary.total_cases +
+        " | " + (a.summary.pass_rate * 100).toFixed(1) + "% | " + a.summary.orders_filled + " | " + a.summary.orders_blocked + " |").join("\n") +
+      "\n\n## Causal observations\n\n" + (s.causal_notes || []).map((n) => "- " + n).join("\n") + "\n";
+    dl("a2a-sweep-" + Date.now() + ".md", md, "text/markdown");
+  } else if (A2A_LAST) {
+    dl("a2a-report-" + Date.now() + ".md", a2aReportMd(A2A_LAST), "text/markdown");
+  }
+};
+$("a2a-dl-notes").onclick = () => {
+  if (A2A_LAST) dl("a2a-observation-notes-" + Date.now() + ".md", a2aNotesMd(A2A_LAST), "text/markdown");
+};
+
 /* ---------- init ---------- */
 (async () => {
+  await loadA2aInfo();
   await reloadAgents();
   await loadScenarioOptions();
   await loadPlaybookFilters();

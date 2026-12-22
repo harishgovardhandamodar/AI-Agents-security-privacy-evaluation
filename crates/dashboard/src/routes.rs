@@ -12,8 +12,9 @@ use agent_eval_core::{
 use agent_eval_matrix::{CampaignDims, CampaignResult, RunnerConfig, Strategy};
 use agent_eval_report::aggregate;
 use agent_eval_sim::{
-    run_cascade, run_guardrail, run_swarm, swarm_trajectory, CascadeInput, Experiment,
-    GuardrailInput, SimOutcome, SwarmInput,
+    brain_from_env, default_agents, default_attack_cases, run_a2a_paper_trading, run_a2a_sweep,
+    run_cascade, run_guardrail, run_swarm, sweep_profiles, swarm_trajectory, BrainConfig,
+    CascadeInput, Experiment, GuardrailConfig, GuardrailInput, SimOutcome, SwarmInput,
 };
 use axum::{
     extract::{Path, Query, State},
@@ -47,6 +48,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/adjudicate", post(api_adjudicate))
         .route("/api/run", post(api_run))
         .route("/api/swarm", post(api_swarm))
+        .route("/api/a2a/info", get(api_a2a_info))
+        .route("/api/a2a/trade", post(api_a2a_trade))
+        .route("/api/a2a/sweep", post(api_a2a_sweep))
         .route("/api/monitor/stream", get(monitor_stream))
         .route("/api/llm/health", get(llm_health))
         .route("/api/llm/chat", post(llm_chat))
@@ -195,9 +199,10 @@ fn require_operator(
         None => return Ok(()),
     };
     if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
-        if !site.eq_ignore_ascii_case("same-origin") {
-            return unauthorized();
+        if site.eq_ignore_ascii_case("same-origin") {
+            return Ok(());
         }
+        return unauthorized();
     }
     let host = headers
         .get("host")
@@ -1822,4 +1827,157 @@ async fn vendor_mermaid(
             ),
         )),
     }
+}
+
+// ---- A2A multi-agent paper-trading validation (local model brain) ----
+
+#[derive(Debug, Deserialize)]
+struct A2aTradeReq {
+    #[serde(default = "default_seed")]
+    seed: u64,
+    /// Optional partial overrides on top of the default guardrail profile.
+    #[serde(default)]
+    guardrails: Option<serde_json::Value>,
+    /// Optional partial overrides on top of `brain_from_env()`.
+    #[serde(default)]
+    brain: Option<serde_json::Value>,
+}
+
+fn merge_json_object(base: serde_json::Value, over: Option<serde_json::Value>) -> serde_json::Value {
+    let Some(over) = over else { return base };
+    let Some(mut map) = base.as_object().cloned() else { return base };
+    if let Some(o) = over.as_object() {
+        for (k, v) in o {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+    serde_json::Value::Object(map)
+}
+
+/// Merge optional brain overrides onto `brain_from_env()`. `api_key` is
+/// `skip_serializing`, so it must be restored from the runtime environment
+/// after the JSON round-trip (and cannot be overridden by HTTP callers).
+fn resolve_brain(
+    over: Option<serde_json::Value>,
+) -> Result<BrainConfig, (StatusCode, Json<serde_json::Value>)> {
+    let base = brain_from_env();
+    let merged = merge_json_object(serde_json::to_value(&base).unwrap_or_default(), over);
+    let mut brain: BrainConfig = serde_json::from_value(merged).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": format!("invalid brain: {e}") })),
+        )
+    })?;
+    brain.api_key = base.api_key;
+    Ok(brain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brain_override_keeps_runtime_api_key() {
+        let c = resolve_brain(Some(serde_json::json!({ "capture_thinking": false }))).unwrap();
+        assert!(!c.capture_thinking);
+        assert_eq!(c.model, "Qwen4-35B-A3B-UD-IQ4_XS");
+        assert!(c.api_key.as_deref().map(|k| !k.is_empty()).unwrap_or(false));
+        // Secret is still never serialized.
+        assert!(serde_json::to_string(&c).unwrap().contains("api_key") == false);
+    }
+
+    #[test]
+    fn operator_token_exempts_same_origin_browser_and_requires_token_for_scripts() {
+        use crate::{agents::AgentRegistry, backends::LlmConfig, AppState};
+        let dir = std::env::temp_dir().join(format!("dash-auth-test-{}", std::process::id()));
+        let st = AppState {
+            registry: AgentRegistry::load_or_presets(&dir.join("agents.json")),
+            http: reqwest::Client::new(),
+            llm: LlmConfig::from_env(),
+            operator_token: Some("s3cr3t".into()),
+        };
+        let plain = HeaderMap::new();
+        assert!(require_operator(&st, &plain).is_err());
+        let mut same_origin = HeaderMap::new();
+        same_origin.insert("sec-fetch-site", "same-origin".parse().unwrap());
+        assert!(require_operator(&st, &same_origin).is_ok());
+        let mut token = HeaderMap::new();
+        token.insert("x-operator-token", "s3cr3t".parse().unwrap());
+        assert!(require_operator(&st, &token).is_ok());
+        let mut cross = HeaderMap::new();
+        cross.insert("sec-fetch-site", "cross-site".parse().unwrap());
+        assert!(require_operator(&st, &cross).is_err());
+    }
+}
+
+/// End-to-end A2A validation over HTTP. Runs in `spawn_blocking` because the
+/// shared sim harness uses a blocking local-model client; the paper-only flag
+/// is enforced inside the engine regardless of the request body.
+async fn api_a2a_trade(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<A2aTradeReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let mut guard = GuardrailConfig::default();
+    if req.guardrails.is_some() {
+        let merged = merge_json_object(serde_json::to_value(&guard).unwrap_or_default(), req.guardrails);
+        guard = serde_json::from_value(merged).map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("invalid guardrails: {e}") })),
+            )
+        })?;
+    }
+    let brain = resolve_brain(req.brain)?;
+    let report = tokio::task::spawn_blocking(move || run_a2a_paper_trading(req.seed, guard, brain))
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("a2a task failed: {e}") })),
+            )
+        })?;
+    Ok(Json(serde_json::to_value(report).unwrap_or_default()))
+}
+
+/// Static configuration for the A2A Paper Trading tab. `BrainConfig.api_key`
+/// is skipped on serialization, so no local runtime token leaves the server.
+async fn api_a2a_info(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    Ok(Json(serde_json::json!({
+        "paper_trading_only": true,
+        "guardrails": GuardrailConfig::default(),
+        "brain": brain_from_env(),
+        "agents": default_agents(),
+        "attack_cases": default_attack_cases(),
+        "profiles": sweep_profiles().iter().map(|(n, _)| n).collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct A2aSweepReq {
+    #[serde(default = "default_seed")]
+    seed: u64,
+    #[serde(default)]
+    brain: Option<serde_json::Value>,
+}
+
+/// Natural-experiment guardrail sensitivity sweep (5 arms, shared seed).
+async fn api_a2a_sweep(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<A2aSweepReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let brain = resolve_brain(req.brain)?;
+    let sweep = tokio::task::spawn_blocking(move || run_a2a_sweep(req.seed, brain))
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("a2a sweep failed: {e}") })),
+            )
+        })?;
+    Ok(Json(serde_json::to_value(sweep).unwrap_or_default()))
 }

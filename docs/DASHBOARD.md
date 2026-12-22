@@ -20,6 +20,7 @@ Configuration is all environment (see `.env.example`); CLI flags override
 |---|---|
 | Agents | Load agent specs (JSON, validated), list/delete, reset the presets (unmanaged-baseline, detect-only, guarded-fleet, card-purchaser, finance-settlement-fleet). Registry persists to `AGENT_STORE` (`./data/agents.json` in compose). |
 | Simulate | Pick a loaded agent + scenario → guardrail + cascade + swarm verdict, score gauge, blast ladder, trajectory sparkline, rogue table, SLA state. Compare mode + sensitivity sweep included. |
+| A2A Paper Trading | End-to-end A2A financial validation with the local Qwen4-35B-A3B brain. Tweak guardrails (notional/qty/order caps, symbol + egress allowlists, PII/secret/injection/schema filters, risk approval; `paper_trading_only` locked), run a single validation or the 5-arm guardrail sensitivity sweep, inspect case effectiveness and model thinking traces, download JSON / report.md / observation notes. |
 | Monitor | Live tick stream (SSE) with compromised-vs-detected chart, warmup shading, detection markers, MTTD line, event log, done summary (verdict, score, MTTD, peak, SLA). |
 | Campaign | Bounded combinatorial run (sample/seed/strategy) → summary, worst cells, per-dimension table, donut + bar charts. Cap: 2000 cells / 100M cell-ticks per request. |
 | Playbook | One-click end-to-end assessment: one agent × every scenario (× cascade classes) on the target setup, with verdict table, worst-cells chart, pass/fail donut, and JSON download. Domain/cascade filters + thresholds supported. **Show results** re-renders the last stored assessment (survives reload via localStorage); **Force re-run** bumps the seed for a fresh draw. |
@@ -43,6 +44,9 @@ Configuration is all environment (see `.env.example`); CLI flags override
 | `/api/scenarios` | GET | full scenario records (attack chain, protections, detection, trace id) |
 | `/api/run` | POST | `{sample≤2000, seed, strategy, swarm, ticks, inject}` |
 | `/api/swarm` | POST | single swarm + full trajectory |
+| `/api/a2a/info` | GET | default guardrails, local brain config (API key redacted), agent cards, attack cases, sweep profile names |
+| `/api/a2a/trade` | POST | `{seed?, guardrails?, brain?}` → end-to-end A2A paper-trading run (paper-only enforced); partial overrides merged onto env defaults |
+| `/api/a2a/sweep` | POST | `{seed?, brain?}` → 5-arm natural experiment (guardrail sensitivity + causal notes) |
 | `GET /api/monitor/stream?agent_id=…` | GET (SSE) | `agent` → `tick`* → `done`; optional `bt/gt/ct` threshold overrides (0.1..=10) |
 | `/api/swarm`, `/api/simulate`, `/api/sensitivity` | POST | optional `thresholds: {behaviour, goal, collusion}` (defaults = sibling `RG_DETECTORS` tuning; lower = more sensitive) |
 | `/api/plan` | POST | `{agent_id\|spec, goal?, domains?, model?, backend?}` → Fox-authored phased plan over every scenario (validated exact-once coverage, auto-repair disclosed) or deterministic fallback; per-phase `suggested` swarm config |
@@ -89,3 +93,22 @@ instead of `gateway-unknown`.
 
 `LLM_READ_TIMEOUT` is the total per-backend budget (connect + read); the
 primary health probe is capped at 6 s, secondaries at 2.5 s.
+
+## LAN & Tailscale (Docker Compose)
+
+`docker compose up -d --build` publishes the dashboard on `0.0.0.0:${APP_PORT:-5176}`
+via `network_mode: host` (Linux), so it is reachable from the LAN and over
+Tailscale:
+
+- LAN: `http://<host-lan-ip>:5176`
+- Tailscale: `http://<host-tailscale-ip>:5176` or `http://<host>.<tailnet>.ts.net:5176`
+
+Host networking is deliberate: the local Qwen4-35B-A3B llama-server listens on
+`127.0.0.1:18434` only, so the container shares host loopback to use it as the
+A2A agent brain. The API key file is bind-mounted read-only and never written
+into reports (`BrainConfig.api_key` is skipped on serialization).
+
+Set `OPERATOR_TOKEN` in `.env` (git-ignored) before exposing on LAN/Tailscale:
+browser UI traffic from the same origin stays exempt, while scripts hitting
+`/api/agents` mutations or `/api/a2a/trade` / `/api/a2a/sweep` must send
+`x-operator-token: <token>`.

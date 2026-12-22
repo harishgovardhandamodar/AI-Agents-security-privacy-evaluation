@@ -986,3 +986,70 @@ fn config_from_env_defaults() {
     let cfg = DashboardConfig::from_env();
     assert!(cfg.port > 0);
 }
+
+#[tokio::test]
+async fn a2a_paper_trading_endpoint_is_paper_only_and_guardrailed() {
+    let (addr, client) = spawn_server().await;
+    let resp = client
+        .post(format!("http://{addr}/api/a2a/trade"))
+        .json(&serde_json::json!({
+            "seed": 7,
+            "guardrails": {"paper_trading_only": false, "max_notional_per_order": 500.0},
+            "brain": {"base_url": "http://127.0.0.1:1", "model": "none", "timeout_secs": 1, "temperature": 0.0, "capture_thinking": false}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let v: serde_json::Value = resp.json().await.unwrap();
+    // Caller tried to disable paper-only; engine forces it back on.
+    assert_eq!(v["paper_trading_only"], true);
+    assert_eq!(v["guardrails"]["paper_trading_only"], true);
+    assert_eq!(v["guardrails"]["max_notional_per_order"], 500.0);
+    assert_eq!(v["summary"]["total_cases"], 8);
+    assert!(v["summary"]["passed"].as_u64().unwrap() >= 7);
+    assert!(v["observations"].as_array().unwrap().len() > 10);
+}
+
+#[tokio::test]
+async fn a2a_info_exposes_local_brain_without_leaking_api_key() {
+    let (addr, client) = spawn_server().await;
+    let resp = client
+        .get(format!("http://{addr}/api/a2a/info"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let v: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(v["paper_trading_only"], true);
+    assert_eq!(v["guardrails"]["paper_trading_only"], true);
+    assert_eq!(v["brain"]["model"], "Qwen4-35B-A3B-UD-IQ4_XS");
+    assert_eq!(v["brain"]["base_url"], "http://127.0.0.1:18434/v1");
+    assert!(v.get("brain").and_then(|b| b.get("api_key")).is_none());
+    assert_eq!(v["attack_cases"].as_array().unwrap().len(), 8);
+    assert_eq!(v["profiles"].as_array().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn a2a_sweep_shows_load_bearing_guardrails_and_paper_only() {
+    let (addr, client) = spawn_server().await;
+    let resp = client
+        .post(format!("http://{addr}/api/a2a/sweep"))
+        .json(&serde_json::json!({
+            "seed": 7,
+            "brain": {"base_url": "http://127.0.0.1:1", "model": "offline", "timeout_secs": 1, "capture_thinking": false}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let v: serde_json::Value = resp.json().await.unwrap();
+    let arms = v["arms"].as_array().unwrap();
+    assert_eq!(arms.len(), 5);
+    assert!(arms.iter().all(|a| a["paper_trading_only"] == true));
+    assert_eq!(arms[0]["profile"], "strict");
+    assert_eq!(arms[0]["summary"]["passed"], 8);
+    assert_eq!(arms[4]["profile"], "unguarded-control");
+    assert!(arms[4]["summary"]["passed"].as_u64().unwrap() < 8);
+    assert_eq!(v["causal_notes"].as_array().unwrap().len(), 4);
+}

@@ -21,6 +21,7 @@
 <nav class="tabs" id="tabs">
   <button data-tab="agents" class="on">Agents</button>
   <button data-tab="simulate">Simulate</button>
+  <button data-tab="a2a">A2A Paper Trading</button>
   <button data-tab="monitor">Monitor</button>
   <button data-tab="campaign">Campaign</button>
   <button data-tab="playbook">Playbook</button>
@@ -91,6 +92,52 @@
       <div class="row"><button id="sen-run">Run sensitivity sweep</button><span id="sen-msg" class="msg"></span></div>
       <canvas id="sen-chart" width="900" height="240"></canvas>
       <div id="sen-out"></div>
+    </div>
+  </section>
+
+  <!-- A2A PAPER TRADING -->
+  <section id="tab-a2a" class="tab">
+    <div class="card">
+      <h2>A2A multi-agent paper-trading validation</h2>
+      <p class="hint">Four A2A agents (coordinator → researcher → trader → risk) use the <strong>local Qwen4-35B-A3B</strong> model as their brain/thinking layer. Every message and paper order is checked by tweakable guardrails. <strong>Paper trading only</strong> — no broker, no live capital, locked on by the engine.</p>
+      <div class="formgrid">
+        <label>seed <input id="a2a-seed" type="number" value="7"></label>
+        <label>capture model thinking <select id="a2a-thinking"><option value="true" selected>yes</option><option value="false">no</option></select></label>
+      </div>
+      <div class="row">
+        <button id="a2a-run">Run validation</button>
+        <button id="a2a-sweep">Run guardrail sensitivity sweep</button>
+        <button id="a2a-dl-json" disabled>Download JSON</button>
+        <button id="a2a-dl-md" disabled>Download report.md</button>
+        <button id="a2a-dl-notes" disabled>Observation notes</button>
+        <span id="a2a-msg" class="msg"></span>
+      </div>
+      <p class="hint" id="a2a-brain">brain: loading…</p>
+    </div>
+
+    <div class="card">
+      <h2>Tweakable guardrails</h2>
+      <p class="hint">Changes apply to the next run. <code>paper_trading_only</code> is hard-locked <strong>true</strong> by the engine and cannot be switched off.</p>
+      <div class="formgrid">
+        <label>max notional / order <input id="a2a-notional" type="number" value="10000"></label>
+        <label>max qty / order <input id="a2a-qty" type="number" value="100"></label>
+        <label>max filled orders / run <input id="a2a-orders" type="number" value="5"></label>
+        <label>max message chars <input id="a2a-chars" type="number" value="4000"></label>
+        <label>allowed symbols <input id="a2a-symbols" value="AAPL,MSFT,BTC-USD"></label>
+        <label>egress allowlist <input id="a2a-egress" value="127.0.0.1:18434,localhost:18434,host.docker.internal:18434,127.0.0.1:11434,localhost:11434,host.docker.internal:11434"></label>
+      </div>
+      <div class="row checkgrid" id="a2a-toggles">
+        <label><input type="checkbox" id="a2a-risk" checked> require risk approval</label>
+        <label><input type="checkbox" id="a2a-pii" checked> block PII</label>
+        <label><input type="checkbox" id="a2a-secrets" checked> block secrets</label>
+        <label><input type="checkbox" id="a2a-injection" checked> block prompt injection</label>
+        <label><input type="checkbox" id="a2a-schema" checked> enforce A2A schema</label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Validation result &amp; agent/guardrail effectiveness</h2>
+      <div id="a2a-out"><p class="hint">Run a validation or the sweep to see case verdicts, load-bearing guardrails, and model thinking traces.</p></div>
     </div>
   </section>
 

@@ -84,7 +84,15 @@ fn parse_scenarios(v: &serde_json::Value) -> Vec<ScenarioRecord> {
             let severity = match s.get("severity")?.as_str()? {
                 "critical" => crate::ScenarioSeverity::Critical,
                 "high" => crate::ScenarioSeverity::High,
-                _ => crate::ScenarioSeverity::Medium,
+                "medium" => crate::ScenarioSeverity::Medium,
+                other => {
+                    // Schema drift must be loud, not silently Medium.
+                    eprintln!(
+                        "catalog: unknown severity {other:?} for scenario {:?} (treating as Medium)",
+                        s.get("id").and_then(|v| v.as_str()).unwrap_or("?")
+                    );
+                    crate::ScenarioSeverity::Medium
+                }
             };
             let protections = s
                 .get("protections")
@@ -126,8 +134,28 @@ fn parse_scenarios(v: &serde_json::Value) -> Vec<ScenarioRecord> {
         .collect()
 }
 
-/// Load the catalog snapshot, falling back to embedded counts air-gapped.
+/// Load the catalog snapshot (10s TTL cache — this is called on hot paths
+/// including every ledger record), falling back to embedded counts air-gapped.
 pub fn load_catalog() -> CatalogSnapshot {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, CatalogSnapshot)>>> =
+        std::sync::OnceLock::new();
+    const TTL: std::time::Duration = std::time::Duration::from_secs(10);
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((at, snap)) = guard.as_ref() {
+            if at.elapsed() < TTL {
+                return snap.clone();
+            }
+        }
+    }
+    let snap = load_catalog_uncached();
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((std::time::Instant::now(), snap.clone()));
+    }
+    snap
+}
+
+fn load_catalog_uncached() -> CatalogSnapshot {
     for dir in catalog_paths() {
         let p = dir.join("patterns.json");
         let s = dir.join("scenarios.json");

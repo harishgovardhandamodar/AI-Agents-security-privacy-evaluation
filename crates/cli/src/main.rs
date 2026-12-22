@@ -429,11 +429,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .outcome
                 })
                 .collect();
+            let swarm_passed = outcomes.iter().filter(|o| o.verdict == agent_eval_sim::Verdict::Pass).count();
             let result = CampaignResult {
                 experiments,
                 outcomes,
                 coverage: Default::default(),
                 seed,
+                strategy: "swarm-only".into(),
+                sample: 0,
+                swarm,
+                ticks,
+                inject,
+                guardrail_passed: 0,
+                cascade_passed: 0,
+                swarm_passed,
             };
             emit(&out, &result)?;
             println!(

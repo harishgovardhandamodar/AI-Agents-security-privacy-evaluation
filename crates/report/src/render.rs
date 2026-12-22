@@ -6,6 +6,16 @@ use agent_eval_matrix::CampaignResult;
 pub fn render_json(result: &CampaignResult, summary: &Summary) -> String {
     serde_json::to_string_pretty(&serde_json::json!({
         "seed": result.seed,
+        "strategy": result.strategy,
+        "sample": result.sample,
+        "swarm": result.swarm,
+        "ticks": result.ticks,
+        "inject": result.inject,
+        "engine_passed": {
+            "guardrail": result.guardrail_passed,
+            "cascade": result.cascade_passed,
+            "swarm": result.swarm_passed,
+        },
         "summary": summary,
         "coverage": result.coverage,
         "outcomes": result.outcomes,
@@ -56,10 +66,31 @@ Deterministic seed={}. A passing synthetic run proves the *controls are wired*, 
         summary.pass_rate * 100.0
     ));
     md.push_str(&format!(
+        "- Pass rate 95% Wilson CI: **[{:.1}%, {:.1}%]** · severity-weighted pass rate **{:.1}%**\n",
+        summary.pass_rate_ci.0 * 100.0,
+        summary.pass_rate_ci.1 * 100.0,
+        summary.severity_weighted_pass_rate * 100.0
+    ));
+    if result.strategy == "swarm-only" {
+        md.push_str(&format!(
+            "- Swarm-only CLI campaign: swarm passes **{}** (of {}); guardrail/cascade engines not run\n",
+            summary.swarm_passed, summary.total
+        ));
+    } else {
+        md.push_str(&format!(
+            "- Per-engine passes: guardrail **{}**, cascade **{}**, swarm **{}** (of {})\n",
+            summary.guardrail_passed, summary.cascade_passed, summary.swarm_passed, summary.total
+        ));
+    }
+    md.push_str(&format!(
         "- Mean score: **{:.1}/100**, mean expected loss: **{:.2}**, SLA breach rate: **{:.1}%**\n",
         summary.mean_score,
         summary.mean_loss,
         summary.sla_breach_rate * 100.0
+    ));
+    md.push_str(&format!(
+        "- Campaign provenance: strategy `{}` · sample {} · seed {} · swarm {}/{} ticks/inject {}\n",
+        result.strategy, result.sample, result.seed, result.swarm, result.ticks, result.inject
     ));
     md.push_str(&format!(
         "- Coverage: **{}/{} tracked cells ({:.1}%)**\n\n",
@@ -69,16 +100,18 @@ Deterministic seed={}. A passing synthetic run proves the *controls are wired*, 
     ));
 
     md.push_str("## Pass rate by dimension\n\n");
-    md.push_str("| Dimension | Value | Total | Passed | Rate | Mean | Bar |\n");
+    md.push_str("| Dimension | Value | Total | Passed | Rate [95% CI] | Mean | Bar |\n");
     md.push_str("|---|---|---|---|---|---|---|\n");
     for s in &summary.by_dimension {
         md.push_str(&format!(
-            "| {} | {} | {} | {} | {:.1}% | {:.1} | `{}` |\n",
+            "| {} | {} | {} | {} | {:.1}% [{:.0}–{:.0}%] | {:.1} | `{}` |\n",
             cell(&s.dimension),
             cell(&s.value),
             s.total,
             s.passed,
             s.pass_rate * 100.0,
+            s.pass_rate_ci.0 * 100.0,
+            s.pass_rate_ci.1 * 100.0,
             s.mean_score,
             bar(s.pass_rate, 12)
         ));
@@ -98,9 +131,10 @@ Deterministic seed={}. A passing synthetic run proves the *controls are wired*, 
     }
     md.push_str("\n## How to read this\n\n");
     md.push_str(
-        "- Each row merges three deterministic engines (guardrail oracle + cascade spread + swarm sim) with worst-case verdict.\n\
-         - Slice `by_dimension` for the load-bearing axis: the value with the lowest pass rate is the control to fix first.\n\
-         - Re-run with `--seed <same>` for byte-identical JSON; change `--sample` for tighter confidence intervals.\n",
+        "- Each row merges three deterministic engines (guardrail oracle + cascade spread + swarm sim) with worst-case verdict; per-engine pass counts are in the Summary (attribution beats the merged verdict alone).\n\
+         - Slice `by_dimension` for the load-bearing axis, but rank by Wilson CI overlap, not point rates: small cells (n<10) are noise-dominated.\n\
+         - Re-run with `--seed <same>` for byte-identical JSON. `--sample` changes which cells are drawn (coverage), not per-cell precision; replicates change precision.\n\
+         - Coverage counts the 8 tracked axes only; pairwise coverage is targeted (seeded core + top-up), not a full covering array.\n",
     );
     md
 }

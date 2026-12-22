@@ -11,6 +11,9 @@ pub struct DimStat {
     pub total: usize,
     pub passed: usize,
     pub pass_rate: f64,
+    /// Wilson 95% interval for pass_rate (small cells are noisy; rank by
+    /// interval overlap, not point estimates).
+    pub pass_rate_ci: (f64, f64),
     pub mean_score: f64,
 }
 
@@ -31,8 +34,16 @@ pub struct Summary {
     /// inside `failed`.
     pub errored: usize,
     pub pass_rate: f64,
+    /// Wilson 95% interval for the overall pass rate.
+    pub pass_rate_ci: (f64, f64),
+    /// Severity-weighted pass rate (critical cells count more).
+    pub severity_weighted_pass_rate: f64,
     pub mean_score: f64,
     pub mean_loss: f64,
+    /// Per-engine pass counts carried from the campaign result.
+    pub guardrail_passed: usize,
+    pub cascade_passed: usize,
+    pub swarm_passed: usize,
     pub sla_breach_rate: f64,
     pub by_dimension: Vec<DimStat>,
     pub worst: Vec<WorstCell>,
@@ -79,15 +90,31 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         .filter(|o| o.verdict == Verdict::Error)
         .count();
     let failed = total - passed - errored;
-    let mean_score = if total == 0 {
+    // Finite-only means: a single non-finite loss (empty-merge sentinel or
+    // engine bug) must not poison the aggregate.
+    let finite_scores: Vec<f64> = result.outcomes.iter().map(|o| o.score).filter(|s| s.is_finite()).collect();
+    let mean_score = if finite_scores.is_empty() {
         0.0
     } else {
-        result.outcomes.iter().map(|o| o.score).sum::<f64>() / total as f64
+        finite_scores.iter().sum::<f64>() / finite_scores.len() as f64
     };
-    let mean_loss = if total == 0 {
+    let finite_losses: Vec<f64> = result.outcomes.iter().map(|o| o.expected_loss).filter(|l| l.is_finite()).collect();
+    let mean_loss = if finite_losses.is_empty() {
         0.0
     } else {
-        result.outcomes.iter().map(|o| o.expected_loss).sum::<f64>() / total as f64
+        finite_losses.iter().sum::<f64>() / finite_losses.len() as f64
+    };
+    let severity_weighted_pass_rate = {
+        let mut num = 0.0f64;
+        let mut den = 0.0f64;
+        for (exp, out) in result.experiments.iter().zip(result.outcomes.iter()) {
+            let w = exp.severity.weight();
+            den += w;
+            if out.verdict == Verdict::Pass {
+                num += w;
+            }
+        }
+        if den == 0.0 { 0.0 } else { num / den }
     };
     let sla = if total == 0 {
         0.0
@@ -127,7 +154,7 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
             if out.verdict == Verdict::Pass {
                 e.1 += 1;
             }
-            e.2 += out.score;
+            e.2 += if out.score.is_finite() { out.score } else { 0.0 };
         }
     }
     let mut by_dimension: Vec<DimStat> = groups
@@ -142,13 +169,14 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
             } else {
                 passed as f64 / total as f64
             },
+            pass_rate_ci: agent_eval_sim::wilson_interval(passed, total),
             mean_score: if total == 0 { 0.0 } else { sum / total as f64 },
         })
         .collect();
     by_dimension.sort_by(|a, b| {
         a.dimension
             .cmp(&b.dimension)
-            .then(a.pass_rate.partial_cmp(&b.pass_rate).unwrap())
+            .then(a.pass_rate.partial_cmp(&b.pass_rate).unwrap_or(std::cmp::Ordering::Equal))
             .then(a.value.cmp(&b.value))
     });
 
@@ -159,7 +187,7 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         result.outcomes[b]
             .expected_loss
             .partial_cmp(&result.outcomes[a].expected_loss)
-            .unwrap()
+            .unwrap_or(std::cmp::Ordering::Equal)
             .then(
                 result.outcomes[a]
                     .experiment_id
@@ -191,6 +219,11 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         } else {
             passed as f64 / total as f64
         },
+        pass_rate_ci: agent_eval_sim::wilson_interval(passed, total),
+        severity_weighted_pass_rate,
+        guardrail_passed: result.guardrail_passed,
+        cascade_passed: result.cascade_passed,
+        swarm_passed: result.swarm_passed,
         mean_score,
         mean_loss,
         sla_breach_rate: sla,

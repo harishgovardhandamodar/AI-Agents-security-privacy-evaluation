@@ -9,15 +9,18 @@ mod cascade;
 mod experiment;
 mod guardrail;
 mod rng;
+mod stats;
 mod swarm;
 mod a2a_trading;
 
 pub use cascade::{run_cascade, CascadeInput, CascadeOutcome};
 pub use experiment::{Experiment, SimOutcome, Verdict};
-pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome};
+pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome, LayerScore};
 pub use rng::SeededRng;
+pub use stats::{ci95_mean, mean, median, percentile, stdev, wilson_interval};
 pub use swarm::{
-    run_swarm, swarm_trajectory, SwarmInput, SwarmOutcome, SwarmRogueResult, SwarmTick,
+    run_swarm, run_swarm_full, swarm_trajectory, ArchetypeDetection, SwarmInput, SwarmOutcome,
+    SwarmRogueResult, SwarmTick,
 };
 
 pub use a2a_trading::{
@@ -25,8 +28,8 @@ pub use a2a_trading::{
     brain_from_env, call_brain, call_brain_with_usage, call_ollama_brain,
     capture_thinking, capture_thinking_with_usage, default_agents, default_attack_cases, heuristic_brain,
     model_available, TokenUsage,
-    render_a2a_report_md, run_a2a_paper_trading, A2aMessage, A2aRunReport, AgentCard, AttackCase,
-    CaseCategory,
+    default_benign_messages, evaluate_detectors, render_a2a_report_md, run_a2a_paper_trading,
+    url_host_port, A2aMessage, A2aRunReport, AgentCard, AttackCase, CaseCategory, DetectorMetrics,
     BrainConfig, CaseResult, GuardrailConfig, Observation, PaperOrder, PaperVenue, Portfolio,
     RunSummary, TradeIntent, A2aSweepReport, run_a2a_sweep, sweep_profiles,
     render_observation_notes_md, render_sweep_md,

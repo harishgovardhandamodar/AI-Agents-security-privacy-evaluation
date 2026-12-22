@@ -2498,7 +2498,7 @@ async function loadResearchDoc(id) {
   const sg = $("research-summarize");
   if (sg) {
     sg.hidden = !w.ingested;
-    sg.textContent = w.llm_model ? "✨ Regenerate Qwen summary + diagram" : "✨ Qwen summary + diagram";
+    sg.textContent = w.llm_model ? "✨ Regenerate Qwen grounded write-up" : "✨ Qwen grounded write-up";
   }
   $("research-doc").innerHTML = mdRender(RESEARCH_SRC);
   document.querySelectorAll("#research-list button").forEach((b) =>
@@ -2516,7 +2516,7 @@ $("research-summarize").onclick = async () => {
   const btn = $("research-summarize");
   const msg = $("research-msg");
   btn.disabled = true;
-  msg.textContent = "Qwen4-35B summarizing abstract + drawing diagram (local model, may take ~30–60s)…";
+  msg.textContent = "Qwen4-35B writing grounded summary + diagrams from the abstract (local model, may take ~30–60s)…";
   try {
     const r = await api("/api/research/" + encodeURIComponent(id) + "/summarize", { method: "POST", timeoutMs: 300000 });
     await loadResearchDoc(id);

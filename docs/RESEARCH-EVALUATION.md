@@ -475,3 +475,21 @@ ledger-recorded. Verified live twice on arXiv:2612.20060 (GHOST):
 (GHOST method, 80%/65% abstract rates, honest limitations), detail
 view renders 1/1 diagrams with the ✨ Regenerate button driving the
 full loop in-browser.
+
+### Qwen template parity with pre-grounded works (follow-up)
+
+The summarize pipeline now asks Qwen4-35B for the embedded library's
+exact template shape — `# What the paper establishes` thesis +
+pull-quote + key-results framing, 3–5 thematic sections with inline
+Mermaid (subgraphs allowed when labels are quoted, matching embedded
+works), `## How this suite operationalizes the paper` (relevance +
+keyword-grounded links + coverage), abstract-honesty limitations —
+plus 4–8 atomic ground facts whose sources are forced to "Abstract"
+(never invented §-refs; those require full text like the embedded
+works). Structured replies assemble server-side
+(`render_llm_template`); the legacy bullet-summary shape still
+parses as fallback. First attempt at the larger output failed JSON
+parse (token cap), fixed with max_tokens 3200 + one retry carrying a
+strict-JSON reminder + server-side logging of unparseable replies.
+Verified live on GHOST: template=true, 2 valid diagrams, 17 ground
+facts in the detail table, "2/2 diagrams rendered".

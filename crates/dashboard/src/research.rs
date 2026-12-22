@@ -391,6 +391,10 @@ pub struct IngestedWork {
     pub llm_model: String,
     #[serde(default)]
     pub llm_at_ms: u128,
+    /// All validated LLM diagrams (template mode renders several, like
+    /// embedded works); llm_diagram mirrors the first for legacy paths.
+    #[serde(default)]
+    pub llm_diagrams: Vec<String>,
 }
 
 pub fn ingested_slug(arxiv_id: &str) -> String {
@@ -494,13 +498,22 @@ pub fn ingested_markdown(w: &IngestedWork) -> String {
         }
     }
     dg.push_str("```\n");
-    let (diagram_title, diagram_block) = if !w.llm_diagram.trim().is_empty() {
-        ("Concept diagram (Qwen4-35B, abstract-based)", format!("```mermaid\n{}\n```\n", w.llm_diagram.trim()))
+    // Template mode (pre-grounded-work shape): llm_summary IS the full
+    // narrative markdown (headings + inline diagrams), so no separate
+    // concept-diagram section is appended. Legacy bullet summaries keep
+    // the summary + single-diagram rendering below.
+    let template_mode = w.llm_summary.trim_start().starts_with("# What the paper establishes");
+    let (diagram_title, diagram_block) = if template_mode {
+        (String::new(), String::new())
+    } else if !w.llm_diagram.trim().is_empty() {
+        ("Concept diagram (Qwen4-35B, abstract-based)".to_string(), format!("```mermaid\n{}\n```\n", w.llm_diagram.trim()))
     } else {
-        ("Concept diagram (auto-grounded at intake)", dg.clone())
+        ("Concept diagram (auto-grounded at intake)".to_string(), dg.clone())
     };
     let llm_section = if w.llm_summary.trim().is_empty() {
         String::new()
+    } else if template_mode {
+        format!("{}\n\n", w.llm_summary.trim())
     } else {
         format!(
             "## Summary ({}, abstract-based — verify against the full text)\n\n{}\n\n",
@@ -508,16 +521,20 @@ pub fn ingested_markdown(w: &IngestedWork) -> String {
             w.llm_summary.trim()
         )
     };
+    let diagram_section = if template_mode {
+        String::new()
+    } else {
+        format!("## {} \n\n{}\n", diagram_title, diagram_block)
+    };
     format!(
-        "# {}\n\n{} · {} · arXiv:{}\n\n## Abstract\n\n{}\n\n{}\n## {} \n\n{}\n## Intake assessment\n\n- {}\n- Topics: {}.\n{}\n\n## Ground information (intake)\n\n| claim | source |\n|---|---|\n{}\n",
+        "# {}\n\n{} · {} · arXiv:{}\n\n## Abstract\n\n{}\n\n{}\n{}\n## Intake assessment\n\n- {}\n- Topics: {}.\n{}\n\n## Ground information (intake)\n\n| claim | source |\n|---|---|\n{}\n",
         w.title,
         w.authors,
         w.venue,
         w.arxiv_id,
         w.abstract_text,
         llm_section,
-        diagram_title,
-        diagram_block,
+        diagram_section,
         status_note,
         w.topics.join(", "),
         links,
@@ -612,6 +629,7 @@ mod tests {
             llm_diagram: String::new(),
             llm_model: String::new(),
             llm_at_ms: 0,
+            llm_diagrams: vec![],
         };
         let md = ingested_markdown(&w);
         assert!(md.contains("```mermaid"), "ingested paper needs a diagram:\n{md}");

@@ -350,7 +350,7 @@ placement), an early-detection explanation grounded in its measured
 numbers (detection %, early ≤10/≤20-tick rates, MTTD median/p95,
 per-archetype breakdown), and animated trajectory playback in the
 Monitor tab with scrubbing, PNG frame export, a 1200×675 share card,
-in-browser WebM recording, and copy-ready X/LinkedIn texts. Offline
+in-browser WebM recording. Offline
 artifacts (GIF + WebM per scenario, report.md, share-texts.md) are
 committed under `examples/swarm-showcase/`, regenerable via
 `generate_artifacts.py` (Pillow frames; GStreamer encodes VP9/WebM —

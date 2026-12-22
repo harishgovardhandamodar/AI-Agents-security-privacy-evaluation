@@ -366,6 +366,19 @@ pub struct IngestedWork {
     pub published: String,
     pub abstract_text: String,
     pub ingested_at_ms: u128,
+    /// Ground facts [claim, source] established at intake (abstract
+    /// sentence + catalog/case/detector matches). Empty on legacy
+    /// records persisted before grounding existed.
+    #[serde(default)]
+    pub ground: Vec<[String; 2]>,
+    #[serde(default)]
+    pub pattern_ids: Vec<String>,
+    #[serde(default)]
+    pub scenario_ids: Vec<String>,
+    #[serde(default)]
+    pub cascade_ids: Vec<String>,
+    #[serde(default)]
+    pub detectors: Vec<String>,
 }
 
 pub fn ingested_slug(arxiv_id: &str) -> String {
@@ -382,16 +395,49 @@ pub fn ingested_markdown(w: &IngestedWork) -> String {
         .unwrap_or(&w.abstract_text)
         .trim()
         .to_string();
+    let grounded = !w.ground.is_empty();
+    let ground_rows: Vec<String> = if grounded {
+        w.ground
+            .iter()
+            .map(|g| format!("| {} | {} |", g[0].replace('|', "/"), g[1].replace('|', "/")))
+            .collect()
+    } else {
+        vec![format!("| {} | Abstract (radar intake) |", first.replace('|', "/"))]
+    };
+    let status_note = if grounded {
+        format!(
+            "Coverage status: **{}** (auto-grounded at intake — {} pattern(s), {} scenario(s), {} cascade(s), {} A2A case(s) matched on title/abstract evidence; verify against the full text before upgrading further).",
+            w.coverage_status,
+            w.pattern_ids.len(),
+            w.scenario_ids.len(),
+            w.cascade_ids.len(),
+            w.case_ids.len()
+        )
+    } else {
+        format!(
+            "Coverage status: **{}** (radar intake stub — no catalog/case matches yet).",
+            w.coverage_status
+        )
+    };
+    let links = [
+        if w.pattern_ids.is_empty() { String::new() } else { format!("\n- Catalog patterns: {}.", w.pattern_ids.join(", ")) },
+        if w.scenario_ids.is_empty() { String::new() } else { format!("- Catalog scenarios: {}.", w.scenario_ids.join(", ")) },
+        if w.cascade_ids.is_empty() { String::new() } else { format!("- Catalog cascades: {}.", w.cascade_ids.join(", ")) },
+        if w.case_ids.is_empty() { String::new() } else { format!("- A2A attack cases: {}.", w.case_ids.join(", ")) },
+        if w.detectors.is_empty() { String::new() } else { format!("- Relevant detectors: {}.", w.detectors.join(", ")) },
+    ]
+    .concat();
     format!(
-        "# {}\n\n{} · {} · arXiv:{}\n\n## Abstract\n\n{}\n\n## Intake assessment\n\n- Coverage status: **{}** (radar intake stub — findings not yet mapped to cases/metrics).\n- Topics: {}.\n- Next step: read the full text, extract section-level ground facts, link case_ids, and move coverage_status to partial/implemented.\n\n## Ground information (intake)\n\n| claim | source |\n|---|---|\n| {} | Abstract (radar intake) |\n",
+        "# {}\n\n{} · {} · arXiv:{}\n\n## Abstract\n\n{}\n\n## Intake assessment\n\n- {}\n- Topics: {}.\n{}\n\n## Ground information (intake)\n\n| claim | source |\n|---|---|\n{}\n",
         w.title,
         w.authors,
         w.venue,
         w.arxiv_id,
         w.abstract_text,
-        w.coverage_status,
+        status_note,
         w.topics.join(", "),
-        first.replace('|', "/"),
+        links,
+        ground_rows.join("\n")
     )
 }
 

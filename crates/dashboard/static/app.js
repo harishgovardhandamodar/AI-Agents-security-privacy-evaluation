@@ -2719,6 +2719,11 @@ function renderRadar(r) {
         "<p class='hint'>" + esc((p.authors || []).slice(0, 4).join(", ")) + " · " + esc(String(p.published || "").slice(0, 10)) +
         " · arXiv:" + esc(p.arxiv_id) + "</p>" +
         "<span class='pillset'>" + (p.topics || []).map((t) => "<span class='pill'>" + esc(t) + "</span>").join("") + "</span>" +
+        (p.ground_preview ? "<p class='hint'>grounds to: " + (p.ground_preview.pattern_ids || []).length + " pattern(s) · " +
+          (p.ground_preview.scenario_ids || []).length + " scenario(s) · " + (p.ground_preview.cascade_ids || []).length + " cascade(s) · " +
+          (p.ground_preview.case_ids || []).length + " A2A case(s)" +
+          ((p.ground_preview.detectors || []).length ? " · detectors: " + esc((p.ground_preview.detectors || []).join(", ")) : "") +
+          " → intake status <strong>" + esc(p.ground_preview.status || "?") + "</strong> (" + (p.ground_preview.facts || 0) + " ground facts)</p>" : "") +
         "<p class='hint' style='margin-top:0.4rem'>" + esc(p.summary || "") + "</p></div>").join("")
     : "<p class='hint'>No papers in this window (or arXiv unreachable — see failures above).</p>");
 }

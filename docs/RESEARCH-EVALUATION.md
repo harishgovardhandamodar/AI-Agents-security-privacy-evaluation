@@ -433,3 +433,23 @@ realized peak compromised/share, expected-loss formula with per-isolation
 containment (0.0–0.98), detection/early/MTTD/censored definitions,
 time-to-contain response lags (2/6/30 ticks), FP/precision pricing, and
 guarded-coverage/danger-window semantics for scaling charts.
+
+### Radar intake auto-grounding (follow-up)
+
+Ingested radar papers are no longer 1-fact stubs: `ground_paper()`
+scores title+abstract against the live catalog (patterns/scenarios/
+cascades at ≥3 distinctive tokens — loose ≥2 matching produced
+spurious links on off-topic papers and was tightened), the A2A
+attack-case taxonomy (≥2), and detector relevance keywords, storing
+ground facts with sources plus linked pattern/scenario/cascade/case
+ids on the persisted record. Coverage upgrades to `partial` on strong
+grounding (cases+patterns/scenarios, ≥2 patterns+scenario, or ≥2
+cases). Radar papers carry a `ground_preview` before intake (UI:
+"grounds to: n pattern(s) · … → intake status partial (k ground
+facts)"), ingested works surface real fact counts in the library and
+grounding tables in their detail markdown, and legacy persisted
+records keep working via serde defaults (abstract-only fallback).
+Verified live: ingested arXiv:2612.20060 (GHOST botnet swarms) with
+9 ground facts linking saga-compensation/handoff-swarm/
+hierarchical-teams/human-in-the-loop patterns and exfil-via-logs
+scenario (status rule since widened to partial for that shape).

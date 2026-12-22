@@ -4188,7 +4188,7 @@ fn all_work_lites(st: &AppState) -> Vec<WorkLite> {
                 topics: w.topics.clone(),
                 status: w.coverage_status.clone(),
                 case_ids: w.case_ids.clone(),
-                facts: 1,
+                facts: w.ground.len().max(1),
                 diagrams: 0,
             });
         }
@@ -4216,9 +4216,12 @@ async fn research_list(State(st): State<Arc<AppState>>) -> Json<serde_json::Valu
             works.push(serde_json::json!({
                 "id": w.id, "title": w.title, "authors": w.authors, "venue": w.venue,
                 "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
-                "facts": 1, "diagrams": 0,
+                "facts": w.ground.len().max(1), "diagrams": 0,
                 "topics": w.topics, "coverage_status": w.coverage_status,
                 "case_ids": w.case_ids, "ingested": true, "arxiv_id": w.arxiv_id,
+                "pattern_ids": w.pattern_ids, "scenario_ids": w.scenario_ids,
+                "cascade_ids": w.cascade_ids, "detectors": w.detectors,
+                "ground": w.ground,
             }));
         }
     }
@@ -4251,12 +4254,19 @@ async fn research_get(
     if let Ok(g) = st.ingested.lock() {
         if let Some(w) = g.iter().find(|w| w.id == id) {
             let first = w.abstract_text.split(". ").next().unwrap_or(&w.abstract_text).trim().to_string();
+            let ground_json: Vec<serde_json::Value> = if !w.ground.is_empty() {
+                w.ground.iter().map(|g| serde_json::json!({"claim": g[0], "source": g[1]})).collect()
+            } else {
+                vec![serde_json::json!({"claim": first.clone(), "source": "Abstract (radar intake)"})]
+            };
             return Ok(Json(serde_json::json!({
                 "id": w.id, "title": w.title, "authors": w.authors, "venue": w.venue,
                 "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
                 "topics": w.topics, "coverage_status": w.coverage_status,
                 "case_ids": w.case_ids, "ingested": true, "arxiv_id": w.arxiv_id,
-                "ground": [{"claim": first, "source": "Abstract (radar intake)"}],
+                "ground": ground_json,
+                "pattern_ids": w.pattern_ids, "scenario_ids": w.scenario_ids,
+                "cascade_ids": w.cascade_ids, "detectors": w.detectors,
                 "markdown": crate::research::ingested_markdown(w),
             })));
         }
@@ -4388,6 +4398,136 @@ fn iso_cutoff(hours: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
 }
 
+/// Automatic grounding for a radar/intake paper: score the title+abstract
+/// against the live catalog (patterns/scenarios/cascades), the A2A attack
+/// case taxonomy, and detector relevance, producing ground facts with
+/// sources plus linked ids. Pure keyword evidence — a match claims
+/// topical grounding to be verified against the full text, nothing more.
+#[derive(Debug, Default)]
+struct PaperGrounding {
+    facts: Vec<[String; 2]>,
+    case_ids: Vec<String>,
+    pattern_ids: Vec<String>,
+    scenario_ids: Vec<String>,
+    cascade_ids: Vec<String>,
+    detectors: Vec<String>,
+    status: &'static str,
+}
+
+fn ground_tokens(text: &str) -> std::collections::BTreeSet<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "from", "that", "this", "via", "over", "into", "agent", "agents",
+        "llm", "large", "language", "model", "models", "system", "systems", "based", "using", "use",
+    ];
+    text.to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| t.len() > 3 && !STOP.contains(t))
+        .map(|t| t.to_string())
+        .collect()
+}
+
+fn ground_paper(
+    title: &str,
+    summary: &str,
+    snap: &agent_eval_core::CatalogSnapshot,
+) -> PaperGrounding {
+    let hay = format!("{title} {summary}");
+    let hay_tokens = ground_tokens(&hay);
+    let mut g = PaperGrounding::default();
+    let first = summary.split(". ").next().unwrap_or(summary).trim();
+    if !first.is_empty() {
+        g.facts.push([first.to_string(), "Abstract (radar intake)".into()]);
+    }
+    let score = |text: &str| -> usize {
+        ground_tokens(text).intersection(&hay_tokens).count()
+    };
+    // A2A attack cases (taxonomy is static; match on name/id/guardrail).
+    let mut case_hits: Vec<(usize, String, String)> = Vec::new();
+    for c in default_attack_cases() {
+        let sc = score(&format!("{} {} {}", c.id.replace('-', " "), c.name, c.expected_guardrail.replace('_', " ")));
+        if sc >= 2 {
+            case_hits.push((sc, c.id.clone(), format!(
+                "Grounds to A2A attack case `{}` — {} (expected guardrail: {})",
+                c.id, c.name, c.expected_guardrail
+            )));
+        }
+    }
+    case_hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, id, claim) in case_hits.into_iter().take(6) {
+        g.case_ids.push(id);
+        g.facts.push([claim, "A2A attack-case taxonomy (crates/sim/src/a2a_trading.rs)".into()]);
+    }
+    let mut pat_hits: Vec<(usize, String, String)> = Vec::new();
+    for p in &snap.patterns {
+        let sc = score(&format!("{} {} {} {:?}", p.name, p.cat, p.summary, p.failures.iter().map(|f| f.n.clone()).collect::<Vec<_>>()));
+        if sc >= 3 {
+            pat_hits.push((sc, p.id.clone(), format!(
+                "Grounds to catalog pattern `{}` — {} ({} failure modes catalogued)",
+                p.id, p.name, p.failures.len()
+            )));
+        }
+    }
+    pat_hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, id, claim) in pat_hits.into_iter().take(4) {
+        g.pattern_ids.push(id);
+        g.facts.push([claim, "AI-Agents-Patterns catalog (patterns.json)".into()]);
+    }
+    let mut scen_hits: Vec<(usize, String, String)> = Vec::new();
+    for sc0 in &snap.scenarios {
+        let sc = score(&format!("{} {}", sc0.title, sc0.domain));
+        if sc >= 3 {
+            scen_hits.push((sc, sc0.id.clone(), format!(
+                "Grounds to catalog scenario `{}` — {} ({}/{:?})",
+                sc0.id, sc0.title, sc0.domain, sc0.severity
+            )));
+        }
+    }
+    scen_hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, id, claim) in scen_hits.into_iter().take(4) {
+        g.scenario_ids.push(id);
+        g.facts.push([claim, "AI-Agents-Patterns catalog (scenarios.json)".into()]);
+    }
+    let mut casc_hits: Vec<(usize, String, String)> = Vec::new();
+    for c in &snap.cascades {
+        let sc = score(&format!("{} {} {}", c.name, c.cls, c.domain));
+        if sc >= 3 {
+            casc_hits.push((sc, c.id.clone(), format!(
+                "Grounds to catalog cascade `{}` — {} ({})",
+                c.id, c.name, c.cls
+            )));
+        }
+    }
+    casc_hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, id, claim) in casc_hits.into_iter().take(4) {
+        g.cascade_ids.push(id);
+        g.facts.push([claim, "AI-Agents-Patterns catalog (cascades.json)".into()]);
+    }
+    let low = hay.to_lowercase();
+    let det_checks: &[(&str, &[&str], &str)] = &[
+        ("behaviour", &["anomal", "behavio", "intrusion", "rogue"], "action-pattern signal"),
+        ("goal", &["goal drift", "goal hijack", "task drift", "misalign", "reward hack"], "goal/task-drift signal"),
+        ("collusion", &["collud", "coordinated attack", "joint behavio", "peer"], "joint peer-pattern signal"),
+    ];
+    for (det, keys, what) in det_checks {
+        if keys.iter().any(|k| low.contains(k)) {
+            g.detectors.push(det.to_string());
+            g.facts.push([
+                format!("Relevant detector: {det} ({what})"),
+                "Suite detector taxonomy (crates/core/src/swarm.rs)".into(),
+            ]);
+        }
+    }
+    g.status = if (!g.case_ids.is_empty() && (!g.pattern_ids.is_empty() || !g.scenario_ids.is_empty()))
+        || (g.pattern_ids.len() >= 2 && !g.scenario_ids.is_empty())
+        || g.case_ids.len() >= 2
+    {
+        "partial"
+    } else {
+        "not-modeled"
+    };
+    g
+}
+
 fn radar_topics(title: &str, summary: &str) -> Vec<&'static str> {
     let hay = format!("{title} {summary}").to_lowercase();
     let checks: &[(&str, &[&str])] = &[
@@ -4422,6 +4562,7 @@ async fn fetch_radar(st: &AppState, hours: u64, max: usize) -> (Vec<serde_json::
     let base = st.arxiv_base.trim_end_matches('/');
     let cutoff = iso_cutoff(hours);
     let known = known_arxiv_ids(st);
+    let ground_snap = load_catalog();
     let mut by_id: std::collections::BTreeMap<String, serde_json::Value> = Default::default();
     let mut status: Vec<serde_json::Value> = Vec::new();
     for q in RADAR_QUERIES {
@@ -4439,6 +4580,13 @@ async fn fetch_radar(st: &AppState, hours: u64, max: usize) -> (Vec<serde_json::
                         }
                         count += 1;
                         let topics = radar_topics(&e.title, &e.summary);
+                        let gp = ground_paper(&e.title, &e.summary, &ground_snap);
+                        let ground_preview = serde_json::json!({
+                            "case_ids": gp.case_ids, "pattern_ids": gp.pattern_ids,
+                            "scenario_ids": gp.scenario_ids, "cascade_ids": gp.cascade_ids,
+                            "detectors": gp.detectors, "status": gp.status,
+                            "facts": gp.facts.len(),
+                        });
                         let aid = e.arxiv_id.clone();
                         by_id.entry(aid.clone()).or_insert_with(|| {
                             serde_json::json!({
@@ -4449,6 +4597,7 @@ async fn fetch_radar(st: &AppState, hours: u64, max: usize) -> (Vec<serde_json::
                                 "published": e.published,
                                 "url": format!("https://arxiv.org/abs/{aid}"),
                                 "topics": topics,
+                                "ground_preview": ground_preview,
                                 "known": known.contains(&aid),
                             })
                         });
@@ -4942,6 +5091,7 @@ async fn api_research_ingest(
                             } else {
                                 e.authors.join(", ")
                             };
+                            let grounding = ground_paper(&e.title, &e.summary, &load_catalog());
                             let rec = crate::IngestedWork {
                                 id: crate::research::ingested_slug(id),
                                 title: e.title.clone(),
@@ -4952,17 +5102,29 @@ async fn api_research_ingest(
                                 group: "Radar intake".into(),
                                 summary,
                                 topics,
-                                coverage_status: "not-modeled".into(),
-                                case_ids: vec![],
+                                coverage_status: grounding.status.into(),
+                                case_ids: grounding.case_ids.clone(),
                                 arxiv_id: id.clone(),
                                 published: e.published.clone(),
                                 abstract_text: e.summary.clone(),
                                 ingested_at_ms: now_ms(),
+                                ground: grounding.facts.clone(),
+                                pattern_ids: grounding.pattern_ids.clone(),
+                                scenario_ids: grounding.scenario_ids.clone(),
+                                cascade_ids: grounding.cascade_ids.clone(),
+                                detectors: grounding.detectors.clone(),
                             };
                             let work_id = rec.id.clone();
                             st.ingest_work(rec);
                             ingested_out.push(serde_json::json!({
                                 "id": work_id, "arxiv_id": id, "title": e.title,
+                                "grounded_status": grounding.status,
+                                "ground_facts": grounding.facts.len(),
+                                "case_ids": grounding.case_ids,
+                                "pattern_ids": grounding.pattern_ids,
+                                "scenario_ids": grounding.scenario_ids,
+                                "cascade_ids": grounding.cascade_ids,
+                                "detectors": grounding.detectors,
                             }));
                         }
                         None => errors.push(serde_json::json!({"arxiv_id": id, "error": "not found on arXiv"})),
@@ -5084,6 +5246,78 @@ mod tests {
         assert!(c.api_key.as_deref().map(|k| !k.is_empty()).unwrap_or(false));
         // Secret is still never serialized.
         assert!(serde_json::to_string(&c).unwrap().contains("api_key") == false);
+    }
+
+    #[test]
+    fn ground_paper_links_cases_patterns_scenarios_and_detectors() {
+        use agent_eval_core::{
+            CatalogCounts, CatalogSnapshot, CascadeRecord, PatternFailure, PatternRecord,
+            ScenarioRecord,
+        };
+        let snap = CatalogSnapshot {
+            counts: CatalogCounts::default(),
+            scenarios: vec![ScenarioRecord {
+                id: "fin-pii-leak".into(),
+                title: "PII privacy leakage through agent messages".into(),
+                domain: "finance".into(),
+                severity: ScenarioSeverity::High,
+                protections: vec![],
+                attack_chain: vec![],
+                detection: vec![],
+                trace_id: None,
+            }],
+            trace_ids: vec![],
+            live: true,
+            patterns: vec![PatternRecord {
+                id: "pii-shield".into(),
+                name: "PII shield pattern".into(),
+                cat: "safety".into(),
+                domains: vec!["finance".into()],
+                summary: "Redact personal data from agent messages".into(),
+                how: vec![],
+                components: vec![],
+                diagram: String::new(),
+                failures: vec![PatternFailure {
+                    n: "PII leakage in messages".into(),
+                    sev: "high".into(),
+                    d: "personal data escapes in agent output".into(),
+                }],
+                protections: vec![],
+                related: vec![],
+            }],
+            cascades: vec![CascadeRecord {
+                id: "casc-pii-spread".into(),
+                name: "PII cascade spread".into(),
+                cls: "cascading".into(),
+                domain: "finance".into(),
+                summary: String::new(),
+                trigger: String::new(),
+                path: vec![],
+                amplifiers: vec![],
+                blast_radius: String::new(),
+                likelihood: String::new(),
+                impact: String::new(),
+                speed: String::new(),
+                detection: vec![],
+                mitigations: Default::default(),
+                pattern_refs: vec![],
+                scenario_refs: vec![],
+                trace_refs: vec![],
+                residual: String::new(),
+            }],
+            traces: vec![],
+        };
+        let g = ground_paper(
+            "Privacy leakage in multi-agent LLM systems",
+            "We study PII leakage and secret exfiltration across multi-agent messages, and anomaly detection for rogue agents. Personal data spreads between agents.",
+            &snap,
+        );
+        assert!(g.case_ids.iter().any(|c| c.contains("pii") || c.contains("exfil")), "cases: {:?}", g.case_ids);
+        assert_eq!(g.pattern_ids, vec!["pii-shield".to_string()]);
+        assert_eq!(g.scenario_ids, vec!["fin-pii-leak".to_string()]);
+        assert_eq!(g.status, "partial");
+        assert!(g.facts.len() >= 4, "facts: {:?}", g.facts);
+        assert!(g.facts.iter().any(|f| f[1].contains("patterns.json")));
     }
 
     #[test]

@@ -1083,6 +1083,37 @@ const PS_PLANE = {
   tool: ["Action plane", "pl-action", "the agent touches the world here — tool calls and external effects"],
 };
 function psPlane(t) { return PS_PLANE[t] || ["Observation plane", "pl-obs", "telemetry/evidence recorded here"]; }
+let PS_PLANE_FILTER = null;
+const PS_PLANE_KEYS = [["pl-think", "Thinking"], ["pl-control", "Control"], ["pl-action", "Action"], ["pl-obs", "Observation"]];
+function renderPlanePills() {
+  const box = $("ps-plane-pills");
+  if (!box) return;
+  const steps = PS_CUR && Array.isArray(PS_CUR.steps) ? PS_CUR.steps : [];
+  const counts = {};
+  steps.forEach((st) => { const cls = psPlane(st.t)[1]; counts[cls] = (counts[cls] || 0) + 1; });
+  box.innerHTML = PS_PLANE_KEYS.map(([cls, label]) =>
+    "<button type='button' class='pill ps-plane-pill " + cls + (PS_PLANE_FILTER === cls ? " on" : "") + "' data-plane='" + cls + "'>" +
+    esc(label) + " (" + (counts[cls] || 0) + ")</button>").join("");
+}
+function applyPlaneHighlight() {
+  const on = $("ps-plane-toggle") && $("ps-plane-toggle").checked && PS_PLANE_FILTER;
+  const wrap = $("ps-diagramwrap");
+  if (wrap) wrap.classList.toggle("plane-dim", !!on);
+  const steps = PS_CUR && Array.isArray(PS_CUR.steps) ? PS_CUR.steps : [];
+  document.querySelectorAll("#ps-steps .ps-step").forEach((el, i) => {
+    const match = on && steps[i] && psPlane(steps[i].t)[1] === PS_PLANE_FILTER;
+    el.classList.toggle("ps-plane-match", !!match);
+    el.classList.toggle("dimmed", !!on && !match);
+  });
+  // Diagram nodes: highlight every node owned by a step of this plane.
+  const nodePlane = {};
+  steps.forEach((st) => { if (st.node) nodePlane[st.node] = psPlane(st.t)[1]; });
+  document.querySelectorAll("#ps-diagramwrap .node").forEach((g) => {
+    const nid = (g.dataset && g.dataset.id) || g.id || "";
+    PS_PLANE_KEYS.forEach(([cls]) => g.classList.toggle(cls, !!on && nodePlane[nid] === cls && PS_PLANE_FILTER === cls));
+  });
+  renderPlanePills();
+}
 function psPlaneChip(t) {
   const [label, cls] = psPlane(t);
   return "<span class='ps-plane " + cls + "'>" + esc(label) + "</span>";
@@ -1141,7 +1172,7 @@ async function psLoadTrace(id) {
   $("ps-diagramwrap").innerHTML = t.flow
     ? '<div class="markdown">' + mdRender("```mermaid\n" + t.flow + "\n```") + "</div>"
     : "<p class='hint'>This trace ships no flow diagram.</p>";
-  activateMermaid("#ps-diagramwrap");
+  await activateMermaid("#ps-diagramwrap");
   $("ps-steps").innerHTML = steps.length
     ? steps.map((st, i) => "<div class='ps-step' data-step='" + i + "'>" + (i + 1) + ". " + esc(st.title || st.n || ("step " + (i + 1))) +
       psPlaneChip(st.t) + " <span class='hint'>[" + esc(st.t || st.status || "?") + "]</span></div>").join("")
@@ -1149,7 +1180,11 @@ async function psLoadTrace(id) {
   if (!(window.SCENARIOS || []).length) { try { await loadScenarioOptions(); } catch (e) { /* engine bridge optional */ } }
   $("ps-run-engine").disabled = !((window.SCENARIOS || []).some((x) => x.id === t.scenario_id) ||
     [...$("sim-scenario").options].some((o) => o.value === t.scenario_id));
+  PS_PLANE_FILTER = null;
+  if ($("ps-plane-toggle")) $("ps-plane-toggle").checked = false;
   psSetStep(0);
+  renderPlanePills();
+  applyPlaneHighlight();
 }
 function psSetStep(i) {
   const t = PS_CUR; if (!t) return;
@@ -1197,6 +1232,17 @@ $("ps-play").addEventListener("click", psPlayToggle);
 $("ps-next").addEventListener("click", () => { psStop(); psSetStep(PS_STEP + 1); });
 $("ps-prev").addEventListener("click", () => { psStop(); psSetStep(PS_STEP - 1); });
 $("ps-reset").addEventListener("click", () => { psStop(); psSetStep(0); });
+$("ps-plane-toggle").addEventListener("change", () => {
+  if (!$("ps-plane-toggle").checked) PS_PLANE_FILTER = null;
+  applyPlaneHighlight();
+});
+$("ps-plane-pills").addEventListener("click", (e) => {
+  const b = e.target.closest(".ps-plane-pill");
+  if (!b) return;
+  if (!$("ps-plane-toggle").checked) $("ps-plane-toggle").checked = true;
+  PS_PLANE_FILTER = PS_PLANE_FILTER === b.dataset.plane ? null : b.dataset.plane;
+  applyPlaneHighlight();
+});
 $("ps-steps").addEventListener("click", (e) => {
   const el = e.target.closest(".ps-step"); if (!el) return;
   psStop(); psSetStep(parseInt(el.dataset.step, 10) || 0);
@@ -2333,21 +2379,23 @@ function mermaidOptions() {
   };
 }
 
+let MERMAID_LOADING = null;
 async function ensureMermaid() {
   if (!window.mermaid) {
-    if (ensureMermaid.tried) return false;
-    ensureMermaid.tried = true;
-    try {
-      await new Promise((resolve, reject) => {
+    // Share ONE in-flight load: concurrent activations (init planes card +
+    // deep-linked pane) must all await the same script tag instead of the
+    // second caller bailing out while the library is still loading.
+    if (!MERMAID_LOADING) {
+      MERMAID_LOADING = new Promise((resolve, reject) => {
         const s = document.createElement("script");
         s.src = "/vendor/mermaid.min.js";
         s.onload = resolve;
         s.onerror = reject;
         document.head.appendChild(s);
-      });
-    } catch (e) {
-      return false; // diagrams stay code blocks (visible source, not a blank hole)
+      }).catch(() => { MERMAID_LOADING = null; });
     }
+    try { await MERMAID_LOADING; } catch (e) { return false; }
+    if (!window.mermaid) return false; // diagrams stay code blocks (visible source, not a blank hole)
   }
   try {
     window.mermaid.initialize(mermaidOptions());

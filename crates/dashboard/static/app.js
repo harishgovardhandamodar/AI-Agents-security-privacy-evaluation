@@ -2407,7 +2407,7 @@ async function rerenderMermaid() {
   mermaidRerenderBusy = true;
   try {
     window.mermaid.initialize(mermaidOptions());
-    const divs = document.querySelectorAll("#research-doc .mermaid[data-mermaid-src], #design-doc .mermaid[data-mermaid-src]");
+    const divs = document.querySelectorAll("#research-doc .mermaid[data-mermaid-src], #design-doc .mermaid[data-mermaid-src], #radar-list .mermaid[data-mermaid-src]");
     let n = 0;
     for (const div of divs) {
       try {
@@ -2706,6 +2706,33 @@ $("radar-ingest").onclick = async () => {
   }
 };
 
+function radarGroundDiagram(p) {
+  const gp = p.ground_preview || {};
+  const q = (t) => String(t == null ? "" : t).replace(/"/g, "'").replace(/\n/g, " ");
+  const L = ["flowchart LR"];
+  let n = 0; const nid = () => "G" + (n++);
+  const root = nid();
+  L.push("  " + root + "[\"Paper<br/>" + q(p.arxiv_id) + "\"]");
+  const ends = [];
+  const grp = (label, ids) => {
+    if (!ids || !ids.length) return;
+    const id = nid();
+    const shown = ids.slice(0, 3).join(", ") + (ids.length > 3 ? " +" + (ids.length - 3) + " more" : "");
+    L.push("  " + id + "[\"" + q(label) + " (" + ids.length + ")<br/>" + q(shown) + "\"]");
+    L.push("  " + root + " --> " + id);
+    ends.push(id);
+  };
+  grp("Catalog patterns", gp.pattern_ids);
+  grp("Catalog scenarios", gp.scenario_ids);
+  grp("Catalog cascades", gp.cascade_ids);
+  grp("A2A attack cases", gp.case_ids);
+  grp("Relevant detectors", gp.detectors);
+  const v = nid();
+  L.push("  " + v + "[\"Intake verdict<br/>" + q(gp.status || "?") + " · " + (gp.facts || 0) + " ground facts\"]");
+  if (ends.length) ends.forEach((e2) => L.push("  " + e2 + " --> " + v));
+  else L.push("  " + root + " --> " + v);
+  return L.join("\n");
+}
 function renderRadar(r) {
   const failed = (r.queries || []).filter((q) => !q.ok);
   const errHtml = failed.length
@@ -2724,8 +2751,11 @@ function renderRadar(r) {
           (p.ground_preview.case_ids || []).length + " A2A case(s)" +
           ((p.ground_preview.detectors || []).length ? " · detectors: " + esc((p.ground_preview.detectors || []).join(", ")) : "") +
           " → intake status <strong>" + esc(p.ground_preview.status || "?") + "</strong> (" + (p.ground_preview.facts || 0) + " ground facts)</p>" : "") +
-        "<p class='hint' style='margin-top:0.4rem'>" + esc(p.summary || "") + "</p></div>").join("")
+        "<p class='hint' style='margin-top:0.4rem'>" + esc(p.summary || "") + "</p>" +
+        (p.ground_preview ? "<details><summary>Grounding diagram</summary><div class='markdown'><pre class='mermaid-src' data-mermaid=\"" + esc(radarGroundDiagram(p)).replace(/"/g, "&quot;") + "\"><code>" + esc(radarGroundDiagram(p)) + "</code></pre></div></details>" : "") +
+        "</div>").join("")
     : "<p class='hint'>No papers in this window (or arXiv unreachable — see failures above).</p>");
+  activateMermaid("#radar-list");
 }
 
 function planMarkdown(r) {

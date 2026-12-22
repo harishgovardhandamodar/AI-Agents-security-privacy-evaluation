@@ -4189,7 +4189,7 @@ fn all_work_lites(st: &AppState) -> Vec<WorkLite> {
                 status: w.coverage_status.clone(),
                 case_ids: w.case_ids.clone(),
                 facts: w.ground.len().max(1),
-                diagrams: 0,
+                diagrams: crate::research::ingested_markdown(w).matches("```mermaid").count(),
             });
         }
     }
@@ -4216,7 +4216,8 @@ async fn research_list(State(st): State<Arc<AppState>>) -> Json<serde_json::Valu
             works.push(serde_json::json!({
                 "id": w.id, "title": w.title, "authors": w.authors, "venue": w.venue,
                 "year": w.year, "url": w.url, "group": w.group, "summary": w.summary,
-                "facts": w.ground.len().max(1), "diagrams": 0,
+                "facts": w.ground.len().max(1),
+                "diagrams": crate::research::ingested_markdown(w).matches("```mermaid").count(),
                 "topics": w.topics, "coverage_status": w.coverage_status,
                 "case_ids": w.case_ids, "ingested": true, "arxiv_id": w.arxiv_id,
                 "pattern_ids": w.pattern_ids, "scenario_ids": w.scenario_ids,

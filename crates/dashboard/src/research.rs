@@ -427,13 +427,69 @@ pub fn ingested_markdown(w: &IngestedWork) -> String {
         if w.detectors.is_empty() { String::new() } else { format!("- Relevant detectors: {}.", w.detectors.join(", ")) },
     ]
     .concat();
+    // Auto-grounded concept diagram (same Mermaid rendering path as
+    // embedded works): paper -> linked evidence groups -> verdict.
+    let q = |t: &str| t.replace('"', "'").replace('|', "/").replace('\n', " ");
+    let trunc = |t: &str, n: usize| -> String {
+        let t = q(t);
+        if t.chars().count() > n {
+            let mut out: String = t.chars().take(n - 1).collect();
+            out.push('…');
+            out
+        } else {
+            t
+        }
+    };
+    let mut dg = String::from("```mermaid\nflowchart LR\n");
+    dg.push_str(&format!(
+        "  P[\"Paper<br/>{}<br/>arXiv:{}\"]\n",
+        trunc(&w.title, 60),
+        w.arxiv_id
+    ));
+    let mut ends: Vec<String> = Vec::new();
+    let mut group = |id: &str, label: &str, ids: &[String]| {
+        if ids.is_empty() {
+            return;
+        }
+        let shown = ids.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        let more = if ids.len() > 3 {
+            format!(" +{} more", ids.len() - 3)
+        } else {
+            String::new()
+        };
+        dg.push_str(&format!(
+            "  {id}[\"{label} ({})<br/>{}{more}\"]\n  P --> {id}\n",
+            ids.len(),
+            q(&shown)
+        ));
+        ends.push(id.to_string());
+    };
+    group("PAT", "Catalog patterns", &w.pattern_ids);
+    group("SCN", "Catalog scenarios", &w.scenario_ids);
+    group("CAS", "Catalog cascades", &w.cascade_ids);
+    group("CASE", "A2A attack cases", &w.case_ids);
+    group("DET", "Relevant detectors", &w.detectors);
+    dg.push_str(&format!(
+        "  V[\"Intake verdict<br/>{} · {} ground facts\"]\n",
+        w.coverage_status,
+        ground_rows.len()
+    ));
+    if ends.is_empty() {
+        dg.push_str("  P --> V\n");
+    } else {
+        for e in &ends {
+            dg.push_str(&format!("  {e} --> V\n"));
+        }
+    }
+    dg.push_str("```\n");
     format!(
-        "# {}\n\n{} · {} · arXiv:{}\n\n## Abstract\n\n{}\n\n## Intake assessment\n\n- {}\n- Topics: {}.\n{}\n\n## Ground information (intake)\n\n| claim | source |\n|---|---|\n{}\n",
+        "# {}\n\n{} · {} · arXiv:{}\n\n## Abstract\n\n{}\n\n## Concept diagram (auto-grounded at intake)\n\n{}\n## Intake assessment\n\n- {}\n- Topics: {}.\n{}\n\n## Ground information (intake)\n\n| claim | source |\n|---|---|\n{}\n",
         w.title,
         w.authors,
         w.venue,
         w.arxiv_id,
         w.abstract_text,
+        dg,
         status_note,
         w.topics.join(", "),
         links,
@@ -490,6 +546,39 @@ mod tests {
                 w.id
             );
         }
+    }
+
+    #[test]
+    fn ingested_markdown_carries_grounding_diagram() {
+        let w = IngestedWork {
+            id: "radar-1".into(),
+            title: "Swarm botnets and PII leakage in fleets".into(),
+            authors: "A. Researcher".into(),
+            venue: "arXiv:9999.00001".into(),
+            year: "2026".into(),
+            url: "https://arxiv.org/abs/9999.00001".into(),
+            group: "Radar intake".into(),
+            summary: "Botnet swarms.".into(),
+            topics: vec!["swarms".into(), "privacy".into()],
+            coverage_status: "partial".into(),
+            case_ids: vec!["a2a-pii-leak".into()],
+            arxiv_id: "9999.00001".into(),
+            published: "2026-01-01".into(),
+            abstract_text: "We study botnet swarms. PII leaks across agents.".into(),
+            ingested_at_ms: 1,
+            ground: vec![
+                ["Grounds to catalog pattern `handoff-swarm`".into(), "AI-Agents-Patterns catalog (patterns.json)".into()],
+            ],
+            pattern_ids: vec!["handoff-swarm".into()],
+            scenario_ids: vec![],
+            cascade_ids: vec![],
+            detectors: vec!["behaviour".into()],
+        };
+        let md = ingested_markdown(&w);
+        assert!(md.contains("```mermaid"), "ingested paper needs a diagram:\n{md}");
+        assert!(md.contains("flowchart LR"));
+        assert!(md.contains("handoff-swarm") && md.contains("a2a-pii-leak"));
+        assert!(md.contains("Intake verdict"));
     }
 
     #[test]

@@ -98,6 +98,17 @@
         <div class="row"><button id="agent-load">Load / update</button><span id="agent-msg" class="msg"></span></div>
       </div>
     </div>
+    <div class="card" id="agent-diagram-card">
+      <p class="eyebrow">Agents · follow the concepts</p>
+      <h2>Agent concept diagram</h2>
+      <p class="hint">Every agent row has a <strong>diagram</strong> button. It renders that agent's own spec as a Pattern-Sims-style flow — topology → inputs/data → enforcement controls → detectors → watched rogue → blast-isolated output — with a plain-language explanation of each concept, so you can follow what the Simulate/Playbook/Swarms results actually mean for this agent shape.</p>
+      <div id="agent-diagramwrap"><p class="hint">Pick “diagram” on any agent above.</p></div>
+      <div id="agent-diagram-explain"></div>
+      <div class="row">
+        <button id="agent-diagram-simulate" class="mini" disabled>Open in Simulate →</button>
+        <button id="agent-diagram-patterns" class="mini">Replay catalog traces (Pattern Sims) →</button>
+      </div>
+    </div>
   </section>
 
   <!-- SIMULATE -->

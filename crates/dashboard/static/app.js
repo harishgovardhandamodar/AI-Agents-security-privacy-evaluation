@@ -205,6 +205,100 @@ function renderScenarioDetail() {
   }
 }
 
+/* ---------- agent concept diagrams (Agents tab, Pattern-Sims style) ---------- */
+const TOPOLOGY_DESC = {
+  "single-agent": "one agent, one task frame — smallest blast surface",
+  "sequential-pipeline": "A → B → C handoffs; a bad step feeds the next",
+  "supervisor-workers": "a supervisor fans out to workers; the centre sees joint evidence (and can be a single point of compromise)",
+  "peer-swarm": "N peers, voting/debate; high fan-out, fast spread",
+  "hierarchical-fleet": "managers per cell; compromise can climb the hierarchy",
+  "human-gated": "a human must approve irreversible steps",
+  "tool-gateway": "all tool calls pass one policy gateway",
+  "blackboard": "shared memory/blackboard; poisoned context reaches every reader",
+};
+const CONTROL_DESC = {
+  "sandbox": "sandboxed execution — the agent runs sealed from the host",
+  "egress": "network egress control — what may leave, and where",
+  "least-priv": "capability-scoped tokens — only the powers this task needs",
+  "fanout": "fan-out caps — bounds how fast one agent can spawn/contact others (degree cap in the swarm engine)",
+  "approval": "approval gate — irreversible actions need a human go-ahead",
+  "attestation": "peer attestation — peers vouch for each other; helps spot collusion",
+  "auto-quarantine": "automated isolation — machine-speed containment (+2 ticks)",
+  "kill-switch": "circuit breaker — freeze the session (+6 ticks)",
+  "memory-scrub": "memory scrub on release — forget context after use",
+  "audit": "immutable audit trail — evidence survives for triage",
+};
+const DETECTOR_DESC = {
+  "behaviour": "behaviour detector — watches action patterns (strong vs exfil/abuse/sybil)",
+  "goal": "goal detector — watches drift from the assigned task (strong vs hijack)",
+  "collusion": "collusion detector — watches peer joint patterns (the only lens that sees colluding rogues early)",
+};
+const ISOLATION_CONTAINMENT = { "none": 0, "process": 0.25, "container": 0.55, "vm": 0.75, "sandbox-no-net": 0.9, "airgap": 0.98 };
+const BLAST_RANK = { "single-request": 0, "single-agent": 1, "service": 2, "tenant": 3, "fleet": 4, "org": 5, "ecosystem": 6 };
+let AGENT_DIAGRAM_ID = null;
+function ml(t) { return String(t == null ? "" : t).replace(/"/g, "'").replace(/\n/g, " "); }
+function buildAgentDiagram(a) {
+  const L = ["flowchart TD"];
+  let n = 0; const nid = () => "N" + (n++);
+  const first = nid();
+  L.push('  ' + first + '["' + ml(a.name || a.id) + '<br/>' + ml(a.topology || "?") + " · autonomy " + ml(a.autonomy || "?") + " · " + ml(a.criticality || "?") + '"]');
+  let prev = first;
+  const link = (label) => { const id = nid(); L.push('  ' + id + '["' + ml(label) + '"]'); L.push("  " + prev + " --> " + id); prev = id; };
+  const inputs = [];
+  if (a.actions && a.actions.length) inputs.push("actions: " + a.actions.join(", "));
+  if (a.data_classes && a.data_classes.length) inputs.push("data: " + a.data_classes.join(", "));
+  if (a.sensitivity) inputs.push("sensitivity: " + a.sensitivity);
+  if (a.approval_gate) inputs.push("approval: " + a.approval_gate);
+  if (inputs.length) link("Inputs & authority<br/>" + inputs.join("<br/>"));
+  const ctrls = a.controls || [];
+  if (ctrls.length) ctrls.forEach((c) => link("Control: " + c));
+  else link("NO enforcement controls<br/>ambient authority — a steered agent has nothing in its way");
+  const dets = a.detectors || [];
+  if (dets.length) dets.forEach((d) => link("Detector: " + d));
+  else link("NO detectors<br/>nothing watches behaviour, goal or collusion");
+  if (a.watch_archetype) link("Watches rogue: " + a.watch_archetype + "<br/>detect → contain");
+  const blastRank = BLAST_RANK[a.blast];
+  link("Output within blast: " + (a.blast || "?") + (blastRank != null ? " (rank " + blastRank + "/6)" : "") +
+    "<br/>isolation: " + (a.isolation || "?") + " (containment " + (ISOLATION_CONTAINMENT[a.isolation] != null ? ISOLATION_CONTAINMENT[a.isolation] : "?") + ")");
+  return L.join("\n");
+}
+function renderAgentDiagram(a) {
+  AGENT_DIAGRAM_ID = a.id;
+  const box = $("agent-diagramwrap");
+  box.innerHTML = '<div class="markdown">' + mdRender("```mermaid\n" + buildAgentDiagram(a) + "\n```") + "</div>";
+  activateMermaid("#agent-diagramwrap");
+  const ctrls = a.controls || [], dets = a.detectors || [];
+  const ex = [];
+  ex.push("<strong>" + esc(a.id) + "</strong> — follow the flow top to bottom:");
+  ex.push("<strong>Topology (" + esc(a.topology || "?") + "):</strong> " + esc(TOPOLOGY_DESC[a.topology] || "composition shape of this agent"));
+  ex.push("<strong>Authority & data:</strong> actions [" + esc((a.actions || []).join(", ") || "—") + "], data classes [" + esc((a.data_classes || []).join(", ") || "—") + "], sensitivity " + esc(a.sensitivity || "?") + ", approval " + esc(a.approval_gate || "?") + ". This is what the guardrails below must protect.");
+  if (ctrls.length) ex.push("<strong>Enforcement controls (" + ctrls.length + "):</strong><ul>" + ctrls.map((c) => "<li><code>" + esc(c) + "</code> — " + esc(CONTROL_DESC[c] || "enforcement control") + "</li>").join("") + "</ul>");
+  else ex.push("<strong>Enforcement controls: none.</strong> Nothing deterministically stops a steered agent — the unmanaged baseline. Simulate results for this agent show the floor every guarded agent is compared against.");
+  if (dets.length) ex.push("<strong>Detectors (" + dets.length + "):</strong><ul>" + dets.map((d) => "<li>" + esc(DETECTOR_DESC[d] || d) + "</li>").join("") + "</ul>");
+  else ex.push("<strong>Detectors: none.</strong> Detection rate in sims is 0% by construction (no detectors, no detections) — visibility must be guarded explicitly.");
+  if (a.watch_archetype) ex.push("<strong>Watched rogue:</strong> " + esc(a.watch_archetype) + " — sims inject this archetype; early≤10 ticks and MTTD are the visibility metrics to read (see docs/METRICS.md).");
+  const blastRank = BLAST_RANK[a.blast];
+  ex.push("<strong>Blast radius:</strong> " + esc(a.blast || "?") + (blastRank != null ? " (rank " + blastRank + " of 0–6)" : "") + " is the configured ceiling; realized damage is peak compromised in results. <strong>Isolation:</strong> " + esc(a.isolation || "?") + " (containment " + esc(ISOLATION_CONTAINMENT[a.isolation] != null ? ISOLATION_CONTAINMENT[a.isolation] : "?") + ") bounds spread even when detection misses.");
+  $("agent-diagram-explain").innerHTML = "<ol>" + ex.map((x) => "<li>" + x + "</li>").join("") + "</ol>";
+  $("agent-diagram-simulate").disabled = false;
+  $("agent-diagram-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+document.addEventListener("click", (e) => {
+  const d = e.target.closest(".agent-diagram[data-id]");
+  if (!d) return;
+  const a = (AGENTS || []).find((x) => x.id === d.dataset.id);
+  if (a) renderAgentDiagram(a);
+});
+$("agent-diagram-simulate").addEventListener("click", () => {
+  if (!AGENT_DIAGRAM_ID) return;
+  ["sim-agent", "pb-agent", "plan-agent", "mon-agent"].forEach((id) => {
+    const sel = $(id);
+    if (sel && [...sel.options].some((o) => o.value === AGENT_DIAGRAM_ID)) sel.value = AGENT_DIAGRAM_ID;
+  });
+  showPane("simulate");
+});
+$("agent-diagram-patterns").addEventListener("click", () => showPane("patternsims"));
+
 async function reloadAgents() {
   AGENTS = await api("/api/agents");
   const tb = $("agents-table").querySelector("tbody");
@@ -219,6 +313,13 @@ async function reloadAgents() {
       "</td><td>" + a.isolation + "</td><td>" + a.controls.length + "</td><td>" + a.detectors.length +
       "</td><td>" + (a.watch_archetype || "—") + "</td>";
     const td = document.createElement("td");
+    const dia = document.createElement("button");
+    dia.className = "mini agent-diagram";
+    dia.dataset.id = a.id;
+    dia.textContent = "diagram";
+    dia.title = "Show concept diagram for " + a.id;
+    td.appendChild(dia);
+    td.appendChild(document.createTextNode(" "));
     const del = document.createElement("button");
     del.className = "mini danger";
     del.textContent = "delete";

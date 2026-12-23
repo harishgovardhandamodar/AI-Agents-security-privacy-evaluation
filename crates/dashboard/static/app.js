@@ -4909,6 +4909,13 @@ function swarmGraphLoop(wrapId, seq) {
   drawSwarm3D(wrapId);
   g.raf = requestAnimationFrame(() => swarmGraphLoop(wrapId, seq));
 }
+function swarmStopAuto(wrapId) {
+  const g = SWARM_GRAPHS[wrapId];
+  if (!g) return;
+  g.view.auto = false;
+  const b = document.querySelector("#" + CSS.escape(wrapId) + " .sg-btn[data-act='rot']");
+  if (b) b.classList.remove("on");
+}
 function renderSwarmGraph(wrapId, resp, topo) {
   const wrap = $(wrapId);
   if (!wrap || !resp || !(resp.topology_edges || []).length) {
@@ -4967,6 +4974,7 @@ function renderSwarmGraph(wrapId, resp, topo) {
     "<p class='hint' style='margin:0.2rem 0'>" + esc(shapeName) + " · n=" + n + " · " +
     (topo === "single-agent" ? "no inter-agent edges drawn" : "edges=" + seenEdge.size) + "</p>");
   canvas.addEventListener("pointerdown", (e) => {
+    swarmStopAuto(wrapId);
     g.dragging = true; g.dragMoved = 0;
     g.dragStart = { x: e.clientX, y: e.clientY };
     canvas.setPointerCapture(e.pointerId);
@@ -4998,12 +5006,14 @@ function renderSwarmGraph(wrapId, resp, topo) {
   canvas.addEventListener("pointercancel", () => { g.dragging = false; });
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
+    swarmStopAuto(wrapId);
     g.view.dist = Math.max(380, Math.min(2600, g.view.dist * Math.exp(e.deltaY * 0.0011)));
   }, { passive: false });
   wrap.querySelectorAll(".sg-btn").forEach((b) => b.addEventListener("click", (e) => {
     e.stopPropagation();
     const act = b.dataset.act;
     if (act === "rot") { g.view.auto = !g.view.auto; b.classList.toggle("on", g.view.auto); }
+    else swarmStopAuto(wrapId);
     if (act === "zin") g.view.dist = Math.max(380, g.view.dist / 1.25);
     if (act === "zout") g.view.dist = Math.min(2600, g.view.dist * 1.25);
     if (act === "fit") { g.view.az = g.view.flat ? 0 : -0.65; g.view.pol = g.view.flat ? Math.PI / 2 : 1.02; g.view.dist = 980; g.view.tx = 0; g.view.ty = 10; }

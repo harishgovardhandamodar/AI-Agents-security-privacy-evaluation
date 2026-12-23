@@ -2852,6 +2852,7 @@ function mermaidOptions() {
       secondaryColor: cssVar("--color-surface", dark ? "#12151a" : "#ffffff"),
       tertiaryColor: cssVar("--color-surface-hover", dark ? "#1f242b" : "#dde1e8"),
       lineColor: cssVar("--color-accent", dark ? "#f0b03a" : "#e8a21c"),
+      edgeLabelBackground: dark ? "transparent" : "#ffffff",
       textColor: cssVar("--color-text", dark ? "#e9ecf0" : "#12161c"),
     },
   };

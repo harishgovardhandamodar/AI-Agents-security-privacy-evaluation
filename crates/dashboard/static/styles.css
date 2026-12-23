@@ -265,6 +265,16 @@ td.bad { color: var(--color-danger); font-weight: bold; }
 .markdown blockquote { border-left: 3px solid var(--color-accent); margin: 0.5rem 0; padding: 0.25rem 0.75rem; color: var(--color-muted); }
 .markdown .mermaid { display: flex; justify-content: center; background: var(--color-term); border: 1px solid var(--color-border); border-radius: 8px; padding: 0.6rem 0.4rem; overflow-x: auto; margin: 0.6rem 0; }
 .markdown .mermaid svg { max-width: 100%; height: auto; }
+/* Light-mode Mermaid correction: edge-label text renders white on a
+   transparent pill under the default theme (invisible on light cards).
+   Force dark label text on a near-white pill in light/white themes;
+   this also covers zoom-overlay clones (svg root carries .mermaid). */
+[data-theme="light"] .mermaid .edgeLabel text,
+[data-theme="white"] .mermaid .edgeLabel text { fill: #242a33 !important; }
+[data-theme="light"] .mermaid .edgeLabel rect,
+[data-theme="white"] .mermaid .edgeLabel rect { fill: rgba(255, 255, 255, 0.92) !important; }
+[data-theme="light"] .mermaid .cluster text,
+[data-theme="white"] .mermaid .cluster text { fill: #242a33 !important; }
 .markdown pre.mermaid-error { border-color: var(--color-danger); }
 .markdown .mermaid-src { max-height: 220px; }
 .checkgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0.15rem 0.75rem; margin: 0.5rem 0; font-size: 0.85rem; }

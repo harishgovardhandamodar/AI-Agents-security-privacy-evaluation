@@ -2994,7 +2994,7 @@ async function rerenderMermaid() {
   mermaidRerenderBusy = true;
   try {
     window.mermaid.initialize(mermaidOptions());
-    const divs = document.querySelectorAll("#research-doc .mermaid[data-mermaid-src], #design-doc .mermaid[data-mermaid-src], #radar-list .mermaid[data-mermaid-src]");
+    const divs = document.querySelectorAll(".mermaid[data-mermaid-src]");
     let n = 0;
     for (const div of divs) {
       try {
@@ -3759,6 +3759,14 @@ function applyTheme(pref) {
     ? (!window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
     : pref;
   document.documentElement.setAttribute("data-theme", t);
+  const tb = $("theme-toggle");
+  if (tb) {
+    const isLight = t === "light" || t === "white";
+    tb.textContent = isLight ? "🌙 Dark" : "☀ Light";
+    tb.title = isLight ? "Switch to dark mode" : "Switch to light mode";
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", t === "oled" ? "#000000" : (t === "light" || t === "white") ? "#f4f6f9" : "#0a0c0f");
   refreshChartColors();
   redrawAllCharts();
   rerenderMermaid();
@@ -3776,6 +3784,18 @@ function initTheme() {
       pref = sel.value;
       try { localStorage.setItem(THEME_KEY, pref); } catch (e) {}
       applyTheme(pref);
+      if (CONS_LOADED) renderConsumption(CONS_LAST);
+    };
+  }
+  const tb = $("theme-toggle");
+  if (tb) {
+    tb.onclick = () => {
+      const cur = document.documentElement.getAttribute("data-theme") || "dark";
+      const next = (cur === "light" || cur === "white") ? "dark" : "light";
+      pref = next;
+      try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+      if (sel) sel.value = next;
+      applyTheme(next);
       if (CONS_LOADED) renderConsumption(CONS_LAST);
     };
   }
@@ -4837,6 +4857,11 @@ function drawSwarm3D(wrapId) {
   const nbrs = new Set();
   seeds.forEach((s0) => (adj[s0] || []).forEach((v) => { if (!seeds.has(v)) nbrs.add(v); }));
   const maxDeg = Math.max(1, ...adj.map((a) => (a || []).length));
+  const th = document.documentElement.getAttribute("data-theme") || "dark";
+  const lightTh = th === "light" || th === "white";
+  const unguardedFill = lightTh ? "#a9b2c0" : "#39424e";
+  const labelColor = lightTh ? "#1f242c" : "#e6edf3";
+  const edgeBase = lightTh ? "rgba(90,100,118," : "rgba(139,148,158,";
   const proj = swarmProject(g);
   g.proj = proj;
   ctx.clearRect(0, 0, g.w, g.h);
@@ -4857,7 +4882,7 @@ function drawSwarm3D(wrapId) {
     for (const [i, j] of edges) {
       const hot = seeds.has(i) || seeds.has(j);
       const depthT = Math.max(0, Math.min(1, ((proj[i][2] + proj[j][2]) / 2) / 400 + 0.5));
-      ctx.strokeStyle = hot ? "rgba(240,176,58," + (0.55 + 0.45 * depthT).toFixed(2) + ")" : "rgba(139,148,158," + (0.10 + 0.22 * depthT).toFixed(2) + ")";
+      ctx.strokeStyle = hot ? "rgba(240,176,58," + (0.55 + 0.45 * depthT).toFixed(2) + ")" : edgeBase + (0.10 + 0.22 * depthT).toFixed(2) + ")";
       ctx.lineWidth = hot ? 2.2 : 1;
       ctx.setLineDash(hot ? [6, 4] : []);
       ctx.lineDashOffset = hot ? -performance.now() / 28 : 0;
@@ -4879,7 +4904,7 @@ function drawSwarm3D(wrapId) {
     const isSeed = seeds.has(i), isNbr = nbrs.has(i), isGuarded = guarded.has(i);
     ctx.beginPath();
     ctx.arc(px, py, ri, 0, 2 * Math.PI);
-    ctx.fillStyle = isSeed ? "#f85149" : isGuarded ? "rgba(63,208,143,0.32)" : "#39424e";
+    ctx.fillStyle = isSeed ? "#f85149" : isGuarded ? "rgba(63,208,143,0.32)" : unguardedFill;
     ctx.fill();
     ctx.strokeStyle = isSeed ? "#f85149" : isNbr ? "#f0b03a" : isGuarded ? "#3fb950" : "rgba(190,200,215,0.75)";
     ctx.lineWidth = isSeed || isNbr ? 2.2 / Math.max(0.4, s) : 1.3 / Math.max(0.4, s);
@@ -4889,13 +4914,13 @@ function drawSwarm3D(wrapId) {
     if (i === focusIdx) {
       ctx.beginPath();
       ctx.arc(px, py, ri + 4, 0, 2 * Math.PI);
-      ctx.strokeStyle = "#e6edf3";
+      ctx.strokeStyle = lightTh ? "#111827" : "#e6edf3";
       ctx.lineWidth = 2.5;
       ctx.stroke();
     }
     const labelIt = g.view.labels && (isSeed || isNbr || (g.topo === "supervisor-workers" && i === 0) || (maxDeg >= 4 && deg >= maxDeg));
     if (labelIt) {
-      ctx.fillStyle = "#e6edf3";
+      ctx.fillStyle = labelColor;
       ctx.font = "bold 11px ui-monospace, monospace";
       ctx.textAlign = "center";
       ctx.fillText(isSeed ? "R" + i : String(i), px, py - ri - 4);

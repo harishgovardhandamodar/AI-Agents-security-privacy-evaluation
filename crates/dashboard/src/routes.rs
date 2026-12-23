@@ -82,6 +82,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/research/ingest", post(api_research_ingest))
         .route("/api/research/{id}/summarize", post(api_research_summarize))
         .route("/vendor/mermaid.min.js", get(vendor_mermaid))
+        .route("/favicon.svg", get(favicon_svg))
+        .route("/apple-touch-icon.png", get(apple_touch_icon))
         .route("/assets/hierarchical-3d.gif", get(hierarchical_3d_gif))
         .with_state(state)
 }
@@ -5753,6 +5755,14 @@ suite links are hints to verify against the abstract, not facts to force in.";
 async fn hierarchical_3d_gif() -> ([(&'static str, &'static str); 1], Vec<u8>) {
     const GIF: &[u8] = include_bytes!("../static/assets/hierarchical-3d.gif");
     ([("content-type", "image/gif")], GIF.to_vec())
+}
+
+async fn favicon_svg() -> ([(&'static str, &'static str); 1], &'static [u8]) {
+    ([("content-type", "image/svg+xml")], include_bytes!("../static/favicon.svg"))
+}
+
+async fn apple_touch_icon() -> ([(&'static str, &'static str); 1], &'static [u8]) {
+    ([("content-type", "image/png")], include_bytes!("../static/apple-touch-icon.png"))
 }
 
 /// Mermaid (UMD build) embedded at compile time from

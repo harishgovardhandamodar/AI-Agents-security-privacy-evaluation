@@ -18,6 +18,8 @@
 </script>
 <meta name="theme-color" content="#0a0c0f">
 <title>Agent Eval — Security / Privacy Dashboard</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -25,7 +27,7 @@
 <div class="app-shell">
   <aside class="app-side">
     <div class="brand">
-      <span class="brand__mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
+      <span class="brand__mark"><img src="/favicon.svg" width="30" height="30" alt="Agent Eval logo: a shield enclosing a swarm graph with one rogue node contained"></span>
       Agent Eval <span class="brand__dash">security / privacy</span>
     </div>
     <div>
@@ -60,6 +62,7 @@
       <div class="backends">
         <span id="backend-pill" class="pill unknown">backends: …</span>
         <button id="backend-refresh" title="Re-probe model backends" aria-label="Re-probe model backends">↻</button>
+        <button id="theme-toggle" class="mini" title="Switch to light mode" aria-label="Toggle light or dark mode">☀ Light</button>
         <button class="mini help-open" title="Help: shortcuts &amp; how to read results (?)" aria-label="Open help">?</button>
       </div>
     </header>
@@ -250,7 +253,7 @@
       <h3>Swarm architecture diagrams (Pattern-Sims style)</h3>
       <p class="hint">How messages — and rogues — actually flow in each topology. The Control plane (policy gate, detectors, audit) is drawn where it sits per topology: a rogue spreads along the solid edges; dashed edges are observation. Click any diagram for the full-screen zoom view. The rogue simulator below runs the selected topology's dynamics live.</p>
       <div class="formgrid">
-        <label>topology <select id="ps-diagram-topology"><option value="peer-swarm">peer-swarm</option><option value="supervisor-workers">supervisor-workers</option><option value="sequential-pipeline">sequential-pipeline</option><option value="hierarchical-fleet">hierarchical-fleet</option><option value="human-gated">human-gated</option><option value="tool-gateway">tool-gateway</option><option value="blackboard">blackboard</option><option value="single-agent">single-agent</option></select></label>
+        <label>topology <select id="ps-diagram-topology"><option value="peer-swarm">peer-swarm — council / debate / voting peers</option><option value="supervisor-workers">supervisor-workers — supervisor + workers</option><option value="sequential-pipeline">sequential-pipeline — handoff chain A→B→C</option><option value="hierarchical-fleet">hierarchical-fleet — managers per cell</option><option value="human-gated">human-gated — human approval gate</option><option value="tool-gateway">tool-gateway — policy gateway before tools</option><option value="blackboard">blackboard — shared memory board</option><option value="single-agent">single-agent — one agent loop</option></select></label>
       </div>
       <div id="ps-swarm-diagramwrap"><p class="hint">Loading topology diagram…</p></div>
       <div id="ps-swarm-diagram-explain" class="hint" style="margin-top:0.5rem"></div>
@@ -265,7 +268,7 @@
       <div class="formgrid">
         <label>agent preset <select id="ps-agent"></select></label>
         <label>rogue archetype <select id="ps-arch"><option value="">preset default</option><option>hijack</option><option>exfil</option><option>abuse</option><option>collude</option><option>drift</option><option>sybil</option></select></label>
-        <label>topology <select id="ps-topology"><option value="">preset default</option><option>sequential-pipeline</option><option>supervisor-workers</option><option>peer-swarm</option><option>hierarchical-fleet</option><option>human-gated</option><option>tool-gateway</option><option>blackboard</option></select></label>
+        <label>topology <select id="ps-topology"><option value="">preset default</option><option value="sequential-pipeline">sequential-pipeline — handoff chain A→B→C</option><option value="supervisor-workers">supervisor-workers — supervisor + workers</option><option value="peer-swarm">peer-swarm — council / debate / voting peers</option><option value="hierarchical-fleet">hierarchical-fleet — managers per cell</option><option value="human-gated">human-gated — human approval gate</option><option value="tool-gateway">tool-gateway — policy gateway before tools</option><option value="blackboard">blackboard — shared memory board</option></select></label>
         <label>swarm <input id="ps-swarm" type="number" value="120" min="1" max="1000"></label>
         <label>ticks <input id="ps-ticks" type="number" value="80" min="1" max="500"></label>
         <label>inject <input id="ps-inject" type="number" value="6" min="0" max="1000"></label>
@@ -288,6 +291,8 @@
       <div id="ps-rogue-out"></div>
       <div class="cons-chartwrap" style="margin-top:0.6rem"><canvas role="img" aria-label="Compromised vs detected trajectory" id="ps-rogue-chart" width="900" height="260"></canvas></div>
       <div class="cons-scroll" id="ps-rogue-table" style="margin-top:0.6rem"></div>
+      <h4 style="margin-top:0.75rem">Swarm graph — topology + one-step rogue messages</h4>
+      <div id="ps-rogue-graphwrap"><p class="hint">Run the simulator to draw its graph.</p></div>
     </div>
 
     <div class="card">
@@ -516,6 +521,78 @@
   </section>
 
   <!-- CAMPAIGN -->
+  <!-- SWARM LAB -->
+  <section id="tab-swarmlab" class="tab">
+    <div class="card">
+      <p class="eyebrow">Swarms · lab</p>
+      <h2>Swarm Lab — design a swarm experiment, run the coverage sweep, keep the verdict</h2>
+      <p class="hint">Modeled on the sibling <strong>Guardrail Lab</strong>: describe an agent/swarm idea (or seed it from a catalog pattern/scenario), get a deterministic risk + controls analysis, then run the guardrail-scaling sweep on this app's fleet engine and save the lab for comparison. Idea analysis is keyword heuristics over your text (auditable, not an LLM) — every suggestion stays editable below.</p>
+      <label>experiment idea
+        <textarea id="sl-idea" rows="3" style="width:100%;box-sizing:border-box" placeholder="e.g. A peer swarm of refund agents with PII access and payment tools; worried about colluding rogues leaking customer data across agents…"></textarea>
+      </label>
+      <div class="row">
+        <button id="sl-analyze">Analyze idea →</button>
+        <button class="mini sl-example" data-ex="A peer swarm of refund agents with PII access and payment tools; worried about colluding rogues leaking customer data across agents">example: peer refunds + PII</button>
+        <button class="mini sl-example" data-ex="A coding agent fleet with prod access that spawns sub-agents; one hijacked worker could drift the whole fleet">example: coding fleet drift</button>
+        <button class="mini sl-example" data-ex="A supervisor-worker research swarm where workers exfiltrate secrets through shared memory; spend is human-gated">example: supervisor exfil</button>
+        <span id="sl-analyze-msg" class="msg"></span>
+      </div>
+      <div id="sl-analysis"><p class="hint">No analysis yet — describe the swarm above or seed from the catalog below.</p></div>
+      <div id="sl-diagramwrap"><p class="hint">Topology diagram appears here.</p></div>
+      <h3 style="margin-top:1rem">Swarm graph — topology + one step of messages</h3>
+      <p class="hint">The actual graph from the last fleet run at 50% guarded coverage (auto-runs on lab load and topology change): nodes are agents positioned by topology, lines are real message edges. <strong>Red</strong> = injected seed rogues; <strong>amber rings</strong> = their direct neighbors, i.e. who receives a rogue message in one step; <strong>green rings</strong> = guarded slots; dim = unguarded. Click to zoom.</p>
+      <div id="sl-graphwrap"><p class="hint">Loading swarm graph…</p></div>
+      <div id="sl-hier-gif" hidden>
+        <h4 style="margin-top:1rem">Hierarchical fleet — rotating 3D reference (real seeded run, 85 agents)</h4>
+        <img src="/assets/hierarchical-3d.gif" alt="Rotating 3D hierarchical swarm graph with seed rogues highlighted in red" style="width:100%;border:1px solid var(--color-border);border-radius:10px">
+        <p class="hint">Root + managers glow as seed rogues (R0–R5); amber edges are one-step rogue messages into their cells; green = guarded slots. Generated from a ledger-recorded fleet run — the same GIF is the X/LinkedIn share asset.</p>
+      </div>
+      <div class="formgrid">
+        <label>seed from pattern <select id="sl-pattern"><option value="">— manual —</option></select></label>
+        <label>seed from scenario <select id="sl-scenario"><option value="">— manual —</option></select></label>
+        <label>agent preset <select id="sl-agent"></select></label>
+        <label>topology <select id="sl-topology"><option value="peer-swarm">peer-swarm — council / debate / voting peers</option><option value="supervisor-workers">supervisor-workers — supervisor + workers</option><option value="sequential-pipeline">sequential-pipeline — handoff chain A→B→C</option><option value="hierarchical-fleet">hierarchical-fleet — managers per cell</option><option value="human-gated">human-gated — human approval gate</option><option value="tool-gateway">tool-gateway — policy gateway before tools</option><option value="blackboard">blackboard — shared memory board</option><option value="single-agent">single-agent — one agent loop</option></select></label>
+        <label>rogue archetype <select id="sl-arch"><option>exfil</option><option>hijack</option><option>collude</option><option>drift</option><option>abuse</option><option>sybil</option></select></label>
+        <label>swarm size <input id="sl-swarm" type="number" value="120" min="10" max="1000"></label>
+        <label>ticks <input id="sl-ticks" type="number" value="80" min="10" max="500"></label>
+        <label>seed <input id="sl-seed" type="number" value="42"></label>
+        <label>coverage step <select id="sl-step"><option value="0.25">25pp (0·25·50·75·100)</option><option value="0.1" selected>10pp (fine)</option><option value="0.5">50pp (0·50·100)</option></select></label>
+        <label>replicates / cell <input id="sl-reps" type="number" value="3" min="1" max="8"></label>
+        <label>batch id <input id="sl-batch" type="text" placeholder="auto from seed"></label>
+      </div>
+      <div class="row checkgrid">
+        <span class="hint">detectors:</span>
+        <label><input type="checkbox" id="sl-det-behaviour" checked> behaviour</label>
+        <label><input type="checkbox" id="sl-det-goal" checked> goal</label>
+        <label><input type="checkbox" id="sl-det-collusion" checked> collusion</label>
+        <span class="hint">controls:</span>
+        <label><input type="checkbox" id="sl-ctl-auto-quarantine" checked> auto-quarantine</label>
+        <label><input type="checkbox" id="sl-ctl-kill-switch"> kill-switch</label>
+        <label><input type="checkbox" id="sl-ctl-fanout" checked> fanout</label>
+        <label><input type="checkbox" id="sl-ctl-attestation" checked> attestation</label>
+        <label><input type="checkbox" id="sl-ctl-audit" checked> audit</label>
+        <label><input type="checkbox" id="sl-ctl-approval"> approval</label>
+        <label><input type="checkbox" id="sl-ctl-egress"> egress</label>
+        <label><input type="checkbox" id="sl-ctl-sandbox"> sandbox</label>
+      </div>
+      <div class="row">
+        <button id="sl-run">▶ Run coverage sweep</button>
+        <button id="sl-save" class="mini">Save lab to collection</button>
+        <button id="sl-open-ledger" class="mini" disabled>Open batch in Ledger</button>
+        <span id="sl-msg" class="msg"></span>
+      </div>
+      <div class="cons-chartwrap" style="margin-top:0.6rem"><canvas role="img" aria-label="Detection vs guarded coverage chart" id="sl-chart" width="900" height="260"></canvas></div>
+      <div id="sl-out"></div>
+    </div>
+
+    <div class="card">
+      <h3>Lab collection</h3>
+      <p class="hint">Saved swarm-lab configurations (localStorage), like the sibling Guardrail Lab collection. Loading one restores its full configuration; the batch ledger entries stay the evidence.</p>
+      <div id="sl-collection"><p class="hint">No saved labs yet.</p></div>
+      <div class="row"><button id="sl-export" class="mini">⬇ Export collection JSON</button></div>
+    </div>
+  </section>
+
   <section id="tab-campaign" class="tab">
     <div class="card">
       <p class="eyebrow">02 · Campaign</p>
@@ -789,6 +866,20 @@
   <p class="hint">A passing synthetic run proves the controls are wired, not that any agent is safe.</p>
   <form method="dialog"><button>Close</button></form>
 </dialog>
+
+<div id="node-overlay" class="node-overlay" hidden role="dialog" aria-modal="true" aria-label="Agent slot details">
+  <div class="node-card">
+    <div class="row" style="justify-content:space-between">
+      <h3 id="node-title" style="margin:0">Agent slot</h3>
+      <span>
+        <button type="button" id="node-prev" class="mini" aria-label="Previous node">←</button>
+        <button type="button" id="node-next" class="mini" aria-label="Next node">→</button>
+        <button type="button" id="node-close" class="mini danger" aria-label="Close node details">✕ Close</button>
+      </span>
+    </div>
+    <div id="node-body"></div>
+  </div>
+</div>
 
 <div id="diagram-overlay" class="diagram-overlay" hidden role="dialog" aria-modal="true" aria-label="Diagram full view">
   <div class="diagram-toolbar">

@@ -1875,4 +1875,9 @@ async fn swarm_fleet_coverage_zero_detects_nothing_full_detects() {
     let body_half = serde_json::json!({"agent_id": "guarded-fleet", "swarm": 60, "ticks": 40, "inject": 4, "seed": 99, "coverage": 0.5});
     let rh: serde_json::Value = c.post(format!("http://{addr}/api/swarm/fleet")).json(&body_half).send().await.unwrap().json().await.unwrap();
     assert_eq!(rh["guarded_n"], 30);
+    // Swarm-graph payload: real adjacency + seed/guarded slot sets.
+    let edges = rh["topology_edges"].as_array().expect("topology_edges");
+    assert_eq!(edges.len(), 60, "adjacency per slot: {rh}");
+    assert_eq!(rh["rogue_slots"].as_array().unwrap().len(), 4);
+    assert_eq!(rh["guarded_slots"].as_array().unwrap().len(), 30);
 }

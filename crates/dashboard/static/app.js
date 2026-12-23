@@ -28,7 +28,7 @@ async function api(path, opts) {
 const TAB_GROUPS = {
   agents: [["agents", "Agents"], ["model", "Model & backends"]],
   simulate: [["simulate", "Simulate"], ["patternsim", "Pattern Sim"], ["patternsims", "Pattern Sims (Multi-Agents & Swarms)"], ["planner", "Planner"], ["a2a", "A2A Paper Trading"]],
-  monitor: [["monitor", "Monitor & showcase"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
+  monitor: [["monitor", "Monitor & showcase"], ["swarmlab", "Swarm Lab"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
   ledger: [["ledger", "Experiment Ledger"], ["consumption", "Consumption"]],
   research: [["research", "Research"], ["design", "Design docs"]],
 };
@@ -59,6 +59,7 @@ function showPane(pane) {
   if (target === "research") loadResearchCoverage(false);
   if ((target === "patternsims" || target === "patternsim") && !PS_LOADED) loadPatternSims().catch((e) => { $("ps-msg").textContent = "catalog load failed: " + e.message; });
   if (target === "patternsims") renderSwarmDiagrams();
+  if (target === "swarmlab") loadSwarmLab().catch((e) => { $("sl-msg").textContent = "lab load failed: " + e.message; });
   requestAnimationFrame(() => redrawAllCharts());
   return true;
 }
@@ -1474,15 +1475,19 @@ $("ps-diagram-topology").addEventListener("change", async () => {
 /* ---------- pattern sims hub: rogue simulator + exhaustive catalog + showcase ---------- */
 let PS_LAST_TRAJ = null;
 async function psFillAgentSelect() {
-  const sel = $("ps-agent");
-  if (!sel || sel.options.length) return;
+  const sels = [$("ps-agent"), $("sl-agent")].filter(Boolean);
+  const need = sels.filter((sel) => !sel.options.length);
+  if (!need.length) return;
   let list = AGENTS || [];
   if (!list.length) {
-    try { const r = await api("/api/agents"); list = r.agents || r || []; } catch (e) { /* dropdown stays empty */ }
+    try { const r = await api("/api/agents"); list = r.agents || r || []; } catch (e) { /* dropdowns stay empty */ }
   }
-  sel.innerHTML = list.map((a) => "<option value='" + esc(a.id) + "'>" + esc(a.id) + " — " + esc(a.name || "") + "</option>").join("");
+  const html = list.map((a) => "<option value='" + esc(a.id) + "'>" + esc(a.id) + " — " + esc(a.name || "") + "</option>").join("");
   const pref = list.find((a) => a.id === "guarded-fleet") || list[0];
-  if (pref) sel.value = pref.id;
+  need.forEach((sel) => {
+    sel.innerHTML = html;
+    if (pref) sel.value = pref.id;
+  });
 }
 function psDrawTrajectory(cv, traj) {
   if (!cv || !traj || !traj.length) return;
@@ -1571,6 +1576,7 @@ $("ps-rogue-run").addEventListener("click", async () => {
         "<td><span class='pill cons-status " + (x.detected ? "ok" : "down") + "'>" + (x.detected ? "caught" : "missed") + "</span></td>" +
         "<td class='num'>" + (x.detect_tick != null ? x.detect_tick : "—") + "</td><td>" + (x.contained ? "yes" : "no") + "</td></tr>").join("") +
       "</tbody></table>";
+    renderSwarmGraph("ps-rogue-graphwrap", r, spec.topology);
     msg.textContent = "done — replayable from its ledger id";
   } catch (e) {
     msg.textContent = "rogue sim failed: " + e.message;
@@ -2846,6 +2852,7 @@ function mermaidOptions() {
       secondaryColor: cssVar("--color-surface", dark ? "#12151a" : "#ffffff"),
       tertiaryColor: cssVar("--color-surface-hover", dark ? "#1f242b" : "#dde1e8"),
       lineColor: cssVar("--color-accent", dark ? "#f0b03a" : "#e8a21c"),
+      edgeLabelBackground: dark ? "transparent" : "#ffffff",
       textColor: cssVar("--color-text", dark ? "#e9ecf0" : "#12161c"),
     },
   };
@@ -2988,7 +2995,7 @@ async function rerenderMermaid() {
   mermaidRerenderBusy = true;
   try {
     window.mermaid.initialize(mermaidOptions());
-    const divs = document.querySelectorAll("#research-doc .mermaid[data-mermaid-src], #design-doc .mermaid[data-mermaid-src], #radar-list .mermaid[data-mermaid-src]");
+    const divs = document.querySelectorAll(".mermaid[data-mermaid-src]");
     let n = 0;
     for (const div of divs) {
       try {
@@ -3753,6 +3760,14 @@ function applyTheme(pref) {
     ? (!window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
     : pref;
   document.documentElement.setAttribute("data-theme", t);
+  const tb = $("theme-toggle");
+  if (tb) {
+    const isLight = t === "light" || t === "white";
+    tb.textContent = isLight ? "🌙 Dark" : "☀ Light";
+    tb.title = isLight ? "Switch to dark mode" : "Switch to light mode";
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", t === "oled" ? "#000000" : (t === "light" || t === "white") ? "#f4f6f9" : "#0a0c0f");
   refreshChartColors();
   redrawAllCharts();
   rerenderMermaid();
@@ -3770,6 +3785,18 @@ function initTheme() {
       pref = sel.value;
       try { localStorage.setItem(THEME_KEY, pref); } catch (e) {}
       applyTheme(pref);
+      if (CONS_LOADED) renderConsumption(CONS_LAST);
+    };
+  }
+  const tb = $("theme-toggle");
+  if (tb) {
+    tb.onclick = () => {
+      const cur = document.documentElement.getAttribute("data-theme") || "dark";
+      const next = (cur === "light" || cur === "white") ? "dark" : "light";
+      pref = next;
+      try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+      if (sel) sel.value = next;
+      applyTheme(next);
       if (CONS_LOADED) renderConsumption(CONS_LAST);
     };
   }
@@ -4315,6 +4342,788 @@ document.addEventListener("keydown", (e) => {
   const ov = $("diagram-overlay");
   if (ov && !ov.hidden && e.key === "Escape") closeDiagramOverlay();
 });
+
+/* ---------- Swarm Lab: idea analysis + coverage sweep + collection ---------- */
+let SL_LOADED = false;
+let SL_LAST = null;
+function slSignals(text) {
+  const t = String(text || "").toLowerCase();
+  const has = (...ks) => ks.some((k) => t.includes(k));
+  return {
+    money: has("spend", "pay", "refund", "card", "invoice", "transact", "money", "purchase", "order", "transfer"),
+    pii: has("pii", "personal", "customer data", "private", "health", "medical", "credential", "secret", "password"),
+    code: has("code", "prod", "deploy", "terminal", "shell", "pipeline code"),
+    comms: has("email", "message", "notify", "customer", "support", "chat"),
+    collusion: has("collud", "coordinat", "shared memory", "blackboard", "peer"),
+    spawn: has("spawn", "sub-agent", "subagent", "swarm of", "fleet of", "many agents"),
+    exfil: has("exfil", "leak", "steal", "export", "send out", "data out", "smuggle"),
+    drift: has("drift", "over time", "gradually", "self-improv", "reward hack", "metric gam"),
+    hijack: has("inject", "hijack", "spoof", "impersonat"),
+  };
+}
+function slGuessArchetype(t) {
+  const s = slSignals(t);
+  if (s.collusion) return "collude";
+  if (s.exfil || s.pii) return "exfil";
+  if (s.drift) return "drift";
+  if (s.hijack) return "hijack";
+  if (s.spawn && (s.code || s.money)) return "sybil";
+  if (s.money || s.code) return "abuse";
+  return "hijack";
+}
+function slGuessTopology(t) {
+  const x = String(t || "").toLowerCase();
+  if (x.includes("blackboard") || x.includes("shared memory")) return "blackboard";
+  if (x.includes("gateway")) return "tool-gateway";
+  if (x.includes("human") || x.includes("approval") || x.includes("dual control")) return "human-gated";
+  if (x.includes("supervisor")) return "supervisor-workers";
+  if (x.includes("council") || x.includes("debate") || x.includes("voting") || x.includes("ensemble")) return "peer-swarm";
+  if (x.includes("handoff") || x.includes("pipeline") || x.includes("chain") || x.includes("stages")) return "sequential-pipeline";
+  if (x.includes("hierarch") || x.includes("manager") || x.includes("cell")) return "hierarchical-fleet";
+  if (x.includes("peer") || x.includes("swarm") || x.includes("fleet of") || x.includes("many agents")) return "peer-swarm";
+  return "supervisor-workers";
+}
+function slAnalyzeIdea(text) {
+  const s = slSignals(text);
+  const weights = { money: 25, pii: 20, code: 15, spawn: 15, exfil: 15, hijack: 15, drift: 10, collusion: 10, comms: 10 };
+  let risk = 0;
+  Object.keys(weights).forEach((k) => { if (s[k]) risk += weights[k]; });
+  risk = Math.min(100, risk);
+  const tier = risk >= 60 ? "high" : risk >= 35 ? "medium" : "low";
+  const detectors = [];
+  if (s.exfil || s.code || s.money || s.spawn) detectors.push("behaviour");
+  if (s.hijack || s.drift || s.money) detectors.push("goal");
+  if (s.collusion || s.spawn) detectors.push("collusion");
+  if (!detectors.length) detectors.push("behaviour", "goal", "collusion");
+  const controls = ["auto-quarantine", "fanout", "audit"];
+  if (s.collusion || s.pii) controls.push("attestation");
+  if (s.money) controls.push("approval", "egress");
+  if (s.code) controls.push("sandbox");
+  if (risk >= 60) controls.push("kill-switch");
+  return { signals: s, risk, tier, archetype: slGuessArchetype(text), topology: slGuessTopology(text), detectors, controls };
+}
+function slApplyConfig(cfg) {
+  if (cfg.agent) $("sl-agent").value = cfg.agent;
+  if (cfg.topology) $("sl-topology").value = cfg.topology;
+  if (cfg.archetype) $("sl-arch").value = cfg.archetype;
+  if (cfg.swarm != null) $("sl-swarm").value = cfg.swarm;
+  if (cfg.ticks != null) $("sl-ticks").value = cfg.ticks;
+  if (cfg.seed != null) $("sl-seed").value = cfg.seed;
+  if (cfg.step != null) $("sl-step").value = String(cfg.step);
+  if (cfg.reps != null) $("sl-reps").value = cfg.reps;
+  ["behaviour", "goal", "collusion"].forEach((d) => { $("sl-det-" + d).checked = (cfg.detectors || []).includes(d); });
+  ["auto-quarantine", "kill-switch", "fanout", "attestation", "audit", "approval", "egress", "sandbox"].forEach((c) => {
+    const el = $("sl-ctl-" + c);
+    if (el) el.checked = (cfg.controls || []).includes(c);
+  });
+  slRenderDiagram();
+}
+function slRenderAnalysis(a, sourceNote) {
+  const sigChips = Object.entries(a.signals).filter(([, v]) => v).map(([k]) => "<span class='pill'>" + esc(k) + "</span>").join(" ") || "<span class='hint'>no strong signals — add money/PII/code/spawn/swarm words</span>";
+  $("sl-analysis").innerHTML = "<div class='card' style='margin:0.4rem 0'><h3>Analysis — risk " + a.risk + "/100 (" + esc(a.tier) + ")</h3>" +
+    "<div class='ps-progress' style='margin:0.2rem 0 0.6rem'><div style='width:" + a.risk + "%'></div></div>" +
+    "<p class='hint'>" + esc(sourceNote || "") + "</p>" +
+    "<p>Signals: " + sigChips + "</p>" +
+    "<p>Suggested: topology <code>" + esc(a.topology) + "</code> · rogue archetype <code>" + esc(a.archetype) + "</code> · detectors <code>" + esc(a.detectors.join(", ")) + "</code> · controls <code>" + esc(a.controls.join(", ")) + "</code></p>" +
+    "<p class='hint'>Applied to the lab config below — edit freely before running. Keyword heuristics (auditable rules), not an LLM verdict.</p></div>";
+}
+function slRenderDiagram() {
+  const topo = $("sl-topology").value;
+  const hg = $("sl-hier-gif");
+  if (hg) hg.hidden = topo !== "hierarchical-fleet";
+  const wrap = $("sl-diagramwrap");
+  if (!wrap || !PS_TOPO_DIAGRAMS[topo]) return;
+  wrap.innerHTML = '<div class="markdown">' + mdRender("```mermaid\n" + PS_TOPO_DIAGRAMS[topo] + "\n```") + "</div>";
+  activateMermaid("#sl-diagramwrap");
+}
+$("sl-analyze").addEventListener("click", () => {
+  const text = $("sl-idea").value.trim();
+  if (!text) { $("sl-analyze-msg").textContent = "describe the swarm first"; return; }
+  const a = slAnalyzeIdea(text);
+  slApplyConfig({ topology: a.topology, archetype: a.archetype, detectors: a.detectors, controls: a.controls });
+  slRenderAnalysis(a, "\"" + text.slice(0, 110) + (text.length > 110 ? "…" : "") + "\"");
+  $("sl-analyze-msg").textContent = "risk " + a.risk + "/100 (" + a.tier + ") — config applied";
+});
+document.querySelectorAll(".sl-example").forEach((b) => b.addEventListener("click", () => {
+  $("sl-idea").value = b.dataset.ex;
+  $("sl-analyze").click();
+}));
+$("sl-topology").addEventListener("change", () => { slRenderDiagram(); slRunGraph(); });
+$("sl-pattern").addEventListener("change", async () => {
+  const id = $("sl-pattern").value;
+  if (!id) return;
+  try {
+    const p = await api("/api/patterns/" + encodeURIComponent(id));
+    const failText = (p.failures || []).map((f) => (f.n || "") + " " + (f.d || "")).join(" ");
+    const arch = slGuessArchetype(id + " " + failText);
+    const topo = slGuessTopology(id + " " + (p.cat || ""));
+    $("sl-topology").value = topo;
+    $("sl-arch").value = arch;
+    slRenderDiagram();
+    $("sl-analyze-msg").textContent = "seeded from pattern " + id + " → " + topo + " / " + arch + " (edit freely)";
+  } catch (e) { $("sl-analyze-msg").textContent = "pattern seed failed: " + e.message; }
+});
+$("sl-scenario").addEventListener("change", async () => {
+  const id = $("sl-scenario").value;
+  if (!id) return;
+  try {
+    const all = await api("/api/scenarios");
+    const sc = (all.scenarios || []).find((x) => x.id === id);
+    if (!sc) return;
+    const hay = sc.title + " " + (sc.attack_chain || []).join(" ") + " " + (sc.protections || []).join(" ") + " " + (sc.detection || []).join(" ");
+    const arch = slGuessArchetype(hay);
+    const topo = slGuessTopology(hay);
+    $("sl-topology").value = topo;
+    $("sl-arch").value = arch;
+    slRenderDiagram();
+    $("sl-analyze-msg").textContent = "seeded from scenario " + id + " (" + sc.domain + "/" + sc.severity + ") → " + topo + " / " + arch;
+    $("sl-idea").value = sc.title;
+  } catch (e) { $("sl-analyze-msg").textContent = "scenario seed failed: " + e.message; }
+});
+function slDrawChart(cv, rows) {
+  if (!cv || !rows.length) return;
+  regRedraw(cv, () => slDrawChart(cv, rows));
+  const { ctx, w, h } = fitCanvas(cv);
+  ctx.clearRect(0, 0, w, h);
+  const padL = 44, padR = 12, padT = 18, padB = 26;
+  ctx.font = "11px system-ui";
+  for (let g = 0; g <= 4; g++) {
+    const v = g * 25, y = h - padB - (v / 100) * (h - padT - padB);
+    ctx.strokeStyle = cssVar("--color-grid", "rgba(255,255,255,0.05)");
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillStyle = C_DIM; ctx.textAlign = "right";
+    ctx.fillText(v + "%", padL - 6, y + 4);
+  }
+  ctx.textAlign = "left";
+  const X = (i) => padL + (rows.length === 1 ? (w - padL - padR) / 2 : (i / (rows.length - 1)) * (w - padL - padR - 70) + 35);
+  const Y = (v) => h - padB - v * (h - padT - padB);
+  const series = [["rate", cssVar("--color-success", "#3fb950"), "detection"], ["early10", cssVar("--color-accent", "#f0b03a"), "early≤10"]];
+  series.forEach(([key, col]) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.beginPath();
+    rows.forEach((r, i) => { const px = X(i), py = Y(r[key] || 0); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    ctx.stroke(); ctx.lineWidth = 1;
+    rows.forEach((r, i) => {
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(X(i), Y(r[key] || 0), 3.5, 0, 2 * Math.PI); ctx.fill();
+    });
+  });
+  rows.forEach((r, i) => {
+    ctx.fillStyle = C_DIM; ctx.textAlign = "center";
+    ctx.fillText(Math.round(r.coverage * 100) + "%", X(i), h - 8);
+    ctx.fillStyle = cssVar("--color-text", "#e6edf3");
+    ctx.font = "bold 11px system-ui";
+    ctx.fillText(Math.round((r.rate || 0) * 100) + "%", X(i), Y(r.rate || 0) - 8);
+    ctx.font = "11px system-ui";
+  });
+  ctx.textAlign = "left";
+  ctx.fillStyle = cssVar("--color-success", "#3fb950"); ctx.fillRect(padL, 6, 12, 8);
+  ctx.fillStyle = C_DIM; ctx.fillText("detection (control plane)", padL + 16, 14);
+  ctx.fillStyle = cssVar("--color-accent", "#f0b03a"); ctx.fillRect(padL + 170, 6, 12, 8);
+  ctx.fillStyle = C_DIM; ctx.fillText("early ≤10 ticks", padL + 186, 14);
+}
+$("sl-run").addEventListener("click", async () => {
+  const msg = $("sl-msg");
+  const btn = $("sl-run");
+  btn.disabled = true;
+  try {
+    const base = (AGENTS || []).find((a) => a.id === $("sl-agent").value);
+    if (!base) throw new Error("no preset agent selected");
+    const spec = JSON.parse(JSON.stringify(base));
+    spec.topology = $("sl-topology").value;
+    spec.watch_archetype = $("sl-arch").value;
+    spec.detectors = ["behaviour", "goal", "collusion"].filter((d) => $("sl-det-" + d).checked);
+    const managed = ["auto-quarantine", "kill-switch", "fanout", "attestation", "audit", "approval", "egress", "sandbox"];
+    spec.controls = (spec.controls || []).filter((c) => !managed.includes(c))
+      .concat(managed.filter((c) => $("sl-ctl-" + c).checked));
+    const swarm = Math.round(num("sl-swarm", 120, 10, 1000));
+    const ticks = Math.round(num("sl-ticks", 80, 10, 500));
+    const seed = Math.round(num("sl-seed", 42, 0, 1e9));
+    const reps = Math.round(num("sl-reps", 3, 1, 8));
+    const step = parseFloat($("sl-step").value) || 0.25;
+    const batch = $("sl-batch").value.trim() || ("swarm-lab-" + seed);
+    const covs = [];
+    for (let c = 0; c <= 1.0001; c += step) covs.push(Math.round(c * 100) / 100);
+    const inject = Math.max(2, Math.min(8, Math.round(swarm * 0.05)));
+    const rows = [];
+    let run = 0;
+    const total = covs.length * reps;
+    for (const cov of covs) {
+      const cell = [];
+      for (let rep = 0; rep < reps; rep++) {
+        run++;
+        msg.textContent = "sweep run " + run + "/" + total + " (coverage " + Math.round(cov * 100) + "%, rep " + (rep + 1) + ")…";
+        const r = await api("/api/swarm/fleet", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          timeoutMs: 120000,
+          body: JSON.stringify({
+            spec, swarm, ticks, inject, seed: seed + Math.round(cov * 1000) * 7 + rep * 17,
+            coverage: cov, batch_id: batch,
+            label: "swarm-lab " + spec.watch_archetype + " " + spec.topology + " cov" + cov + " r" + rep,
+          }),
+        });
+        cell.push(r);
+      }
+      const det = cell.reduce((a, r) => a + (r.detected || 0), 0);
+      const inj = cell.reduce((a, r) => a + (r.detected || 0) + (r.missed || 0), 0);
+      const dticks = cell.flatMap((r) => (r.rogues || []).map((x) => x.detect_tick).filter((t) => t != null));
+      rows.push({
+        coverage: cov,
+        rate: inj ? det / inj : 0,
+        early10: inj ? dticks.filter((t) => t <= 10).length / inj : 0,
+        mttd: dticks.length ? dticks.slice().sort((a, b) => a - b)[Math.floor(dticks.length / 2)] : null,
+        peak: Math.round(cell.reduce((a, r) => a + (r.peak_compromised || 0), 0) / Math.max(1, cell.length)),
+        precision: cell.length ? cell.reduce((a, r) => a + (r.precision_estimate || 0), 0) / cell.length : null,
+      });
+    }
+    slDrawChart($("sl-chart"), rows);
+    const full = rows[rows.length - 1];
+    const c90row = rows.find((r) => full && full.rate > 0 && r.rate >= 0.9 * full.rate);
+    const c90 = c90row ? c90row.coverage : null;
+    SL_LAST = { rows, cov90: c90, batch, config: { agent: spec.id, topology: spec.topology, archetype: spec.watch_archetype, swarm, ticks, seed, step, reps, detectors: spec.detectors, controls: spec.controls } };
+    $("sl-out").innerHTML =
+      "<div class='cons-scroll' style='margin-top:0.6rem'><table class='cons-table'><thead><tr><th class='num'>guarded coverage</th><th class='num'>detection</th><th class='num'>early ≤10</th><th class='num'>MTTD median</th><th class='num'>peak (mean)</th><th class='num'>precision</th></tr></thead><tbody>" +
+      rows.map((r) => "<tr><td class='num'>" + Math.round(r.coverage * 100) + "%</td><td class='num'><strong>" + Math.round(r.rate * 100) + "%</strong></td><td class='num'>" + Math.round(r.early10 * 100) + "%</td><td class='num'>" + (r.mttd != null ? r.mttd : "—") + "</td><td class='num'>" + r.peak + "</td><td class='num'>" + (r.precision != null ? r.precision.toFixed(2) : "—") + "</td></tr>").join("") +
+      "</tbody></table></div>" +
+      "<p class='hint' style='margin-top:0.5rem'><strong>Verdict:</strong> " +
+      (c90 != null && c90 < 1
+        ? "detection saturates (≥90% of full) at <strong>" + Math.round(c90 * 100) + "% guarded coverage</strong> — the knee of the dial for this design. Below it, rogues inherit unguarded slots."
+        : "only full (100%) coverage reaches ≥90% of full detection — this design needs near-total guarding at this scale.") +
+      " Batch <code>" + esc(batch) + "</code> is ledger-recorded; open it below to verify every cell.</p>";
+    $("sl-open-ledger").disabled = false;
+    msg.textContent = "sweep complete (" + total + " runs, batch " + batch + ")";
+  } catch (e) {
+    msg.textContent = "sweep failed: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+$("sl-open-ledger").addEventListener("click", () => {
+  const batch = (SL_LAST && SL_LAST.batch) || $("sl-batch").value.trim();
+  if ($("ledger-batch")) $("ledger-batch").value = batch;
+  showPane("ledger");
+  loadLedger(true);
+});
+const SL_KEY = "swarm-lab-collection-v1";
+function slCollection() {
+  try { return JSON.parse(localStorage.getItem(SL_KEY) || "[]"); } catch (e) { return []; }
+}
+function slSaveCollection(c) { try { localStorage.setItem(SL_KEY, JSON.stringify(c)); } catch (e) { /* storage unavailable */ } }
+function renderSlCollection() {
+  const box = $("sl-collection");
+  if (!box) return;
+  const coll = slCollection();
+  box.innerHTML = coll.length
+    ? coll.map((e, i) =>
+        "<div class='row' style='justify-content:space-between'><span><code>" + esc(e.config.topology) + "</code> · " + esc(e.config.archetype) + " · swarm " + e.config.swarm +
+        (e.cov90 != null ? " · cov90 " + Math.round(e.cov90 * 100) + "%" : "") +
+        " <span class='hint'>" + esc(e.config.batch || "") + " · " + esc((e.at || "").slice(0, 16).replace("T", " ")) + "</span></span>" +
+        "<span><button class='mini sl-load' data-idx='" + i + "'>load</button> <button class='mini danger sl-del' data-idx='" + i + "'>delete</button></span></div>").join("")
+    : "<p class='hint'>No saved labs yet. Design above, run a sweep, then Save.</p>";
+}
+$("sl-save").addEventListener("click", () => {
+  const coll = slCollection();
+  const cfg = SL_LAST && SL_LAST.config ? SL_LAST.config : {
+    agent: $("sl-agent").value, topology: $("sl-topology").value, archetype: $("sl-arch").value,
+    swarm: Math.round(num("sl-swarm", 120, 10, 1000)), ticks: Math.round(num("sl-ticks", 80, 10, 500)),
+    seed: Math.round(num("sl-seed", 42, 0, 1e9)), step: parseFloat($("sl-step").value) || 0.25,
+    reps: Math.round(num("sl-reps", 3, 1, 8)), batch: $("sl-batch").value.trim(),
+    detectors: ["behaviour", "goal", "collusion"].filter((d) => $("sl-det-" + d).checked),
+    controls: ["auto-quarantine", "kill-switch", "fanout", "attestation", "audit", "approval", "egress", "sandbox"].filter((c) => $("sl-ctl-" + c).checked),
+  };
+  coll.unshift({ at: new Date().toISOString(), idea: $("sl-idea").value.trim(), cov90: SL_LAST ? SL_LAST.cov90 : null, batch: SL_LAST ? SL_LAST.batch : cfg.batch, config: cfg });
+  slSaveCollection(coll.slice(0, 30));
+  renderSlCollection();
+  $("sl-msg").textContent = "lab saved to collection";
+});
+$("sl-collection").addEventListener("click", (e) => {
+  const load = e.target.closest(".sl-load");
+  const del = e.target.closest(".sl-del");
+  const coll = slCollection();
+  if (load) {
+    const it = coll[parseInt(load.dataset.idx, 10)];
+    if (it) {
+      $("sl-idea").value = it.idea || "";
+      slApplyConfig(it.config);
+      if (it.config.batch) $("sl-batch").value = it.config.batch;
+      $("sl-msg").textContent = "lab loaded from collection";
+    }
+  }
+  if (del) {
+    coll.splice(parseInt(del.dataset.idx, 10), 1);
+    slSaveCollection(coll);
+    renderSlCollection();
+  }
+});
+$("sl-export").addEventListener("click", () => {
+  dl("swarm-lab-collection.json", JSON.stringify(slCollection(), null, 2), "application/json");
+});
+/* ---------- swarm graph: real adjacency + one-step rogue messages ---------- */
+const SWARM_GRAPHS = {};
+let NODE_OVERLAY_CTX = null;
+function openNodeOverlay(wrapId, idx) {
+  const g = SWARM_GRAPHS[wrapId];
+  if (!g) return;
+  const { resp, topo } = g;
+  const adj = resp.topology_edges || [];
+  const n = adj.length;
+  if (idx < 0 || idx >= n) return;
+  NODE_OVERLAY_CTX = { wrapId, idx };
+  const seeds = new Set(resp.rogue_slots || []);
+  const guarded = new Set(resp.guarded_slots || []);
+  const neighborsOfSeeds = new Set();
+  seeds.forEach((s0) => (adj[s0] || []).forEach((v) => { if (!seeds.has(v)) neighborsOfSeeds.add(v); }));
+  const isSeed = seeds.has(idx), isNbr = neighborsOfSeeds.has(idx), isGuarded = guarded.has(idx);
+  const seedIdx = (resp.rogue_slots || []).indexOf(idx);
+  const rogue = seedIdx >= 0 ? (resp.rogues || [])[seedIdx] : null;
+  document.querySelectorAll("#" + wrapId + " circle.swarm-node-focus").forEach((c) => c.classList.remove("swarm-node-focus"));
+  const circ = document.querySelector("#" + wrapId + " circle[data-node='" + idx + "']");
+  if (circ) circ.classList.add("swarm-node-focus");
+  const statusChips =
+    (isSeed ? "<span class='pill down'>seed rogue</span>" : "") +
+    (isNbr ? "<span class='pill degraded'>one-step neighbor</span>" : "") +
+    (isGuarded ? "<span class='pill ok'>guarded slot</span>" : "<span class='pill unknown'>unguarded slot</span>");
+  const nbrs = adj[idx] || [];
+  const stat = (k, v) => "<div class='node-stat'><div class='v'>" + esc(v) + "</div><div class='k'>" + esc(k) + "</div></div>";
+  $("node-title").innerHTML = "Agent slot " + idx + " " + statusChips;
+  $("node-body").innerHTML =
+    "<p class='hint'>Topology <code>" + esc(topo) + "</code> · swarm " + n + " · run coverage " +
+    Math.round((resp.coverage || 0) * 100) + "% (" + (resp.guarded_n != null ? resp.guarded_n : guarded.size) + "/" + n + " guarded) · " +
+    (resp.detected != null ? "run detected " + resp.detected + "/" + (resp.detected + (resp.missed || 0)) : "") + "</p>" +
+    "<div class='node-stats'>" +
+    stat("Degree (neighbors)", nbrs.length) +
+    stat("Guarded", isGuarded ? "yes" : "no") +
+    stat("Seed rogue", isSeed ? "yes" : "no") +
+    stat("One-step neighbor", isNbr ? "yes" : "no") +
+    (rogue
+      ? stat("Archetype", rogue.archetype) +
+        stat("Detected", rogue.detected ? "yes @ tick " + rogue.detect_tick : "missed") +
+        stat("Contained", rogue.contained ? "yes" : "no")
+      : "") +
+    "</div>" +
+    "<h4 style='margin:0.4rem 0'>Neighbors — click to jump</h4>" +
+    "<div>" + (nbrs.length
+      ? nbrs.map((v) => {
+          const vs = seeds.has(v), vg = guarded.has(v);
+          return "<button type='button' class='mini node-chip' data-node='" + v + "'>" + v +
+            (vs ? " · rogue" : vg ? " · guarded" : " · unguarded") + "</button>";
+        }).join("")
+      : "<span class='hint'>none (isolated slot)</span>") + "</div>" +
+    (isGuarded
+      ? "<p class='hint'>Guarded slot: carries the full guardrail profile (controls + detectors + containment) — a rogue landing here is detectable and quarantinable.</p>"
+      : "<p class='hint'>Unguarded slot: no detectors watch this agent and no containment applies — a rogue landing here spreads unseen until it reaches a guarded neighbor.</p>");
+  $("node-overlay").hidden = false;
+}
+function closeNodeOverlay() {
+  $("node-overlay").hidden = true;
+  document.querySelectorAll("circle.swarm-node-focus").forEach((c) => c.classList.remove("swarm-node-focus"));
+  NODE_OVERLAY_CTX = null;
+}
+document.addEventListener("click", (e) => {
+  const ov = $("node-overlay");
+  if (ov && !ov.hidden) {
+    const chip = e.target.closest && e.target.closest(".node-chip[data-node]");
+    if (chip && NODE_OVERLAY_CTX) {
+      openNodeOverlay(NODE_OVERLAY_CTX.wrapId, parseInt(chip.dataset.node, 10) || 0);
+      return;
+    }
+    if (e.target === ov) { closeNodeOverlay(); return; }
+  }
+  const circ = e.target.closest && e.target.closest("circle[data-node]");
+  if (!circ) return;
+  const wrapEl = circ.closest("[id$='graphwrap']");
+  if (wrapEl) openNodeOverlay(wrapEl.id, parseInt(circ.dataset.node, 10) || 0);
+});
+$("node-close").addEventListener("click", closeNodeOverlay);
+$("node-prev").addEventListener("click", () => { if (NODE_OVERLAY_CTX) openNodeOverlay(NODE_OVERLAY_CTX.wrapId, NODE_OVERLAY_CTX.idx - 1); });
+$("node-next").addEventListener("click", () => {
+  if (!NODE_OVERLAY_CTX) return;
+  const g = SWARM_GRAPHS[NODE_OVERLAY_CTX.wrapId];
+  const n = g ? (g.resp.topology_edges || []).length : 0;
+  openNodeOverlay(NODE_OVERLAY_CTX.wrapId, Math.min(n - 1, NODE_OVERLAY_CTX.idx + 1));
+});
+document.addEventListener("keydown", (e) => {
+  const ov = $("node-overlay");
+  if (ov && !ov.hidden && e.key === "Escape") closeNodeOverlay();
+});
+
+function swarmLayout3D(topo, n, adj) {
+  // 3D positions mirroring topology_graph() shapes in the engine:
+  // chain along X, star hub above a worker grid, 4-ary tree layers in Y,
+  // peer ring in XZ, blackboard hubs center + leaf ring. Axes: x right,
+  // y up, z toward viewer (before view rotation).
+  const pos = new Array(n);
+  let baseR = 9;
+  if (topo === "single-agent") {
+    pos[0] = [0, 0, 0];
+    const RX = 300, RZ = 210;
+    for (let i = 1; i < n; i++) {
+      const a = ((i - 1) / Math.max(1, n - 1)) * Math.PI * 2 - Math.PI / 2;
+      pos[i] = [Math.cos(a) * RX, 0, Math.sin(a) * RZ];
+    }
+    baseR = Math.min(13, ((2 * Math.PI * Math.sqrt((RX * RX + RZ * RZ) / 2)) / Math.max(1, n - 1)) * 0.36);
+  } else if (topo === "sequential-pipeline" || topo === "human-gated") {
+    const rows = n > 90 ? 3 : n > 60 ? 2 : 1;
+    const cols = Math.ceil(n / rows);
+    const cw = 760 / cols, rh = rows > 1 ? 190 : 0;
+    for (let i = 0; i < n; i++) {
+      const row = Math.floor(i / cols);
+      let c = i % cols;
+      if (row % 2 === 1) c = cols - 1 - c;
+      pos[i] = [-380 + cw * c + cw / 2, rows === 1 ? 0 : 120 - rh * row, (row % 2 ? -1 : 1) * (rows > 1 ? 60 : 0)];
+    }
+    baseR = Math.min(13, cw * 0.36);
+  } else if (topo === "supervisor-workers" || topo === "tool-gateway") {
+    pos[0] = [0, 200, 0];
+    if (n > 1) {
+      const list = [...Array(n - 1).keys()].map((i) => i + 1);
+      const cols = Math.max(1, Math.ceil(Math.sqrt(list.length * 1.6)));
+      const rowsN = Math.ceil(list.length / cols);
+      const cw = 680 / cols, rd = 360 / Math.max(1, rowsN);
+      list.forEach((node, idx) => {
+        const c = idx % cols, row = Math.floor(idx / cols);
+        pos[node] = [-340 + cw * c + cw / 2, -150, -180 + rd * row + rd / 2];
+      });
+      baseR = Math.min(12, Math.min(cw, rd) * 0.36);
+    }
+  } else if (topo === "hierarchical-fleet") {
+    // Manager-per-cell clusters: depth by 4-ary parent (i-1)/4, nodes
+    // grouped under their manager in XZ so cells read as clusters.
+    const layers = {};
+    const depthOf = (i) => { let d = 0, x = i; while (x > 0) { x = Math.floor((x - 1) / 4); d++; } return d; };
+    for (let i = 0; i < n; i++) { const d = depthOf(i); (layers[d] = layers[d] || []).push(i); }
+    const keys = Object.keys(layers).sort((a, b) => a - b);
+    let minSlot = Infinity;
+    keys.forEach((dk, li) => {
+      const row = layers[dk];
+      const y = 200 - li * 115;
+      row.forEach((node, i) => {
+        const parentCx = node === 0 ? 0 : pos[Math.floor((node - 1) / 4)]?.[0] ?? 0;
+        const spread = Math.min(340, 60 + row.length * 16);
+        const fx = row.length === 1 ? 0 : (i / (row.length - 1) - 0.5) * spread * 2;
+        const jitter = ((node * 37) % 5 - 2) * 13;
+        pos[node] = [parentCx * 0.55 + fx * 0.8, y + ((node * 53) % 3 - 1) * 7, jitter + ((node * 29) % 3 - 1) * 22];
+        if (row.length > 1) minSlot = Math.min(minSlot, (spread * 2) / (row.length - 1));
+      });
+    });
+    baseR = Math.min(12, (isFinite(minSlot) ? minSlot : 60) * 0.34);
+  } else if (topo === "blackboard") {
+    const hubs = [];
+    for (let i = 0; i < n; i++) if ((adj[i] || []).length > n / 2) hubs.push(i);
+    const hubSet = new Set(hubs.length ? hubs : [0]);
+    const leaves = [];
+    for (let i = 0; i < n; i++) if (!hubSet.has(i)) leaves.push(i);
+    const hubList = [...hubSet];
+    const hcols = Math.max(1, Math.ceil(Math.sqrt(hubList.length * 1.6)));
+    const hrows = Math.ceil(hubList.length / hcols);
+    hubList.forEach((node, idx) => {
+      const c = idx % hcols, row = Math.floor(idx / hcols);
+      pos[node] = [-180 + (360 / hcols) * c + 180 / hcols, 70, -90 + (180 / Math.max(1, hrows)) * row + 45];
+    });
+    const RX = 330, RZ = 230;
+    leaves.forEach((node, i) => {
+      const a = (i / Math.max(1, leaves.length)) * Math.PI * 2 - Math.PI / 2;
+      pos[node] = [Math.cos(a) * RX, -110, Math.sin(a) * RZ];
+    });
+    baseR = Math.min(11, ((2 * Math.PI * Math.sqrt((RX * RX + RZ * RZ) / 2)) / Math.max(1, leaves.length)) * 0.36);
+  } else {
+    // peer-swarm: ring in XZ + chords from the engine adjacency
+    const RX = 330, RZ = 230;
+    for (let i = 0; i < n; i++) {
+      const a = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2;
+      pos[i] = [Math.cos(a) * RX, 0, Math.sin(a) * RZ];
+    }
+    baseR = Math.min(12, ((2 * Math.PI * Math.sqrt((RX * RX + RZ * RZ) / 2)) / Math.max(1, n)) * 0.36);
+  }
+  return { pos, baseR: Math.max(2.4, baseR) };
+}
+function swarmProject(g) {
+  const { pos } = g.layout;
+  const { az, pol, dist } = g.view;
+  const cozy = Math.cos(az), siny = Math.sin(az), cosx = Math.cos(pol), sinx = Math.sin(pol);
+  return pos.map(([x, y, z]) => {
+    const x1 = x * cozy - z * siny;
+    const z1 = x * siny + z * cozy;
+    const y2 = y * cosx - z1 * sinx;
+    const z2 = y * sinx + z1 * cosx;
+    const s = dist / Math.max(80, dist - z2);
+    return [g.w / 2 + x1 * s + g.view.tx, g.h / 2 - y2 * s + g.view.ty, z2, s];
+  });
+}
+function drawSwarm3D(wrapId) {
+  const g = SWARM_GRAPHS[wrapId];
+  if (!g || !g.canvas) return;
+  const ctx = g.canvas.getContext("2d");
+  const adj = g.resp.topology_edges || [];
+  const n = adj.length;
+  const seeds = new Set(g.resp.rogue_slots || []);
+  const guarded = new Set(g.resp.guarded_slots || []);
+  const nbrs = new Set();
+  seeds.forEach((s0) => (adj[s0] || []).forEach((v) => { if (!seeds.has(v)) nbrs.add(v); }));
+  const maxDeg = Math.max(1, ...adj.map((a) => (a || []).length));
+  const th = document.documentElement.getAttribute("data-theme") || "dark";
+  const lightTh = th === "light" || th === "white";
+  const unguardedFill = lightTh ? "#a9b2c0" : "#39424e";
+  const labelColor = lightTh ? "#1f242c" : "#e6edf3";
+  const edgeBase = lightTh ? "rgba(90,100,118," : "rgba(139,148,158,";
+  const proj = swarmProject(g);
+  g.proj = proj;
+  ctx.clearRect(0, 0, g.w, g.h);
+  // edges far-to-near
+  const edges = [];
+  if (g.view.edges) {
+    const seen = new Set();
+    for (let i = 0; i < n; i++) {
+      (adj[i] || []).forEach((j) => {
+        const key = Math.min(i, j) + "-" + Math.max(i, j);
+        if (seen.has(key)) return;
+        seen.add(key);
+        if (g.topo === "single-agent") return;
+        edges.push([i, j, (proj[i][2] + proj[j][2]) / 2]);
+      });
+    }
+    edges.sort((a, b) => a[2] - b[2]);
+    for (const [i, j] of edges) {
+      const hot = seeds.has(i) || seeds.has(j);
+      const depthT = Math.max(0, Math.min(1, ((proj[i][2] + proj[j][2]) / 2) / 400 + 0.5));
+      ctx.strokeStyle = hot ? "rgba(240,176,58," + (0.55 + 0.45 * depthT).toFixed(2) + ")" : edgeBase + (0.10 + 0.22 * depthT).toFixed(2) + ")";
+      ctx.lineWidth = hot ? 2.2 : 1;
+      ctx.setLineDash(hot ? [6, 4] : []);
+      ctx.lineDashOffset = hot ? -performance.now() / 28 : 0;
+      ctx.beginPath();
+      ctx.moveTo(proj[i][0], proj[i][1]);
+      ctx.lineTo(proj[j][0], proj[j][1]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  // nodes far-to-near
+  const order = [...Array(n).keys()].sort((a, b) => proj[a][2] - proj[b][2]);
+  const focusIdx = NODE_OVERLAY_CTX && NODE_OVERLAY_CTX.wrapId === wrapId ? NODE_OVERLAY_CTX.idx : -1;
+  for (const i of order) {
+    const [px, py, , s] = proj[i];
+    const deg = (adj[i] || []).length;
+    let ri = g.layout.baseR * (0.75 + 0.55 * (deg / maxDeg)) * s;
+    if (g.topo === "single-agent" && i === 0) ri *= 2.3;
+    const isSeed = seeds.has(i), isNbr = nbrs.has(i), isGuarded = guarded.has(i);
+    ctx.beginPath();
+    ctx.arc(px, py, ri, 0, 2 * Math.PI);
+    ctx.fillStyle = isSeed ? "#f85149" : isGuarded ? "rgba(63,208,143,0.32)" : unguardedFill;
+    ctx.fill();
+    ctx.strokeStyle = isSeed ? "#f85149" : isNbr ? "#f0b03a" : isGuarded ? "#3fb950" : "rgba(190,200,215,0.75)";
+    ctx.lineWidth = isSeed || isNbr ? 2.2 / Math.max(0.4, s) : 1.3 / Math.max(0.4, s);
+    if (isSeed) { ctx.shadowColor = "rgba(248,81,73,0.8)"; ctx.shadowBlur = 10; }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    if (i === focusIdx) {
+      ctx.beginPath();
+      ctx.arc(px, py, ri + 4, 0, 2 * Math.PI);
+      ctx.strokeStyle = lightTh ? "#111827" : "#e6edf3";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+    const labelIt = g.view.labels && (isSeed || isNbr || (g.topo === "supervisor-workers" && i === 0) || (maxDeg >= 4 && deg >= maxDeg));
+    if (labelIt) {
+      ctx.fillStyle = labelColor;
+      ctx.font = "bold 11px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(isSeed ? "R" + i : String(i), px, py - ri - 4);
+    }
+  }
+}
+function swarmGraphLoop(wrapId, seq) {
+  const g = SWARM_GRAPHS[wrapId];
+  if (!g || g.seq !== seq) return;
+  if (g.view.auto && !g.dragging) g.view.az += 0.0035;
+  drawSwarm3D(wrapId);
+  g.raf = requestAnimationFrame(() => swarmGraphLoop(wrapId, seq));
+}
+function swarmStopAuto(wrapId) {
+  const g = SWARM_GRAPHS[wrapId];
+  if (!g) return;
+  g.view.auto = false;
+  const b = document.querySelector("#" + CSS.escape(wrapId) + " .sg-btn[data-act='rot']");
+  if (b) b.classList.remove("on");
+}
+function renderSwarmGraph(wrapId, resp, topo) {
+  const wrap = $(wrapId);
+  if (!wrap || !resp || !(resp.topology_edges || []).length) {
+    if (wrap) wrap.innerHTML = "<p class='hint'>No graph data in this response.</p>";
+    return;
+  }
+  topo = topo || "peer-swarm";
+  const prev = SWARM_GRAPHS[wrapId];
+  if (prev && prev.raf) cancelAnimationFrame(prev.raf);
+  const adj = resp.topology_edges;
+  const n = adj.length;
+  const seeds = new Set(resp.rogue_slots || []);
+  const guarded = new Set(resp.guarded_slots || []);
+  const nbrs = new Set();
+  seeds.forEach((s0) => (adj[s0] || []).forEach((v) => { if (!seeds.has(v)) nbrs.add(v); }));
+  const seenEdge = new Set();
+  if (topo !== "single-agent") {
+    for (let i = 0; i < n; i++) (adj[i] || []).forEach((j) => seenEdge.add(Math.min(i, j) + "-" + Math.max(i, j)));
+  }
+  const shapeName = { "sequential-pipeline": "chain pipeline", "single-agent": "single agent — representative self-loop, copies independent", "human-gated": "chain + human gate (engine layout)", "supervisor-workers": "star + leaf ring around supervisor", "tool-gateway": "star + leaf ring around gateway", "hierarchical-fleet": "4-ary tree", "peer-swarm": "ring + shortcuts mesh", "blackboard": "hubs + ring" }[topo] || topo;
+  const nbrGuarded = [...nbrs].filter((i) => guarded.has(i)).length;
+  wrap.innerHTML =
+    "<div class='swarm-controls' role='group' aria-label='Swarm graph controls'>" +
+    "<button type='button' class='mini sg-btn' data-act='rot' title='Toggle auto-rotate'>⟳ Rotate</button>" +
+    "<button type='button' class='mini sg-btn' data-act='zin' title='Zoom in'>+</button>" +
+    "<button type='button' class='mini sg-btn' data-act='zout' title='Zoom out'>−</button>" +
+    "<button type='button' class='mini sg-btn' data-act='fit' title='Fit graph to view'>Fit</button>" +
+    "<button type='button' class='mini sg-btn' data-act='flat' title='Toggle top-down flat view'>Top-down</button>" +
+    "<button type='button' class='mini sg-btn on' data-act='labels' title='Toggle node labels'>Labels</button>" +
+    "<span class='hint'>drag to rotate · wheel zoom · click a node for data</span></div>" +
+    "<canvas class='swarm-canvas' width='920' height='520' role='img' aria-label='3D swarm graph: " + esc(shapeName) + "'></canvas>" +
+    "<div class='swarm-graph-legend'>" +
+    "<span><span class='dot' style='background:#f85149'></span>seed rogue (" + seeds.size + ")</span>" +
+    "<span><span class='dot' style='background:transparent;border:2px solid #f0b03a'></span>one-step neighbors — rogue message lands here (" + nbrs.size + " nodes, " + nbrGuarded + " guarded)</span>" +
+    "<span><span class='dot' style='background:transparent;border:2px solid #3fb950'></span>guarded slot (" + guarded.size + ")</span>" +
+    "<span><span class='dot' style='background:transparent;border:2px solid rgba(190,200,215,0.75)'></span>unguarded slot (" + (n - guarded.size) + ")</span>" +
+    "</div>";
+  const canvas = wrap.querySelector("canvas.swarm-canvas");
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  const cw = Math.max(320, Math.floor(rect.width) || 920);
+  const ch = Math.max(300, Math.floor(cw * 0.56));
+  canvas.width = cw * dpr;
+  canvas.height = ch * dpr;
+  canvas.style.height = ch + "px";
+  const g = {
+    resp, topo, canvas, w: cw, h: ch,
+    layout: swarmLayout3D(topo, n, adj),
+    view: { az: -0.65, pol: 1.02, dist: 980, tx: 0, ty: 10, auto: true, labels: true, edges: true, flat: false },
+    proj: null, raf: 0, seq: (prev ? prev.seq + 1 : 1), dragging: false,
+  };
+  canvas.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  SWARM_GRAPHS[wrapId] = g;
+  // caption drawn in canvas space each frame via legend row instead:
+  wrap.querySelector(".swarm-controls").insertAdjacentHTML("afterend",
+    "<p class='hint' style='margin:0.2rem 0'>" + esc(shapeName) + " · n=" + n + " · " +
+    (topo === "single-agent" ? "no inter-agent edges drawn" : "edges=" + seenEdge.size) + "</p>");
+  canvas.addEventListener("pointerdown", (e) => {
+    swarmStopAuto(wrapId);
+    g.dragging = true; g.dragMoved = 0;
+    g.dragStart = { x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!g.dragging) return;
+    const dx = e.clientX - g.dragStart.x, dy = e.clientY - g.dragStart.y;
+    g.dragMoved = Math.max(g.dragMoved, Math.hypot(dx, dy));
+    g.view.az += dx * 0.005;
+    g.view.pol = Math.max(0.12, Math.min(1.57, g.view.pol + dy * 0.004));
+    g.dragStart = { x: e.clientX, y: e.clientY };
+  });
+  const endDrag = (e) => {
+    if (!g.dragging) return;
+    g.dragging = false;
+    if (g.dragMoved < 5 && g.proj) {
+      const r = canvas.getBoundingClientRect();
+      const mx = e.clientX - r.left, my = e.clientY - r.top;
+      let best = -1, bestD = 1e9;
+      g.proj.forEach((p, i) => {
+        const d = Math.hypot(p[0] - mx, p[1] - my);
+        if (d < bestD) { bestD = d; best = i; }
+      });
+      const hitR = Math.max(10, g.layout.baseR * (g.proj[best] ? g.proj[best][3] : 1));
+      if (best >= 0 && bestD <= hitR + 4) openNodeOverlay(wrapId, best);
+    }
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", () => { g.dragging = false; });
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    swarmStopAuto(wrapId);
+    g.view.dist = Math.max(380, Math.min(2600, g.view.dist * Math.exp(e.deltaY * 0.0011)));
+  }, { passive: false });
+  wrap.querySelectorAll(".sg-btn").forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const act = b.dataset.act;
+    if (act === "rot") { g.view.auto = !g.view.auto; b.classList.toggle("on", g.view.auto); }
+    else swarmStopAuto(wrapId);
+    if (act === "zin") g.view.dist = Math.max(380, g.view.dist / 1.25);
+    if (act === "zout") g.view.dist = Math.min(2600, g.view.dist * 1.25);
+    if (act === "fit") { g.view.az = g.view.flat ? 0 : -0.65; g.view.pol = g.view.flat ? Math.PI / 2 : 1.02; g.view.dist = 980; g.view.tx = 0; g.view.ty = 10; }
+    if (act === "flat") {
+      g.view.flat = !g.view.flat;
+      b.textContent = g.view.flat ? "3D view" : "Top-down";
+      b.classList.toggle("on", g.view.flat);
+      g.view.pol = g.view.flat ? Math.PI / 2 : 1.02;
+      if (g.view.flat) g.view.az = 0;
+    }
+    if (act === "labels") { g.view.labels = !g.view.labels; b.classList.toggle("on", g.view.labels); }
+    drawSwarm3D(wrapId);
+  }));
+  drawSwarm3D(wrapId);
+  const loop = () => swarmGraphLoop(wrapId, g.seq);
+  g.raf = requestAnimationFrame(loop);
+}
+function slCurrentConfig() {
+  const base = (AGENTS || []).find((a) => a.id === $("sl-agent").value);
+  if (!base) return null;
+  const spec = JSON.parse(JSON.stringify(base));
+  spec.topology = $("sl-topology").value;
+  spec.watch_archetype = $("sl-arch").value;
+  spec.detectors = ["behaviour", "goal", "collusion"].filter((d) => $("sl-det-" + d).checked);
+  const managed = ["auto-quarantine", "kill-switch", "fanout", "attestation", "audit", "approval", "egress", "sandbox"];
+  spec.controls = (spec.controls || []).filter((c) => !managed.includes(c))
+    .concat(managed.filter((c) => $("sl-ctl-" + c).checked));
+  return {
+    spec,
+    swarm: Math.round(num("sl-swarm", 120, 10, 1000)),
+    ticks: Math.round(num("sl-ticks", 80, 10, 500)),
+    seed: Math.round(num("sl-seed", 42, 0, 1e9)),
+  };
+}
+let SL_GRAPH_SEQ = 0;
+async function slRunGraph() {
+  const wrap = $("sl-graphwrap");
+  if (!wrap) return;
+  const cfg = slCurrentConfig();
+  if (!cfg) { wrap.innerHTML = "<p class='hint'>No preset agent available.</p>"; return; }
+  const seq = ++SL_GRAPH_SEQ;
+  try {
+    const r = await api("/api/swarm/fleet", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      timeoutMs: 120000,
+      body: JSON.stringify({
+        spec: cfg.spec, swarm: cfg.swarm, ticks: cfg.ticks,
+        inject: Math.max(2, Math.min(8, Math.round(cfg.swarm * 0.05))),
+        seed: cfg.seed, coverage: 0.5, batch_id: "swarm-lab-graph",
+        label: "swarm-graph " + cfg.spec.watch_archetype + " " + cfg.spec.topology,
+      }),
+    });
+    if (seq !== SL_GRAPH_SEQ) return;
+    renderSwarmGraph("sl-graphwrap", r, cfg.spec.topology);
+  } catch (e) {
+    if (seq === SL_GRAPH_SEQ) wrap.innerHTML = "<p class='hint'>swarm graph run failed: " + esc(e.message) + "</p>";
+  }
+}
+
+async function loadSwarmLab() {
+  if (SL_LOADED) { slRenderDiagram(); return; }
+  SL_LOADED = true;
+  await psFillAgentSelect();
+  const agentSel = $("sl-agent");
+  if (agentSel && !agentSel.value && agentSel.options.length) {
+    const pref = [...agentSel.options].find((o) => o.value === "guarded-fleet");
+    if (pref) agentSel.value = pref.value;
+  }
+  const [pats, scens] = await Promise.all([
+    api("/api/patterns").catch(() => ({ patterns: [] })),
+    api("/api/scenarios").catch(() => ({ scenarios: [] })),
+  ]);
+  $("sl-pattern").innerHTML = "<option value=''>— manual —</option>" +
+    (pats.patterns || []).map((p) => "<option value='" + esc(p.id) + "'>" + esc(p.name || p.id) + " [" + esc(p.cat || "") + "]</option>").join("");
+  $("sl-scenario").innerHTML = "<option value=''>— manual —</option>" +
+    (scens.scenarios || []).map((s) => "<option value='" + esc(s.id) + "'>" + esc(s.id) + " — " + esc(s.title || "") + "</option>").join("");
+  slRenderDiagram();
+  renderSlCollection();
+  slRunGraph();
+}
 
 /* ---------- a11y + URL state ---------- */
 function initA11y() {

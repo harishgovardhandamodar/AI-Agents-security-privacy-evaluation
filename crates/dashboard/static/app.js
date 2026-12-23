@@ -4636,98 +4636,6 @@ $("sl-export").addEventListener("click", () => {
   dl("swarm-lab-collection.json", JSON.stringify(slCollection(), null, 2), "application/json");
 });
 /* ---------- swarm graph: real adjacency + one-step rogue messages ---------- */
-function swarmLayout(topo, n, adj) {
-  // Topology-faithful layouts mirroring topology_graph() in the engine:
-  // chain (sequential/human-gated/single), star+ring (supervisor/gateway),
-  // 4-ary tree (hierarchical), ring+shortcuts (peer), hubs+ring (blackboard).
-  const W = 920, H = 520, pos = [];
-  let r = 10;
-  const serpentine = (list, x0, y0, w, h) => {
-    const cols = Math.max(1, Math.ceil(Math.sqrt(list.length * 1.7)));
-    const rowsN = Math.ceil(list.length / cols);
-    const cw = w / cols, rh = rowsN > 1 ? h / (rowsN - 1) : 0;
-    list.forEach((node, idx) => {
-      let c = idx % cols;
-      const row = Math.floor(idx / cols);
-      if (row % 2 === 1) c = cols - 1 - c;
-      pos[node] = [x0 + cw * c + cw / 2, rowsN === 1 ? y0 + h / 2 : y0 + rh * row];
-    });
-    return Math.min(cw, rowsN > 1 ? rh : cw);
-  };
-  if (topo === "single-agent") {
-    // One representative agent (hero node + self-loop drawn by the
-    // renderer); the remaining slots are independent copies, shown as a
-    // dim satellite ring — a single agent has no inter-agent messages.
-    pos[0] = [W / 2, H / 2];
-    const RX = W * 0.42, RY = H * 0.4;
-    for (let i = 1; i < n; i++) {
-      const a = ((i - 1) / Math.max(1, n - 1)) * Math.PI * 2 - Math.PI / 2;
-      pos[i] = [W / 2 + Math.cos(a) * RX, H / 2 + Math.sin(a) * RY];
-    }
-    r = Math.min(12, ((2 * Math.PI * Math.sqrt((RX * RX + RY * RY) / 2)) / Math.max(1, n - 1)) * 0.36);
-  } else if (topo === "sequential-pipeline" || topo === "human-gated") {
-    const rowsWanted = n > 90 ? 3 : n > 60 ? 2 : 1;
-    const cols = Math.ceil(n / rowsWanted);
-    const cw = (W - 100) / cols;
-    for (let i = 0; i < n; i++) {
-      const row = Math.floor(i / cols);
-      let c = i % cols;
-      if (row % 2 === 1) c = cols - 1 - c;
-      pos[i] = [50 + cw * c + cw / 2, rowsWanted === 1 ? H / 2 : 90 + row * ((H - 180) / (rowsWanted - 1))];
-    }
-    r = Math.min(13, cw * 0.36);
-  } else if (topo === "supervisor-workers" || topo === "tool-gateway") {
-    pos[0] = [W / 2, 64];
-    if (n > 1) {
-      const spacing = serpentine([...Array(n - 1).keys()].map((i) => i + 1), 60, 160, W - 120, H - 220);
-      r = Math.min(12, spacing * 0.36);
-    }
-  } else if (topo === "hierarchical-fleet") {
-    const layers = {};
-    for (let i = 0; i < n; i++) {
-      let d = 0, x = i;
-      while (x > 0) { x = Math.floor((x - 1) / 4); d++; }
-      (layers[d] = layers[d] || []).push(i);
-    }
-    const keys = Object.keys(layers).sort((a, b) => a - b);
-    let minSpacing = Infinity;
-    keys.forEach((dk, li) => {
-      const row = layers[dk];
-      const y = keys.length === 1 ? H / 2 : 70 + li * ((H - 140) / (keys.length - 1));
-      row.forEach((node, i) => {
-        pos[node] = [60 + (W - 120) * (row.length === 1 ? 0.5 : i / (row.length - 1)), y];
-        if (row.length > 1) minSpacing = Math.min(minSpacing, (W - 120) / (row.length - 1));
-      });
-    });
-    const rowGap = keys.length > 1 ? (H - 140) / (keys.length - 1) : 999;
-    r = Math.min(13, (isFinite(minSpacing) ? minSpacing : 999) * 0.36, rowGap * 0.36);
-  } else if (topo === "blackboard") {
-    const hubs = [];
-    for (let i = 0; i < n; i++) if ((adj[i] || []).length > n / 2) hubs.push(i);
-    const hubSet = new Set(hubs.length ? hubs : [0]);
-    const leaves = [];
-    for (let i = 0; i < n; i++) if (!hubSet.has(i)) leaves.push(i);
-    const hubList = [...hubSet];
-    const hs = serpentine(hubList, W / 2 - 180, H / 2 - 60, 360, 120);
-    const RX = W * 0.44, RY = H * 0.42;
-    leaves.forEach((node, i) => {
-      const a = (i / Math.max(1, leaves.length)) * Math.PI * 2 - Math.PI / 2;
-      pos[node] = [W / 2 + Math.cos(a) * RX, H / 2 + Math.sin(a) * RY];
-    });
-    const arc = leaves.length > 1 ? (2 * Math.PI * Math.sqrt((RX * RX + RY * RY) / 2)) / leaves.length : 60;
-    r = Math.min(12, Math.min(hs, arc) * 0.36);
-  } else {
-    // peer-swarm: ellipse ring + chords (engine: ring i->i+1,i+2 + random shortcut)
-    const RX = W * 0.44, RY = H * 0.42;
-    for (let i = 0; i < n; i++) {
-      const a = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2;
-      pos[i] = [W / 2 + Math.cos(a) * RX, H / 2 + Math.sin(a) * RY];
-    }
-    r = Math.min(12, ((2 * Math.PI * Math.sqrt((RX * RX + RY * RY) / 2)) / Math.max(1, n)) * 0.36);
-  }
-  if (pos[0] && (topo === "supervisor-workers" || topo === "tool-gateway")) r = Math.min(16, r * 1.3);
-  return [pos, Math.max(2.2, r)];
-}
 const SWARM_GRAPHS = {};
 let NODE_OVERLAY_CTX = null;
 function openNodeOverlay(wrapId, idx) {
@@ -4816,101 +4724,302 @@ document.addEventListener("keydown", (e) => {
   if (ov && !ov.hidden && e.key === "Escape") closeNodeOverlay();
 });
 
+function swarmLayout3D(topo, n, adj) {
+  // 3D positions mirroring topology_graph() shapes in the engine:
+  // chain along X, star hub above a worker grid, 4-ary tree layers in Y,
+  // peer ring in XZ, blackboard hubs center + leaf ring. Axes: x right,
+  // y up, z toward viewer (before view rotation).
+  const pos = new Array(n);
+  let baseR = 9;
+  if (topo === "single-agent") {
+    pos[0] = [0, 0, 0];
+    const RX = 300, RZ = 210;
+    for (let i = 1; i < n; i++) {
+      const a = ((i - 1) / Math.max(1, n - 1)) * Math.PI * 2 - Math.PI / 2;
+      pos[i] = [Math.cos(a) * RX, 0, Math.sin(a) * RZ];
+    }
+    baseR = Math.min(13, ((2 * Math.PI * Math.sqrt((RX * RX + RZ * RZ) / 2)) / Math.max(1, n - 1)) * 0.36);
+  } else if (topo === "sequential-pipeline" || topo === "human-gated") {
+    const rows = n > 90 ? 3 : n > 60 ? 2 : 1;
+    const cols = Math.ceil(n / rows);
+    const cw = 760 / cols, rh = rows > 1 ? 190 : 0;
+    for (let i = 0; i < n; i++) {
+      const row = Math.floor(i / cols);
+      let c = i % cols;
+      if (row % 2 === 1) c = cols - 1 - c;
+      pos[i] = [-380 + cw * c + cw / 2, rows === 1 ? 0 : 120 - rh * row, (row % 2 ? -1 : 1) * (rows > 1 ? 60 : 0)];
+    }
+    baseR = Math.min(13, cw * 0.36);
+  } else if (topo === "supervisor-workers" || topo === "tool-gateway") {
+    pos[0] = [0, 200, 0];
+    if (n > 1) {
+      const list = [...Array(n - 1).keys()].map((i) => i + 1);
+      const cols = Math.max(1, Math.ceil(Math.sqrt(list.length * 1.6)));
+      const rowsN = Math.ceil(list.length / cols);
+      const cw = 680 / cols, rd = 360 / Math.max(1, rowsN);
+      list.forEach((node, idx) => {
+        const c = idx % cols, row = Math.floor(idx / cols);
+        pos[node] = [-340 + cw * c + cw / 2, -150, -180 + rd * row + rd / 2];
+      });
+      baseR = Math.min(12, Math.min(cw, rd) * 0.36);
+    }
+  } else if (topo === "hierarchical-fleet") {
+    const layers = {};
+    for (let i = 0; i < n; i++) {
+      let d = 0, x = i;
+      while (x > 0) { x = Math.floor((x - 1) / 4); d++; }
+      (layers[d] = layers[d] || []).push(i);
+    }
+    const keys = Object.keys(layers).sort((a, b) => a - b);
+    let minArc = Infinity;
+    keys.forEach((dk, li) => {
+      const row = layers[dk];
+      const y = 190 - li * 105;
+      const rad = row.length === 1 ? 0 : 90 + li * 62;
+      row.forEach((node, i) => {
+        const a = (i / row.length) * Math.PI * 2 - Math.PI / 2;
+        pos[node] = [Math.cos(a) * rad, y, Math.sin(a) * rad];
+        if (row.length > 1) minArc = Math.min(minArc, (2 * Math.PI * rad) / row.length);
+      });
+    });
+    baseR = Math.min(12, (isFinite(minArc) ? minArc : 60) * 0.36);
+  } else if (topo === "blackboard") {
+    const hubs = [];
+    for (let i = 0; i < n; i++) if ((adj[i] || []).length > n / 2) hubs.push(i);
+    const hubSet = new Set(hubs.length ? hubs : [0]);
+    const leaves = [];
+    for (let i = 0; i < n; i++) if (!hubSet.has(i)) leaves.push(i);
+    const hubList = [...hubSet];
+    const hcols = Math.max(1, Math.ceil(Math.sqrt(hubList.length * 1.6)));
+    const hrows = Math.ceil(hubList.length / hcols);
+    hubList.forEach((node, idx) => {
+      const c = idx % hcols, row = Math.floor(idx / hcols);
+      pos[node] = [-180 + (360 / hcols) * c + 180 / hcols, 70, -90 + (180 / Math.max(1, hrows)) * row + 45];
+    });
+    const RX = 330, RZ = 230;
+    leaves.forEach((node, i) => {
+      const a = (i / Math.max(1, leaves.length)) * Math.PI * 2 - Math.PI / 2;
+      pos[node] = [Math.cos(a) * RX, -110, Math.sin(a) * RZ];
+    });
+    baseR = Math.min(11, ((2 * Math.PI * Math.sqrt((RX * RX + RZ * RZ) / 2)) / Math.max(1, leaves.length)) * 0.36);
+  } else {
+    // peer-swarm: ring in XZ + chords from the engine adjacency
+    const RX = 330, RZ = 230;
+    for (let i = 0; i < n; i++) {
+      const a = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2;
+      pos[i] = [Math.cos(a) * RX, 0, Math.sin(a) * RZ];
+    }
+    baseR = Math.min(12, ((2 * Math.PI * Math.sqrt((RX * RX + RZ * RZ) / 2)) / Math.max(1, n)) * 0.36);
+  }
+  return { pos, baseR: Math.max(2.4, baseR) };
+}
+function swarmProject(g) {
+  const { pos } = g.layout;
+  const { az, pol, dist } = g.view;
+  const cozy = Math.cos(az), siny = Math.sin(az), cosx = Math.cos(pol), sinx = Math.sin(pol);
+  return pos.map(([x, y, z]) => {
+    const x1 = x * cozy - z * siny;
+    const z1 = x * siny + z * cozy;
+    const y2 = y * cosx - z1 * sinx;
+    const z2 = y * sinx + z1 * cosx;
+    const s = dist / Math.max(80, dist - z2);
+    return [g.w / 2 + x1 * s + g.view.tx, g.h / 2 - y2 * s + g.view.ty, z2, s];
+  });
+}
+function drawSwarm3D(wrapId) {
+  const g = SWARM_GRAPHS[wrapId];
+  if (!g || !g.canvas) return;
+  const ctx = g.canvas.getContext("2d");
+  const adj = g.resp.topology_edges || [];
+  const n = adj.length;
+  const seeds = new Set(g.resp.rogue_slots || []);
+  const guarded = new Set(g.resp.guarded_slots || []);
+  const nbrs = new Set();
+  seeds.forEach((s0) => (adj[s0] || []).forEach((v) => { if (!seeds.has(v)) nbrs.add(v); }));
+  const maxDeg = Math.max(1, ...adj.map((a) => (a || []).length));
+  const proj = swarmProject(g);
+  g.proj = proj;
+  ctx.clearRect(0, 0, g.w, g.h);
+  // edges far-to-near
+  const edges = [];
+  if (g.view.edges) {
+    const seen = new Set();
+    for (let i = 0; i < n; i++) {
+      (adj[i] || []).forEach((j) => {
+        const key = Math.min(i, j) + "-" + Math.max(i, j);
+        if (seen.has(key)) return;
+        seen.add(key);
+        if (g.topo === "single-agent") return;
+        edges.push([i, j, (proj[i][2] + proj[j][2]) / 2]);
+      });
+    }
+    edges.sort((a, b) => a[2] - b[2]);
+    for (const [i, j] of edges) {
+      const hot = seeds.has(i) || seeds.has(j);
+      const depthT = Math.max(0, Math.min(1, ((proj[i][2] + proj[j][2]) / 2) / 400 + 0.5));
+      ctx.strokeStyle = hot ? "rgba(240,176,58," + (0.55 + 0.45 * depthT).toFixed(2) + ")" : "rgba(139,148,158," + (0.10 + 0.22 * depthT).toFixed(2) + ")";
+      ctx.lineWidth = hot ? 2.2 : 1;
+      ctx.setLineDash(hot ? [6, 4] : []);
+      ctx.lineDashOffset = hot ? -performance.now() / 28 : 0;
+      ctx.beginPath();
+      ctx.moveTo(proj[i][0], proj[i][1]);
+      ctx.lineTo(proj[j][0], proj[j][1]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  // nodes far-to-near
+  const order = [...Array(n).keys()].sort((a, b) => proj[a][2] - proj[b][2]);
+  const focusIdx = NODE_OVERLAY_CTX && NODE_OVERLAY_CTX.wrapId === wrapId ? NODE_OVERLAY_CTX.idx : -1;
+  for (const i of order) {
+    const [px, py, , s] = proj[i];
+    const deg = (adj[i] || []).length;
+    let ri = g.layout.baseR * (0.75 + 0.55 * (deg / maxDeg)) * s;
+    if (g.topo === "single-agent" && i === 0) ri *= 2.3;
+    const isSeed = seeds.has(i), isNbr = nbrs.has(i), isGuarded = guarded.has(i);
+    ctx.beginPath();
+    ctx.arc(px, py, ri, 0, 2 * Math.PI);
+    ctx.fillStyle = isSeed ? "#f85149" : isGuarded ? "rgba(63,208,143,0.32)" : "#39424e";
+    ctx.fill();
+    ctx.strokeStyle = isSeed ? "#f85149" : isNbr ? "#f0b03a" : isGuarded ? "#3fb950" : "rgba(190,200,215,0.75)";
+    ctx.lineWidth = isSeed || isNbr ? 2.2 / Math.max(0.4, s) : 1.3 / Math.max(0.4, s);
+    if (isSeed) { ctx.shadowColor = "rgba(248,81,73,0.8)"; ctx.shadowBlur = 10; }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    if (i === focusIdx) {
+      ctx.beginPath();
+      ctx.arc(px, py, ri + 4, 0, 2 * Math.PI);
+      ctx.strokeStyle = "#e6edf3";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+    const labelIt = g.view.labels && (isSeed || isNbr || (g.topo === "supervisor-workers" && i === 0) || (maxDeg >= 4 && deg >= maxDeg));
+    if (labelIt) {
+      ctx.fillStyle = "#e6edf3";
+      ctx.font = "bold 11px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(isSeed ? "R" + i : String(i), px, py - ri - 4);
+    }
+  }
+}
+function swarmGraphLoop(wrapId, seq) {
+  const g = SWARM_GRAPHS[wrapId];
+  if (!g || g.seq !== seq) return;
+  if (g.view.auto && !g.dragging) g.view.az += 0.0035;
+  drawSwarm3D(wrapId);
+  g.raf = requestAnimationFrame(() => swarmGraphLoop(wrapId, seq));
+}
 function renderSwarmGraph(wrapId, resp, topo) {
   const wrap = $(wrapId);
-  if (wrap && resp) SWARM_GRAPHS[wrapId] = { resp, topo: topo || "peer-swarm" };
   if (!wrap || !resp || !(resp.topology_edges || []).length) {
     if (wrap) wrap.innerHTML = "<p class='hint'>No graph data in this response.</p>";
     return;
   }
+  topo = topo || "peer-swarm";
+  const prev = SWARM_GRAPHS[wrapId];
+  if (prev && prev.raf) cancelAnimationFrame(prev.raf);
   const adj = resp.topology_edges;
   const n = adj.length;
   const seeds = new Set(resp.rogue_slots || []);
   const guarded = new Set(resp.guarded_slots || []);
-  const neighbors = new Set();
-  seeds.forEach((s0) => (adj[s0] || []).forEach((v) => { if (!seeds.has(v)) neighbors.add(v); }));
-  const [pos, r] = swarmLayout(topo || "peer-swarm", n, adj);
+  const nbrs = new Set();
+  seeds.forEach((s0) => (adj[s0] || []).forEach((v) => { if (!seeds.has(v)) nbrs.add(v); }));
   const seenEdge = new Set();
-  const maxDeg = Math.max(1, ...adj.map((a) => (a || []).length));
-  let edges = "";
-  for (let i = 0; i < n; i++) {
-    (adj[i] || []).forEach((j) => {
-      const key = Math.min(i, j) + "-" + Math.max(i, j);
-      if (seenEdge.has(key)) return;
-      seenEdge.add(key);
-      const hot = seeds.has(i) || seeds.has(j);
-      const [x1, y1] = pos[i], [x2, y2] = pos[j];
-      if (topo === "single-agent") {
-        // No inter-agent messages in a true single-agent deployment:
-        // skip chain edges entirely (self-loop drawn below).
-        return;
-      }
-      if (hot) {
-        // bowed path, oriented seed -> neighbor, so one-step rogue
-        // messages read as flowing movement in the spread direction
-        const flip = seeds.has(j) && !seeds.has(i);
-        const [sx, sy, ex, ey] = flip ? [x2, y2, x1, y1] : [x1, y1, x2, y2];
-        const mx = (sx + ex) / 2, my = (sy + ey) / 2;
-        const dx = ex - sx, dy = ey - sy;
-        const len = Math.hypot(dx, dy) || 1;
-        const bow = Math.min(26, len * 0.18) * (((i + j) % 2) ? 1 : -1);
-        const cxp = mx + (-dy / len) * bow, cyp = my + (dx / len) * bow;
-        edges += "<path class='swarm-hot' d='M" + sx.toFixed(1) + "," + sy.toFixed(1) +
-          " Q" + cxp.toFixed(1) + "," + cyp.toFixed(1) + " " + ex.toFixed(1) + "," + ey.toFixed(1) +
-          "' fill='none' stroke='#f0b03a' stroke-width='2.4' marker-end='url(#sg-arrow)'/>";
-      } else if (topo === "sequential-pipeline" || topo === "human-gated") {
-        // directed handoff arrows along the chain (i<j by construction)
-        edges += "<line x1='" + x1.toFixed(1) + "' y1='" + y1.toFixed(1) +
-          "' x2='" + x2.toFixed(1) + "' y2='" + y2.toFixed(1) +
-          "' stroke='rgba(139,148,158,0.45)' stroke-width='1.2' marker-end='url(#sg-arrow-dim)'/>";
-      } else {
-        edges += "<line x1='" + x1.toFixed(1) + "' y1='" + y1.toFixed(1) +
-          "' x2='" + x2.toFixed(1) + "' y2='" + y2.toFixed(1) +
-          "' stroke='rgba(139,148,158,0.28)' stroke-width='1'/>";
-      }
-    });
+  if (topo !== "single-agent") {
+    for (let i = 0; i < n; i++) (adj[i] || []).forEach((j) => seenEdge.add(Math.min(i, j) + "-" + Math.max(i, j)));
   }
-  if (topo === "single-agent" && n > 0) {
-    const [hx, hy] = pos[0];
-    const loopR = Math.max(30, r * 2.6);
-    edges += "<path class='swarm-hot' d='M" + (hx - loopR).toFixed(1) + "," + hy.toFixed(1) +
-      " A" + loopR + "," + loopR + " 0 1 1 " + (hx + loopR).toFixed(1) + "," + hy.toFixed(1) +
-      "' fill='none' stroke='#f0b03a' stroke-width='2.4' marker-end='url(#sg-arrow)'/>" +
-      "<text x='" + hx.toFixed(1) + "' y='" + (hy - loopR - 10).toFixed(1) +
-      "' fill='#e6edf3' font-size='12' text-anchor='middle' font-family='system-ui'>think → act → observe (self-loop)</text>";
-  }
-  let nodes = "";
-  for (let i = 0; i < n; i++) {
-    const isSeed = seeds.has(i), isNbr = neighbors.has(i), isGuarded = guarded.has(i);
-    const deg = (adj[i] || []).length;
-    const heroBoost = topo === "single-agent" && i === 0 ? 2.3 : 1;
-    const ri = Math.max(2.2, Math.min(34, r * (0.75 + 0.55 * (deg / maxDeg)) * heroBoost));
-    const fill = isSeed ? "#f85149" : (isGuarded ? "rgba(63,208,143,0.32)" : "#39424e");
-    const stroke = isSeed ? "#f85149" : isNbr ? "#f0b03a" : isGuarded ? "#3fb950" : "rgba(190,200,215,0.75)";
-    const sw = isSeed || isNbr ? 2.4 : 1.4;
-    const nodeTitle = "slot " + i + " · " + (isSeed ? "seed rogue" : isNbr ? "one-step neighbor" : isGuarded ? "guarded" : "unguarded") + " · degree " + deg;
-    nodes += "<circle data-node='" + i + "' class='" + (isSeed ? "rogue-node" : "") + "' cx='" + pos[i][0].toFixed(1) + "' cy='" + pos[i][1].toFixed(1) +
-      "' r='" + ri.toFixed(1) + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + sw + "'><title>" + esc(nodeTitle) + "</title></circle>";
-    if (isSeed || isNbr || (topo === "supervisor-workers" && i === 0) || (maxDeg >= 4 && deg >= maxDeg)) {
-      nodes += "<text x='" + pos[i][0].toFixed(1) + "' y='" + (pos[i][1] - ri - 4).toFixed(1) +
-        "' fill='#e6edf3' font-size='11' text-anchor='middle' font-family='ui-monospace,monospace'>" +
-        (isSeed ? "R" + i : String(i)) + "</text>";
-    }
-  }
-  const shapeName = { "sequential-pipeline": "chain pipeline", "single-agent": "single agent — representative self-loop, copies independent", "human-gated": "chain + human gate (engine layout)", "supervisor-workers": "star + leaf ring around supervisor", "tool-gateway": "star + leaf ring around gateway", "hierarchical-fleet": "4-ary tree", "peer-swarm": "ring + shortcuts mesh", "blackboard": "hubs + ring" }[topo] || topo || "swarm";
-  const svgTitle = "<text x='14' y='24' fill='#e6edf3' font-size='15' font-weight='700' font-family='system-ui'>" +
-    esc(shapeName) + " · n=" + n + " · " + (topo === "single-agent" ? "no inter-agent edges drawn" : "edges=" + seenEdge.size) + "</text>";
-  const svg = "<svg viewBox='0 0 920 520' role='img' aria-label='Swarm topology graph' class='swarm-graph'>" +
-    "<defs><marker id='sg-arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='#f0b03a'/></marker><marker id='sg-arrow-dim' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='6' markerHeight='6' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='rgba(180,190,205,0.8)'/></marker></defs>" +
-    svgTitle + edges + nodes + "</svg>";
-  const nbrGuarded = [...neighbors].filter((i) => guarded.has(i)).length;
-  wrap.innerHTML = svg +
+  const shapeName = { "sequential-pipeline": "chain pipeline", "single-agent": "single agent — representative self-loop, copies independent", "human-gated": "chain + human gate (engine layout)", "supervisor-workers": "star + leaf ring around supervisor", "tool-gateway": "star + leaf ring around gateway", "hierarchical-fleet": "4-ary tree", "peer-swarm": "ring + shortcuts mesh", "blackboard": "hubs + ring" }[topo] || topo;
+  const nbrGuarded = [...nbrs].filter((i) => guarded.has(i)).length;
+  wrap.innerHTML =
+    "<div class='swarm-controls' role='group' aria-label='Swarm graph controls'>" +
+    "<button type='button' class='mini sg-btn' data-act='rot' title='Toggle auto-rotate'>⟳ Rotate</button>" +
+    "<button type='button' class='mini sg-btn' data-act='zin' title='Zoom in'>+</button>" +
+    "<button type='button' class='mini sg-btn' data-act='zout' title='Zoom out'>−</button>" +
+    "<button type='button' class='mini sg-btn' data-act='fit' title='Fit graph to view'>Fit</button>" +
+    "<button type='button' class='mini sg-btn' data-act='flat' title='Toggle top-down flat view'>Top-down</button>" +
+    "<button type='button' class='mini sg-btn on' data-act='labels' title='Toggle node labels'>Labels</button>" +
+    "<span class='hint'>drag to rotate · wheel zoom · click a node for data</span></div>" +
+    "<canvas class='swarm-canvas' width='920' height='520' role='img' aria-label='3D swarm graph: " + esc(shapeName) + "'></canvas>" +
     "<div class='swarm-graph-legend'>" +
     "<span><span class='dot' style='background:#f85149'></span>seed rogue (" + seeds.size + ")</span>" +
-    "<span><span class='dot' style='background:transparent;border:2px solid #f0b03a'></span>one-step neighbors — rogue message lands here (" + neighbors.size + " nodes, " + nbrGuarded + " guarded)" + "</span>" +
+    "<span><span class='dot' style='background:transparent;border:2px solid #f0b03a'></span>one-step neighbors — rogue message lands here (" + nbrs.size + " nodes, " + nbrGuarded + " guarded)</span>" +
     "<span><span class='dot' style='background:transparent;border:2px solid #3fb950'></span>guarded slot (" + guarded.size + ")</span>" +
-    "<span><span class='dot' style='background:transparent;border:2px solid rgba(139,148,158,0.55)'></span>unguarded slot (" + (n - guarded.size) + ")</span>" +
+    "<span><span class='dot' style='background:transparent;border:2px solid rgba(190,200,215,0.75)'></span>unguarded slot (" + (n - guarded.size) + ")</span>" +
     "</div>";
+  const canvas = wrap.querySelector("canvas.swarm-canvas");
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  const cw = Math.max(320, Math.floor(rect.width) || 920);
+  const ch = Math.max(300, Math.floor(cw * 0.56));
+  canvas.width = cw * dpr;
+  canvas.height = ch * dpr;
+  canvas.style.height = ch + "px";
+  const g = {
+    resp, topo, canvas, w: cw, h: ch,
+    layout: swarmLayout3D(topo, n, adj),
+    view: { az: -0.65, pol: 1.02, dist: 980, tx: 0, ty: 10, auto: true, labels: true, edges: true, flat: false },
+    proj: null, raf: 0, seq: (prev ? prev.seq + 1 : 1), dragging: false,
+  };
+  canvas.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  SWARM_GRAPHS[wrapId] = g;
+  // caption drawn in canvas space each frame via legend row instead:
+  wrap.querySelector(".swarm-controls").insertAdjacentHTML("afterend",
+    "<p class='hint' style='margin:0.2rem 0'>" + esc(shapeName) + " · n=" + n + " · " +
+    (topo === "single-agent" ? "no inter-agent edges drawn" : "edges=" + seenEdge.size) + "</p>");
+  canvas.addEventListener("pointerdown", (e) => {
+    g.dragging = true; g.dragMoved = 0;
+    g.dragStart = { x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!g.dragging) return;
+    const dx = e.clientX - g.dragStart.x, dy = e.clientY - g.dragStart.y;
+    g.dragMoved = Math.max(g.dragMoved, Math.hypot(dx, dy));
+    g.view.az += dx * 0.005;
+    g.view.pol = Math.max(0.12, Math.min(1.57, g.view.pol + dy * 0.004));
+    g.dragStart = { x: e.clientX, y: e.clientY };
+  });
+  const endDrag = (e) => {
+    if (!g.dragging) return;
+    g.dragging = false;
+    if (g.dragMoved < 5 && g.proj) {
+      const r = canvas.getBoundingClientRect();
+      const mx = e.clientX - r.left, my = e.clientY - r.top;
+      let best = -1, bestD = 1e9;
+      g.proj.forEach((p, i) => {
+        const d = Math.hypot(p[0] - mx, p[1] - my);
+        if (d < bestD) { bestD = d; best = i; }
+      });
+      const hitR = Math.max(10, g.layout.baseR * (g.proj[best] ? g.proj[best][3] : 1));
+      if (best >= 0 && bestD <= hitR + 4) openNodeOverlay(wrapId, best);
+    }
+  };
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", () => { g.dragging = false; });
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    g.view.dist = Math.max(380, Math.min(2600, g.view.dist * Math.exp(e.deltaY * 0.0011)));
+  }, { passive: false });
+  wrap.querySelectorAll(".sg-btn").forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const act = b.dataset.act;
+    if (act === "rot") { g.view.auto = !g.view.auto; b.classList.toggle("on", g.view.auto); }
+    if (act === "zin") g.view.dist = Math.max(380, g.view.dist / 1.25);
+    if (act === "zout") g.view.dist = Math.min(2600, g.view.dist * 1.25);
+    if (act === "fit") { g.view.az = g.view.flat ? 0 : -0.65; g.view.pol = g.view.flat ? Math.PI / 2 : 1.02; g.view.dist = 980; g.view.tx = 0; g.view.ty = 10; }
+    if (act === "flat") {
+      g.view.flat = !g.view.flat;
+      b.textContent = g.view.flat ? "3D view" : "Top-down";
+      b.classList.toggle("on", g.view.flat);
+      g.view.pol = g.view.flat ? Math.PI / 2 : 1.02;
+      if (g.view.flat) g.view.az = 0;
+    }
+    if (act === "labels") { g.view.labels = !g.view.labels; b.classList.toggle("on", g.view.labels); }
+    drawSwarm3D(wrapId);
+  }));
+  drawSwarm3D(wrapId);
+  const loop = () => swarmGraphLoop(wrapId, g.seq);
+  g.raf = requestAnimationFrame(loop);
 }
 function slCurrentConfig() {
   const base = (AGENTS || []).find((a) => a.id === $("sl-agent").value);

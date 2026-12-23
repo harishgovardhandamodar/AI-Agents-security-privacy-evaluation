@@ -4682,12 +4682,20 @@ function swarmLayout(topo, n, adj) {
     const rowGap = keys.length > 1 ? (H - 120) / (keys.length - 1) : 999;
     r = Math.min(13, (isFinite(minSpacing) ? minSpacing : 999) * 0.36, rowGap * 0.36);
   } else {
-    const R = Math.min(W, H) * 0.38;
-    for (let i = 0; i < n; i++) {
-      const a = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2;
-      pos[i] = [W / 2 + Math.cos(a) * R, H / 2 + Math.sin(a) * R];
+    // BFS-ordered serpentine grid: neighbors cluster (short edges),
+    // deterministic and even at 120+ nodes (force layouts collapse
+    // ring inits to the walls under normalized steps).
+    let startNode = 0;
+    for (let i = 1; i < n; i++) if ((adj[i] || []).length > (adj[startNode] || []).length) startNode = i;
+    const order = [], seen = new Set([startNode]), qq = [startNode];
+    while (qq.length) {
+      const u = qq.shift();
+      order.push(u);
+      (adj[u] || []).slice().sort((a, b) => a - b).forEach((v) => { if (!seen.has(v)) { seen.add(v); qq.push(v); } });
     }
-    r = Math.min(13, ((2 * Math.PI * R) / Math.max(1, n)) * 0.36);
+    for (let i = 0; i < n; i++) if (!seen.has(i)) order.push(i);
+    const spacing = grid(order, 60, 60, W - 120, H - 120);
+    r = Math.min(13, spacing * 0.36);
   }
   return [pos, Math.max(2.2, r)];
 }
@@ -4705,6 +4713,7 @@ function renderSwarmGraph(wrapId, resp, topo) {
   seeds.forEach((s0) => (adj[s0] || []).forEach((v) => { if (!seeds.has(v)) neighbors.add(v); }));
   const [pos, r] = swarmLayout(topo || "peer-swarm", n, adj);
   const seenEdge = new Set();
+  const maxDeg = Math.max(1, ...adj.map((a) => (a || []).length));
   let edges = "";
   for (let i = 0; i < n; i++) {
     (adj[i] || []).forEach((j) => {
@@ -4712,23 +4721,36 @@ function renderSwarmGraph(wrapId, resp, topo) {
       if (seenEdge.has(key)) return;
       seenEdge.add(key);
       const hot = seeds.has(i) || seeds.has(j);
-      edges += "<line x1='" + pos[i][0].toFixed(1) + "' y1='" + pos[i][1].toFixed(1) +
-        "' x2='" + pos[j][0].toFixed(1) + "' y2='" + pos[j][1].toFixed(1) +
-        "' stroke='" + (hot ? "#f0b03a" : "rgba(139,148,158,0.35)") +
-        "' stroke-width='" + (hot ? 2.2 : 1) + "' " +
-        (hot ? "marker-end='url(#sg-arrow)'" : "") + "/>";
+      const [x1, y1] = pos[i], [x2, y2] = pos[j];
+      if (hot) {
+        // bowed path so one-step rogue messages read as flowing movement
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        const dx = x2 - x1, dy = y2 - y1;
+        const len = Math.hypot(dx, dy) || 1;
+        const bow = Math.min(26, len * 0.18) * (((i + j) % 2) ? 1 : -1);
+        const cxp = mx + (-dy / len) * bow, cyp = my + (dx / len) * bow;
+        edges += "<path class='swarm-hot' d='M" + x1.toFixed(1) + "," + y1.toFixed(1) +
+          " Q" + cxp.toFixed(1) + "," + cyp.toFixed(1) + " " + x2.toFixed(1) + "," + y2.toFixed(1) +
+          "' fill='none' stroke='#f0b03a' stroke-width='2.4' marker-end='url(#sg-arrow)'/>";
+      } else {
+        edges += "<line x1='" + x1.toFixed(1) + "' y1='" + y1.toFixed(1) +
+          "' x2='" + x2.toFixed(1) + "' y2='" + y2.toFixed(1) +
+          "' stroke='rgba(139,148,158,0.28)' stroke-width='1'/>";
+      }
     });
   }
   let nodes = "";
   for (let i = 0; i < n; i++) {
     const isSeed = seeds.has(i), isNbr = neighbors.has(i), isGuarded = guarded.has(i);
+    const deg = (adj[i] || []).length;
+    const ri = Math.max(2.2, Math.min(16, r * (0.75 + 0.55 * (deg / maxDeg))));
     const fill = isSeed ? "#f85149" : (isGuarded ? "rgba(63,208,143,0.32)" : "#39424e");
     const stroke = isSeed ? "#f85149" : isNbr ? "#f0b03a" : isGuarded ? "#3fb950" : "rgba(190,200,215,0.75)";
     const sw = isSeed || isNbr ? 2.4 : 1.4;
     nodes += "<circle class='" + (isSeed ? "rogue-node" : "") + "' cx='" + pos[i][0].toFixed(1) + "' cy='" + pos[i][1].toFixed(1) +
-      "' r='" + r.toFixed(1) + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + sw + "'/>";
-    if (isSeed || isNbr) {
-      nodes += "<text x='" + pos[i][0].toFixed(1) + "' y='" + (pos[i][1] - r - 4).toFixed(1) +
+      "' r='" + ri.toFixed(1) + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + sw + "'/>";
+    if (isSeed || isNbr || (topo === "supervisor-workers" && i === 0) || (maxDeg >= 4 && deg >= maxDeg)) {
+      nodes += "<text x='" + pos[i][0].toFixed(1) + "' y='" + (pos[i][1] - ri - 4).toFixed(1) +
         "' fill='#e6edf3' font-size='11' text-anchor='middle' font-family='ui-monospace,monospace'>" +
         (isSeed ? "R" + i : String(i)) + "</text>";
     }

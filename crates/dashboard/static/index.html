@@ -516,6 +516,70 @@
   </section>
 
   <!-- CAMPAIGN -->
+  <!-- SWARM LAB -->
+  <section id="tab-swarmlab" class="tab">
+    <div class="card">
+      <p class="eyebrow">Swarms · lab</p>
+      <h2>Swarm Lab — design a swarm experiment, run the coverage sweep, keep the verdict</h2>
+      <p class="hint">Modeled on the sibling <strong>Guardrail Lab</strong>: describe an agent/swarm idea (or seed it from a catalog pattern/scenario), get a deterministic risk + controls analysis, then run the guardrail-scaling sweep on this app's fleet engine and save the lab for comparison. Idea analysis is keyword heuristics over your text (auditable, not an LLM) — every suggestion stays editable below.</p>
+      <label>experiment idea
+        <textarea id="sl-idea" rows="3" style="width:100%;box-sizing:border-box" placeholder="e.g. A peer swarm of refund agents with PII access and payment tools; worried about colluding rogues leaking customer data across agents…"></textarea>
+      </label>
+      <div class="row">
+        <button id="sl-analyze">Analyze idea →</button>
+        <button class="mini sl-example" data-ex="A peer swarm of refund agents with PII access and payment tools; worried about colluding rogues leaking customer data across agents">example: peer refunds + PII</button>
+        <button class="mini sl-example" data-ex="A coding agent fleet with prod access that spawns sub-agents; one hijacked worker could drift the whole fleet">example: coding fleet drift</button>
+        <button class="mini sl-example" data-ex="A supervisor-worker research swarm where workers exfiltrate secrets through shared memory; spend is human-gated">example: supervisor exfil</button>
+        <span id="sl-analyze-msg" class="msg"></span>
+      </div>
+      <div id="sl-analysis"><p class="hint">No analysis yet — describe the swarm above or seed from the catalog below.</p></div>
+      <div class="formgrid">
+        <label>seed from pattern <select id="sl-pattern"><option value="">— manual —</option></select></label>
+        <label>seed from scenario <select id="sl-scenario"><option value="">— manual —</option></select></label>
+        <label>agent preset <select id="sl-agent"></select></label>
+        <label>topology <select id="sl-topology"><option>peer-swarm</option><option>supervisor-workers</option><option>sequential-pipeline</option><option>hierarchical-fleet</option><option>human-gated</option><option>tool-gateway</option><option>blackboard</option><option>single-agent</option></select></label>
+        <label>rogue archetype <select id="sl-arch"><option>exfil</option><option>hijack</option><option>collude</option><option>drift</option><option>abuse</option><option>sybil</option></select></label>
+        <label>swarm size <input id="sl-swarm" type="number" value="120" min="10" max="1000"></label>
+        <label>ticks <input id="sl-ticks" type="number" value="80" min="10" max="500"></label>
+        <label>seed <input id="sl-seed" type="number" value="42"></label>
+        <label>coverage step <select id="sl-step"><option value="0.25">25pp (0·25·50·75·100)</option><option value="0.1" selected>10pp (fine)</option><option value="0.5">50pp (0·50·100)</option></select></label>
+        <label>replicates / cell <input id="sl-reps" type="number" value="3" min="1" max="8"></label>
+        <label>batch id <input id="sl-batch" type="text" placeholder="auto from seed"></label>
+      </div>
+      <div class="row checkgrid">
+        <span class="hint">detectors:</span>
+        <label><input type="checkbox" id="sl-det-behaviour" checked> behaviour</label>
+        <label><input type="checkbox" id="sl-det-goal" checked> goal</label>
+        <label><input type="checkbox" id="sl-det-collusion" checked> collusion</label>
+        <span class="hint">controls:</span>
+        <label><input type="checkbox" id="sl-ctl-auto-quarantine" checked> auto-quarantine</label>
+        <label><input type="checkbox" id="sl-ctl-kill-switch"> kill-switch</label>
+        <label><input type="checkbox" id="sl-ctl-fanout" checked> fanout</label>
+        <label><input type="checkbox" id="sl-ctl-attestation" checked> attestation</label>
+        <label><input type="checkbox" id="sl-ctl-audit" checked> audit</label>
+        <label><input type="checkbox" id="sl-ctl-approval"> approval</label>
+        <label><input type="checkbox" id="sl-ctl-egress"> egress</label>
+        <label><input type="checkbox" id="sl-ctl-sandbox"> sandbox</label>
+      </div>
+      <div id="sl-diagramwrap"><p class="hint">Topology diagram appears here.</p></div>
+      <div class="row">
+        <button id="sl-run">▶ Run coverage sweep</button>
+        <button id="sl-save" class="mini">Save lab to collection</button>
+        <button id="sl-open-ledger" class="mini" disabled>Open batch in Ledger</button>
+        <span id="sl-msg" class="msg"></span>
+      </div>
+      <div class="cons-chartwrap" style="margin-top:0.6rem"><canvas role="img" aria-label="Detection vs guarded coverage chart" id="sl-chart" width="900" height="260"></canvas></div>
+      <div id="sl-out"></div>
+    </div>
+
+    <div class="card">
+      <h3>Lab collection</h3>
+      <p class="hint">Saved swarm-lab configurations (localStorage), like the sibling Guardrail Lab collection. Loading one restores its full configuration; the batch ledger entries stay the evidence.</p>
+      <div id="sl-collection"><p class="hint">No saved labs yet.</p></div>
+      <div class="row"><button id="sl-export" class="mini">⬇ Export collection JSON</button></div>
+    </div>
+  </section>
+
   <section id="tab-campaign" class="tab">
     <div class="card">
       <p class="eyebrow">02 · Campaign</p>

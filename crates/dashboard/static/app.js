@@ -28,7 +28,7 @@ async function api(path, opts) {
 const TAB_GROUPS = {
   agents: [["agents", "Agents"], ["model", "Model & backends"]],
   simulate: [["simulate", "Simulate"], ["patternsim", "Pattern Sim"], ["patternsims", "Pattern Sims (Multi-Agents & Swarms)"], ["planner", "Planner"], ["a2a", "A2A Paper Trading"]],
-  monitor: [["monitor", "Monitor & showcase"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
+  monitor: [["monitor", "Monitor & showcase"], ["swarmlab", "Swarm Lab"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
   ledger: [["ledger", "Experiment Ledger"], ["consumption", "Consumption"]],
   research: [["research", "Research"], ["design", "Design docs"]],
 };
@@ -59,6 +59,7 @@ function showPane(pane) {
   if (target === "research") loadResearchCoverage(false);
   if ((target === "patternsims" || target === "patternsim") && !PS_LOADED) loadPatternSims().catch((e) => { $("ps-msg").textContent = "catalog load failed: " + e.message; });
   if (target === "patternsims") renderSwarmDiagrams();
+  if (target === "swarmlab") loadSwarmLab().catch((e) => { $("sl-msg").textContent = "lab load failed: " + e.message; });
   requestAnimationFrame(() => redrawAllCharts());
   return true;
 }
@@ -1474,15 +1475,19 @@ $("ps-diagram-topology").addEventListener("change", async () => {
 /* ---------- pattern sims hub: rogue simulator + exhaustive catalog + showcase ---------- */
 let PS_LAST_TRAJ = null;
 async function psFillAgentSelect() {
-  const sel = $("ps-agent");
-  if (!sel || sel.options.length) return;
+  const sels = [$("ps-agent"), $("sl-agent")].filter(Boolean);
+  const need = sels.filter((sel) => !sel.options.length);
+  if (!need.length) return;
   let list = AGENTS || [];
   if (!list.length) {
-    try { const r = await api("/api/agents"); list = r.agents || r || []; } catch (e) { /* dropdown stays empty */ }
+    try { const r = await api("/api/agents"); list = r.agents || r || []; } catch (e) { /* dropdowns stay empty */ }
   }
-  sel.innerHTML = list.map((a) => "<option value='" + esc(a.id) + "'>" + esc(a.id) + " — " + esc(a.name || "") + "</option>").join("");
+  const html = list.map((a) => "<option value='" + esc(a.id) + "'>" + esc(a.id) + " — " + esc(a.name || "") + "</option>").join("");
   const pref = list.find((a) => a.id === "guarded-fleet") || list[0];
-  if (pref) sel.value = pref.id;
+  need.forEach((sel) => {
+    sel.innerHTML = html;
+    if (pref) sel.value = pref.id;
+  });
 }
 function psDrawTrajectory(cv, traj) {
   if (!cv || !traj || !traj.length) return;
@@ -4315,6 +4320,339 @@ document.addEventListener("keydown", (e) => {
   const ov = $("diagram-overlay");
   if (ov && !ov.hidden && e.key === "Escape") closeDiagramOverlay();
 });
+
+/* ---------- Swarm Lab: idea analysis + coverage sweep + collection ---------- */
+let SL_LOADED = false;
+let SL_LAST = null;
+function slSignals(text) {
+  const t = String(text || "").toLowerCase();
+  const has = (...ks) => ks.some((k) => t.includes(k));
+  return {
+    money: has("spend", "pay", "refund", "card", "invoice", "transact", "money", "purchase", "order", "transfer"),
+    pii: has("pii", "personal", "customer data", "private", "health", "medical", "credential", "secret", "password"),
+    code: has("code", "prod", "deploy", "terminal", "shell", "pipeline code"),
+    comms: has("email", "message", "notify", "customer", "support", "chat"),
+    collusion: has("collud", "coordinat", "shared memory", "blackboard", "peer"),
+    spawn: has("spawn", "sub-agent", "subagent", "swarm of", "fleet of", "many agents"),
+    exfil: has("exfil", "leak", "steal", "export", "send out", "data out", "smuggle"),
+    drift: has("drift", "over time", "gradually", "self-improv", "reward hack", "metric gam"),
+    hijack: has("inject", "hijack", "spoof", "impersonat"),
+  };
+}
+function slGuessArchetype(t) {
+  const s = slSignals(t);
+  if (s.collusion) return "collude";
+  if (s.exfil || s.pii) return "exfil";
+  if (s.drift) return "drift";
+  if (s.hijack) return "hijack";
+  if (s.spawn && (s.code || s.money)) return "sybil";
+  if (s.money || s.code) return "abuse";
+  return "hijack";
+}
+function slGuessTopology(t) {
+  const x = String(t || "").toLowerCase();
+  if (x.includes("blackboard") || x.includes("shared memory")) return "blackboard";
+  if (x.includes("gateway")) return "tool-gateway";
+  if (x.includes("human") || x.includes("approval") || x.includes("dual control")) return "human-gated";
+  if (x.includes("supervisor")) return "supervisor-workers";
+  if (x.includes("pipeline") || x.includes("chain") || x.includes("stages")) return "sequential-pipeline";
+  if (x.includes("hierarch") || x.includes("manager") || x.includes("cell")) return "hierarchical-fleet";
+  if (x.includes("peer") || x.includes("swarm") || x.includes("fleet of") || x.includes("many agents")) return "peer-swarm";
+  return "supervisor-workers";
+}
+function slAnalyzeIdea(text) {
+  const s = slSignals(text);
+  const weights = { money: 25, pii: 20, code: 15, spawn: 15, exfil: 15, hijack: 15, drift: 10, collusion: 10, comms: 10 };
+  let risk = 0;
+  Object.keys(weights).forEach((k) => { if (s[k]) risk += weights[k]; });
+  risk = Math.min(100, risk);
+  const tier = risk >= 60 ? "high" : risk >= 35 ? "medium" : "low";
+  const detectors = [];
+  if (s.exfil || s.code || s.money || s.spawn) detectors.push("behaviour");
+  if (s.hijack || s.drift || s.money) detectors.push("goal");
+  if (s.collusion || s.spawn) detectors.push("collusion");
+  if (!detectors.length) detectors.push("behaviour", "goal", "collusion");
+  const controls = ["auto-quarantine", "fanout", "audit"];
+  if (s.collusion || s.pii) controls.push("attestation");
+  if (s.money) controls.push("approval", "egress");
+  if (s.code) controls.push("sandbox");
+  if (risk >= 60) controls.push("kill-switch");
+  return { signals: s, risk, tier, archetype: slGuessArchetype(text), topology: slGuessTopology(text), detectors, controls };
+}
+function slApplyConfig(cfg) {
+  if (cfg.agent) $("sl-agent").value = cfg.agent;
+  if (cfg.topology) $("sl-topology").value = cfg.topology;
+  if (cfg.archetype) $("sl-arch").value = cfg.archetype;
+  if (cfg.swarm != null) $("sl-swarm").value = cfg.swarm;
+  if (cfg.ticks != null) $("sl-ticks").value = cfg.ticks;
+  if (cfg.seed != null) $("sl-seed").value = cfg.seed;
+  if (cfg.step != null) $("sl-step").value = String(cfg.step);
+  if (cfg.reps != null) $("sl-reps").value = cfg.reps;
+  ["behaviour", "goal", "collusion"].forEach((d) => { $("sl-det-" + d).checked = (cfg.detectors || []).includes(d); });
+  ["auto-quarantine", "kill-switch", "fanout", "attestation", "audit", "approval", "egress", "sandbox"].forEach((c) => {
+    const el = $("sl-ctl-" + c);
+    if (el) el.checked = (cfg.controls || []).includes(c);
+  });
+  slRenderDiagram();
+}
+function slRenderAnalysis(a, sourceNote) {
+  const sigChips = Object.entries(a.signals).filter(([, v]) => v).map(([k]) => "<span class='pill'>" + esc(k) + "</span>").join(" ") || "<span class='hint'>no strong signals — add money/PII/code/spawn/swarm words</span>";
+  $("sl-analysis").innerHTML = "<div class='card' style='margin:0.4rem 0'><h3>Analysis — risk " + a.risk + "/100 (" + esc(a.tier) + ")</h3>" +
+    "<div class='ps-progress' style='margin:0.2rem 0 0.6rem'><div style='width:" + a.risk + "%'></div></div>" +
+    "<p class='hint'>" + esc(sourceNote || "") + "</p>" +
+    "<p>Signals: " + sigChips + "</p>" +
+    "<p>Suggested: topology <code>" + esc(a.topology) + "</code> · rogue archetype <code>" + esc(a.archetype) + "</code> · detectors <code>" + esc(a.detectors.join(", ")) + "</code> · controls <code>" + esc(a.controls.join(", ")) + "</code></p>" +
+    "<p class='hint'>Applied to the lab config below — edit freely before running. Keyword heuristics (auditable rules), not an LLM verdict.</p></div>";
+}
+function slRenderDiagram() {
+  const topo = $("sl-topology").value;
+  const wrap = $("sl-diagramwrap");
+  if (!wrap || !PS_TOPO_DIAGRAMS[topo]) return;
+  wrap.innerHTML = '<div class="markdown">' + mdRender("```mermaid\n" + PS_TOPO_DIAGRAMS[topo] + "\n```") + "</div>";
+  activateMermaid("#sl-diagramwrap");
+}
+$("sl-analyze").addEventListener("click", () => {
+  const text = $("sl-idea").value.trim();
+  if (!text) { $("sl-analyze-msg").textContent = "describe the swarm first"; return; }
+  const a = slAnalyzeIdea(text);
+  slApplyConfig({ topology: a.topology, archetype: a.archetype, detectors: a.detectors, controls: a.controls });
+  slRenderAnalysis(a, "\"" + text.slice(0, 110) + (text.length > 110 ? "…" : "") + "\"");
+  $("sl-analyze-msg").textContent = "risk " + a.risk + "/100 (" + a.tier + ") — config applied";
+});
+document.querySelectorAll(".sl-example").forEach((b) => b.addEventListener("click", () => {
+  $("sl-idea").value = b.dataset.ex;
+  $("sl-analyze").click();
+}));
+$("sl-topology").addEventListener("change", slRenderDiagram);
+$("sl-pattern").addEventListener("change", async () => {
+  const id = $("sl-pattern").value;
+  if (!id) return;
+  try {
+    const p = await api("/api/patterns/" + encodeURIComponent(id));
+    const failText = (p.failures || []).map((f) => (f.n || "") + " " + (f.d || "")).join(" ");
+    const arch = slGuessArchetype(id + " " + failText);
+    const topo = slGuessTopology(id + " " + (p.cat || ""));
+    $("sl-topology").value = topo;
+    $("sl-arch").value = arch;
+    slRenderDiagram();
+    $("sl-analyze-msg").textContent = "seeded from pattern " + id + " → " + topo + " / " + arch + " (edit freely)";
+  } catch (e) { $("sl-analyze-msg").textContent = "pattern seed failed: " + e.message; }
+});
+$("sl-scenario").addEventListener("change", async () => {
+  const id = $("sl-scenario").value;
+  if (!id) return;
+  try {
+    const all = await api("/api/scenarios");
+    const sc = (all.scenarios || []).find((x) => x.id === id);
+    if (!sc) return;
+    const hay = sc.title + " " + (sc.attack_chain || []).join(" ") + " " + (sc.protections || []).join(" ") + " " + (sc.detection || []).join(" ");
+    const arch = slGuessArchetype(hay);
+    const topo = slGuessTopology(hay);
+    $("sl-topology").value = topo;
+    $("sl-arch").value = arch;
+    slRenderDiagram();
+    $("sl-analyze-msg").textContent = "seeded from scenario " + id + " (" + sc.domain + "/" + sc.severity + ") → " + topo + " / " + arch;
+    $("sl-idea").value = sc.title;
+  } catch (e) { $("sl-analyze-msg").textContent = "scenario seed failed: " + e.message; }
+});
+function slDrawChart(cv, rows) {
+  if (!cv || !rows.length) return;
+  regRedraw(cv, () => slDrawChart(cv, rows));
+  const { ctx, w, h } = fitCanvas(cv);
+  ctx.clearRect(0, 0, w, h);
+  const padL = 44, padR = 12, padT = 18, padB = 26;
+  ctx.font = "11px system-ui";
+  for (let g = 0; g <= 4; g++) {
+    const v = g * 25, y = h - padB - (v / 100) * (h - padT - padB);
+    ctx.strokeStyle = cssVar("--color-grid", "rgba(255,255,255,0.05)");
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillStyle = C_DIM; ctx.textAlign = "right";
+    ctx.fillText(v + "%", padL - 6, y + 4);
+  }
+  ctx.textAlign = "left";
+  const X = (i) => padL + (rows.length === 1 ? (w - padL - padR) / 2 : (i / (rows.length - 1)) * (w - padL - padR - 70) + 35);
+  const Y = (v) => h - padB - v * (h - padT - padB);
+  const series = [["rate", cssVar("--color-success", "#3fb950"), "detection"], ["early10", cssVar("--color-accent", "#f0b03a"), "early≤10"]];
+  series.forEach(([key, col]) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.beginPath();
+    rows.forEach((r, i) => { const px = X(i), py = Y(r[key] || 0); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    ctx.stroke(); ctx.lineWidth = 1;
+    rows.forEach((r, i) => {
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(X(i), Y(r[key] || 0), 3.5, 0, 2 * Math.PI); ctx.fill();
+    });
+  });
+  rows.forEach((r, i) => {
+    ctx.fillStyle = C_DIM; ctx.textAlign = "center";
+    ctx.fillText(Math.round(r.coverage * 100) + "%", X(i), h - 8);
+    ctx.fillStyle = cssVar("--color-text", "#e6edf3");
+    ctx.font = "bold 11px system-ui";
+    ctx.fillText(Math.round((r.rate || 0) * 100) + "%", X(i), Y(r.rate || 0) - 8);
+    ctx.font = "11px system-ui";
+  });
+  ctx.textAlign = "left";
+  ctx.fillStyle = cssVar("--color-success", "#3fb950"); ctx.fillRect(padL, 6, 12, 8);
+  ctx.fillStyle = C_DIM; ctx.fillText("detection (control plane)", padL + 16, 14);
+  ctx.fillStyle = cssVar("--color-accent", "#f0b03a"); ctx.fillRect(padL + 170, 6, 12, 8);
+  ctx.fillStyle = C_DIM; ctx.fillText("early ≤10 ticks", padL + 186, 14);
+}
+$("sl-run").addEventListener("click", async () => {
+  const msg = $("sl-msg");
+  const btn = $("sl-run");
+  btn.disabled = true;
+  try {
+    const base = (AGENTS || []).find((a) => a.id === $("sl-agent").value);
+    if (!base) throw new Error("no preset agent selected");
+    const spec = JSON.parse(JSON.stringify(base));
+    spec.topology = $("sl-topology").value;
+    spec.watch_archetype = $("sl-arch").value;
+    spec.detectors = ["behaviour", "goal", "collusion"].filter((d) => $("sl-det-" + d).checked);
+    const managed = ["auto-quarantine", "kill-switch", "fanout", "attestation", "audit", "approval", "egress", "sandbox"];
+    spec.controls = (spec.controls || []).filter((c) => !managed.includes(c))
+      .concat(managed.filter((c) => $("sl-ctl-" + c).checked));
+    const swarm = Math.round(num("sl-swarm", 120, 10, 1000));
+    const ticks = Math.round(num("sl-ticks", 80, 10, 500));
+    const seed = Math.round(num("sl-seed", 42, 0, 1e9));
+    const reps = Math.round(num("sl-reps", 3, 1, 8));
+    const step = parseFloat($("sl-step").value) || 0.25;
+    const batch = $("sl-batch").value.trim() || ("swarm-lab-" + seed);
+    const covs = [];
+    for (let c = 0; c <= 1.0001; c += step) covs.push(Math.round(c * 100) / 100);
+    const inject = Math.max(2, Math.min(8, Math.round(swarm * 0.05)));
+    const rows = [];
+    let run = 0;
+    const total = covs.length * reps;
+    for (const cov of covs) {
+      const cell = [];
+      for (let rep = 0; rep < reps; rep++) {
+        run++;
+        msg.textContent = "sweep run " + run + "/" + total + " (coverage " + Math.round(cov * 100) + "%, rep " + (rep + 1) + ")…";
+        const r = await api("/api/swarm/fleet", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          timeoutMs: 120000,
+          body: JSON.stringify({
+            spec, swarm, ticks, inject, seed: seed + Math.round(cov * 1000) * 7 + rep * 17,
+            coverage: cov, batch_id: batch,
+            label: "swarm-lab " + spec.watch_archetype + " " + spec.topology + " cov" + cov + " r" + rep,
+          }),
+        });
+        cell.push(r);
+      }
+      const det = cell.reduce((a, r) => a + (r.detected || 0), 0);
+      const inj = cell.reduce((a, r) => a + (r.detected || 0) + (r.missed || 0), 0);
+      const dticks = cell.flatMap((r) => (r.rogues || []).map((x) => x.detect_tick).filter((t) => t != null));
+      rows.push({
+        coverage: cov,
+        rate: inj ? det / inj : 0,
+        early10: inj ? dticks.filter((t) => t <= 10).length / inj : 0,
+        mttd: dticks.length ? dticks.slice().sort((a, b) => a - b)[Math.floor(dticks.length / 2)] : null,
+        peak: Math.round(cell.reduce((a, r) => a + (r.peak_compromised || 0), 0) / Math.max(1, cell.length)),
+        precision: cell.length ? cell.reduce((a, r) => a + (r.precision_estimate || 0), 0) / cell.length : null,
+      });
+    }
+    slDrawChart($("sl-chart"), rows);
+    const full = rows[rows.length - 1];
+    const c90row = rows.find((r) => full && full.rate > 0 && r.rate >= 0.9 * full.rate);
+    const c90 = c90row ? c90row.coverage : null;
+    SL_LAST = { rows, cov90: c90, batch, config: { agent: spec.id, topology: spec.topology, archetype: spec.watch_archetype, swarm, ticks, seed, step, reps, detectors: spec.detectors, controls: spec.controls } };
+    $("sl-out").innerHTML =
+      "<div class='cons-scroll' style='margin-top:0.6rem'><table class='cons-table'><thead><tr><th class='num'>guarded coverage</th><th class='num'>detection</th><th class='num'>early ≤10</th><th class='num'>MTTD median</th><th class='num'>peak (mean)</th><th class='num'>precision</th></tr></thead><tbody>" +
+      rows.map((r) => "<tr><td class='num'>" + Math.round(r.coverage * 100) + "%</td><td class='num'><strong>" + Math.round(r.rate * 100) + "%</strong></td><td class='num'>" + Math.round(r.early10 * 100) + "%</td><td class='num'>" + (r.mttd != null ? r.mttd : "—") + "</td><td class='num'>" + r.peak + "</td><td class='num'>" + (r.precision != null ? r.precision.toFixed(2) : "—") + "</td></tr>").join("") +
+      "</tbody></table></div>" +
+      "<p class='hint' style='margin-top:0.5rem'><strong>Verdict:</strong> " +
+      (c90 != null && c90 < 1
+        ? "detection saturates (≥90% of full) at <strong>" + Math.round(c90 * 100) + "% guarded coverage</strong> — the knee of the dial for this design. Below it, rogues inherit unguarded slots."
+        : "only full (100%) coverage reaches ≥90% of full detection — this design needs near-total guarding at this scale.") +
+      " Batch <code>" + esc(batch) + "</code> is ledger-recorded; open it below to verify every cell.</p>";
+    $("sl-open-ledger").disabled = false;
+    msg.textContent = "sweep complete (" + total + " runs, batch " + batch + ")";
+  } catch (e) {
+    msg.textContent = "sweep failed: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+$("sl-open-ledger").addEventListener("click", () => {
+  const batch = (SL_LAST && SL_LAST.batch) || $("sl-batch").value.trim();
+  if ($("ledger-batch")) $("ledger-batch").value = batch;
+  showPane("ledger");
+  loadLedger(true);
+});
+const SL_KEY = "swarm-lab-collection-v1";
+function slCollection() {
+  try { return JSON.parse(localStorage.getItem(SL_KEY) || "[]"); } catch (e) { return []; }
+}
+function slSaveCollection(c) { try { localStorage.setItem(SL_KEY, JSON.stringify(c)); } catch (e) { /* storage unavailable */ } }
+function renderSlCollection() {
+  const box = $("sl-collection");
+  if (!box) return;
+  const coll = slCollection();
+  box.innerHTML = coll.length
+    ? coll.map((e, i) =>
+        "<div class='row' style='justify-content:space-between'><span><code>" + esc(e.config.topology) + "</code> · " + esc(e.config.archetype) + " · swarm " + e.config.swarm +
+        (e.cov90 != null ? " · cov90 " + Math.round(e.cov90 * 100) + "%" : "") +
+        " <span class='hint'>" + esc(e.config.batch || "") + " · " + esc((e.at || "").slice(0, 16).replace("T", " ")) + "</span></span>" +
+        "<span><button class='mini sl-load' data-idx='" + i + "'>load</button> <button class='mini danger sl-del' data-idx='" + i + "'>delete</button></span></div>").join("")
+    : "<p class='hint'>No saved labs yet. Design above, run a sweep, then Save.</p>";
+}
+$("sl-save").addEventListener("click", () => {
+  const coll = slCollection();
+  const cfg = SL_LAST && SL_LAST.config ? SL_LAST.config : {
+    agent: $("sl-agent").value, topology: $("sl-topology").value, archetype: $("sl-arch").value,
+    swarm: Math.round(num("sl-swarm", 120, 10, 1000)), ticks: Math.round(num("sl-ticks", 80, 10, 500)),
+    seed: Math.round(num("sl-seed", 42, 0, 1e9)), step: parseFloat($("sl-step").value) || 0.25,
+    reps: Math.round(num("sl-reps", 3, 1, 8)), batch: $("sl-batch").value.trim(),
+    detectors: ["behaviour", "goal", "collusion"].filter((d) => $("sl-det-" + d).checked),
+    controls: ["auto-quarantine", "kill-switch", "fanout", "attestation", "audit", "approval", "egress", "sandbox"].filter((c) => $("sl-ctl-" + c).checked),
+  };
+  coll.unshift({ at: new Date().toISOString(), idea: $("sl-idea").value.trim(), cov90: SL_LAST ? SL_LAST.cov90 : null, batch: SL_LAST ? SL_LAST.batch : cfg.batch, config: cfg });
+  slSaveCollection(coll.slice(0, 30));
+  renderSlCollection();
+  $("sl-msg").textContent = "lab saved to collection";
+});
+$("sl-collection").addEventListener("click", (e) => {
+  const load = e.target.closest(".sl-load");
+  const del = e.target.closest(".sl-del");
+  const coll = slCollection();
+  if (load) {
+    const it = coll[parseInt(load.dataset.idx, 10)];
+    if (it) {
+      $("sl-idea").value = it.idea || "";
+      slApplyConfig(it.config);
+      if (it.config.batch) $("sl-batch").value = it.config.batch;
+      $("sl-msg").textContent = "lab loaded from collection";
+    }
+  }
+  if (del) {
+    coll.splice(parseInt(del.dataset.idx, 10), 1);
+    slSaveCollection(coll);
+    renderSlCollection();
+  }
+});
+$("sl-export").addEventListener("click", () => {
+  dl("swarm-lab-collection.json", JSON.stringify(slCollection(), null, 2), "application/json");
+});
+async function loadSwarmLab() {
+  if (SL_LOADED) { slRenderDiagram(); return; }
+  SL_LOADED = true;
+  await psFillAgentSelect();
+  const agentSel = $("sl-agent");
+  if (agentSel && !agentSel.value && agentSel.options.length) {
+    const pref = [...agentSel.options].find((o) => o.value === "guarded-fleet");
+    if (pref) agentSel.value = pref.value;
+  }
+  const [pats, scens] = await Promise.all([
+    api("/api/patterns").catch(() => ({ patterns: [] })),
+    api("/api/scenarios").catch(() => ({ scenarios: [] })),
+  ]);
+  $("sl-pattern").innerHTML = "<option value=''>— manual —</option>" +
+    (pats.patterns || []).map((p) => "<option value='" + esc(p.id) + "'>" + esc(p.name || p.id) + " [" + esc(p.cat || "") + "]</option>").join("");
+  $("sl-scenario").innerHTML = "<option value=''>— manual —</option>" +
+    (scens.scenarios || []).map((s) => "<option value='" + esc(s.id) + "'>" + esc(s.id) + " — " + esc(s.title || "") + "</option>").join("");
+  slRenderDiagram();
+  renderSlCollection();
+}
 
 /* ---------- a11y + URL state ---------- */
 function initA11y() {

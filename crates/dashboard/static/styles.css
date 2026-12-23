@@ -149,6 +149,11 @@ body { font-family: system-ui, -apple-system, sans-serif; background: var(--colo
 .ps-progress { height: 8px; background: var(--color-surface-hover); border-radius: 4px; margin: 8px 0 12px; overflow: hidden; }
 .ps-progress > div { height: 100%; width: 0%; background: var(--color-accent); transition: width .2s; }
 .ps-cat-row { cursor: pointer; }
+#sl-graphwrap svg, #ps-rogue-graphwrap svg { width: 100%; height: auto; display: block; }
+#sl-graphwrap .rogue-node, #ps-rogue-graphwrap .rogue-node { animation: ps-node-pulse 1.2s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
+@keyframes ps-node-pulse { from { opacity: 0.75; } to { opacity: 1; } }
+.swarm-graph-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; font-size: 0.8rem; color: var(--color-muted); margin-top: 0.35rem; }
+.swarm-graph-legend .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 0.3rem; }
 .ps-step { border: 1px solid var(--color-border); border-radius: 8px; padding: 6px 10px; margin: 4px 0; cursor: pointer; font-size: 0.88rem; }
 .ps-step:hover { background: var(--color-surface-hover); }
 .ps-plane { display: inline-block; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; border: 1px solid var(--color-border); border-radius: 999px; padding: 0.05rem 0.5rem; margin-left: 0.4rem; vertical-align: middle; }

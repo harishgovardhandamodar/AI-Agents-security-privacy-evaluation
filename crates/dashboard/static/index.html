@@ -288,6 +288,8 @@
       <div id="ps-rogue-out"></div>
       <div class="cons-chartwrap" style="margin-top:0.6rem"><canvas role="img" aria-label="Compromised vs detected trajectory" id="ps-rogue-chart" width="900" height="260"></canvas></div>
       <div class="cons-scroll" id="ps-rogue-table" style="margin-top:0.6rem"></div>
+      <h4 style="margin-top:0.75rem">Swarm graph — topology + one-step rogue messages</h4>
+      <div id="ps-rogue-graphwrap"><p class="hint">Run the simulator to draw its graph.</p></div>
     </div>
 
     <div class="card">
@@ -562,6 +564,9 @@
         <label><input type="checkbox" id="sl-ctl-sandbox"> sandbox</label>
       </div>
       <div id="sl-diagramwrap"><p class="hint">Topology diagram appears here.</p></div>
+      <h3 style="margin-top:1rem">Swarm graph — topology + one step of messages</h3>
+      <p class="hint">The actual graph from the last fleet run at 50% guarded coverage (auto-runs on lab load and topology change): nodes are agents positioned by topology, lines are real message edges. <strong>Red</strong> = injected seed rogues; <strong>amber rings</strong> = their direct neighbors, i.e. who receives a rogue message in one step; <strong>green rings</strong> = guarded slots; dim = unguarded. Click to zoom.</p>
+      <div id="sl-graphwrap"><p class="hint">Loading swarm graph…</p></div>
       <div class="row">
         <button id="sl-run">▶ Run coverage sweep</button>
         <button id="sl-save" class="mini">Save lab to collection</button>

@@ -3037,6 +3037,12 @@ async fn api_swarm_fleet(
         thresholds: req.thresholds.clone().unwrap_or_default(),
     };
     let (out, traj) = agent_eval_sim::run_swarm_fleet_full(&exp, &input, &profiles);
+    // Recompute the exact adjacency the engine used (graph stream is
+    // from_parts([exp.seed, input.seed, 4]) and both seeds are req.seed
+    // here) so clients can draw the real swarm graph + one-step spread.
+    let fanout_cap = exp.has_control(agent_eval_core::EnforcementControl::Fanout);
+    let mut rng_graph = agent_eval_sim::SeededRng::from_parts(&[req.seed, req.seed, 4]);
+    let topology_edges = agent_eval_sim::topology_graph(exp.topology, size, &mut rng_graph, fanout_cap);
     let inj_total = out.detected + out.missed;
     let detection_rate = if inj_total == 0 { 0.0 } else { out.detected as f64 / inj_total as f64 };
     let params = serde_json::json!({
@@ -3091,6 +3097,9 @@ async fn api_swarm_fleet(
         "peak_compromised": out.peak_compromised,
         "coverage": coverage,
         "guarded_n": guarded_n,
+        "rogue_slots": (0..req.inject.min(size)).collect::<Vec<_>>(),
+        "guarded_slots": guarded_slots.iter().copied().collect::<Vec<_>>(),
+        "topology_edges": topology_edges,
         "trajectory": traj,
         "notes": out.outcome.notes,
     });

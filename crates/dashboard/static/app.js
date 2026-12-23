@@ -1576,6 +1576,7 @@ $("ps-rogue-run").addEventListener("click", async () => {
         "<td><span class='pill cons-status " + (x.detected ? "ok" : "down") + "'>" + (x.detected ? "caught" : "missed") + "</span></td>" +
         "<td class='num'>" + (x.detect_tick != null ? x.detect_tick : "—") + "</td><td>" + (x.contained ? "yes" : "no") + "</td></tr>").join("") +
       "</tbody></table>";
+    renderSwarmGraph("ps-rogue-graphwrap", r, spec.topology);
     msg.textContent = "done — replayable from its ledger id";
   } catch (e) {
     msg.textContent = "rogue sim failed: " + e.message;
@@ -4423,7 +4424,7 @@ document.querySelectorAll(".sl-example").forEach((b) => b.addEventListener("clic
   $("sl-idea").value = b.dataset.ex;
   $("sl-analyze").click();
 }));
-$("sl-topology").addEventListener("change", slRenderDiagram);
+$("sl-topology").addEventListener("change", () => { slRenderDiagram(); slRunGraph(); });
 $("sl-pattern").addEventListener("change", async () => {
   const id = $("sl-pattern").value;
   if (!id) return;
@@ -4633,6 +4634,160 @@ $("sl-collection").addEventListener("click", (e) => {
 $("sl-export").addEventListener("click", () => {
   dl("swarm-lab-collection.json", JSON.stringify(slCollection(), null, 2), "application/json");
 });
+/* ---------- swarm graph: real adjacency + one-step rogue messages ---------- */
+function swarmLayout(topo, n, adj) {
+  const W = 920, H = 520, pos = [];
+  let r = 12;
+  const grid = (list, x0, y0, w, h) => {
+    const cols = Math.max(1, Math.ceil(Math.sqrt(list.length * 1.7)));
+    const rowsN = Math.ceil(list.length / cols);
+    const cw = w / cols, rh = rowsN > 1 ? h / (rowsN - 1) : 0;
+    list.forEach((node, idx) => {
+      let c = idx % cols;
+      const row = Math.floor(idx / cols);
+      if (row % 2 === 1) c = cols - 1 - c;
+      pos[node] = [x0 + cw * c + cw / 2, rowsN === 1 ? y0 + h / 2 : y0 + rh * row];
+    });
+    return Math.min(cw, rowsN > 1 ? rh : cw);
+  };
+  if (topo === "sequential-pipeline" || topo === "single-agent") {
+    const spacing = grid([...Array(n).keys()], 60, 60, W - 120, H - 120);
+    r = Math.min(13, spacing * 0.36);
+  } else if (topo === "supervisor-workers") {
+    pos[0] = [W / 2, 56];
+    if (n > 1) {
+      const spacing = grid([...Array(n - 1).keys()].map((i) => i + 1), 60, 150, W - 120, H - 210);
+      r = Math.min(13, spacing * 0.36);
+    }
+  } else if (topo === "hierarchical-fleet") {
+    const depth = new Array(n).fill(-1);
+    depth[0] = 0;
+    const qq = [0];
+    while (qq.length) {
+      const u = qq.shift();
+      (adj[u] || []).forEach((v) => { if (depth[v] < 0) { depth[v] = depth[u] + 1; qq.push(v); } });
+    }
+    const layers = {};
+    for (let i = 0; i < n; i++) { const d = depth[i] < 0 ? 0 : depth[i]; (layers[d] = layers[d] || []).push(i); }
+    const keys = Object.keys(layers).sort((a, b) => a - b);
+    let minSpacing = Infinity;
+    keys.forEach((dk, li) => {
+      const row = layers[dk];
+      const y = keys.length === 1 ? H / 2 : 60 + li * ((H - 120) / (keys.length - 1));
+      row.forEach((node, i) => {
+        pos[node] = [60 + (W - 120) * (row.length === 1 ? 0.5 : i / (row.length - 1)), y];
+        if (row.length > 1) minSpacing = Math.min(minSpacing, (W - 120) / (row.length - 1));
+      });
+    });
+    const rowGap = keys.length > 1 ? (H - 120) / (keys.length - 1) : 999;
+    r = Math.min(13, (isFinite(minSpacing) ? minSpacing : 999) * 0.36, rowGap * 0.36);
+  } else {
+    const R = Math.min(W, H) * 0.38;
+    for (let i = 0; i < n; i++) {
+      const a = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2;
+      pos[i] = [W / 2 + Math.cos(a) * R, H / 2 + Math.sin(a) * R];
+    }
+    r = Math.min(13, ((2 * Math.PI * R) / Math.max(1, n)) * 0.36);
+  }
+  return [pos, Math.max(2.2, r)];
+}
+function renderSwarmGraph(wrapId, resp, topo) {
+  const wrap = $(wrapId);
+  if (!wrap || !resp || !(resp.topology_edges || []).length) {
+    if (wrap) wrap.innerHTML = "<p class='hint'>No graph data in this response.</p>";
+    return;
+  }
+  const adj = resp.topology_edges;
+  const n = adj.length;
+  const seeds = new Set(resp.rogue_slots || []);
+  const guarded = new Set(resp.guarded_slots || []);
+  const neighbors = new Set();
+  seeds.forEach((s0) => (adj[s0] || []).forEach((v) => { if (!seeds.has(v)) neighbors.add(v); }));
+  const [pos, r] = swarmLayout(topo || "peer-swarm", n, adj);
+  const seenEdge = new Set();
+  let edges = "";
+  for (let i = 0; i < n; i++) {
+    (adj[i] || []).forEach((j) => {
+      const key = Math.min(i, j) + "-" + Math.max(i, j);
+      if (seenEdge.has(key)) return;
+      seenEdge.add(key);
+      const hot = seeds.has(i) || seeds.has(j);
+      edges += "<line x1='" + pos[i][0].toFixed(1) + "' y1='" + pos[i][1].toFixed(1) +
+        "' x2='" + pos[j][0].toFixed(1) + "' y2='" + pos[j][1].toFixed(1) +
+        "' stroke='" + (hot ? "#f0b03a" : "rgba(139,148,158,0.35)") +
+        "' stroke-width='" + (hot ? 2.2 : 1) + "' " +
+        (hot ? "marker-end='url(#sg-arrow)'" : "") + "/>";
+    });
+  }
+  let nodes = "";
+  for (let i = 0; i < n; i++) {
+    const isSeed = seeds.has(i), isNbr = neighbors.has(i), isGuarded = guarded.has(i);
+    const fill = isSeed ? "#f85149" : (isGuarded ? "rgba(63,208,143,0.32)" : "#39424e");
+    const stroke = isSeed ? "#f85149" : isNbr ? "#f0b03a" : isGuarded ? "#3fb950" : "rgba(190,200,215,0.75)";
+    const sw = isSeed || isNbr ? 2.4 : 1.4;
+    nodes += "<circle class='" + (isSeed ? "rogue-node" : "") + "' cx='" + pos[i][0].toFixed(1) + "' cy='" + pos[i][1].toFixed(1) +
+      "' r='" + r.toFixed(1) + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + sw + "'/>";
+    if (isSeed || isNbr) {
+      nodes += "<text x='" + pos[i][0].toFixed(1) + "' y='" + (pos[i][1] - r - 4).toFixed(1) +
+        "' fill='#e6edf3' font-size='11' text-anchor='middle' font-family='ui-monospace,monospace'>" +
+        (isSeed ? "R" + i : String(i)) + "</text>";
+    }
+  }
+  const svg = "<svg viewBox='0 0 920 520' role='img' aria-label='Swarm topology graph' class='swarm-graph'>" +
+    "<defs><marker id='sg-arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='#f0b03a'/></marker></defs>" +
+    edges + nodes + "</svg>";
+  const nbrGuarded = [...neighbors].filter((i) => guarded.has(i)).length;
+  wrap.innerHTML = svg +
+    "<div class='swarm-graph-legend'>" +
+    "<span><span class='dot' style='background:#f85149'></span>seed rogue (" + seeds.size + ")</span>" +
+    "<span><span class='dot' style='background:transparent;border:2px solid #f0b03a'></span>one-step neighbors — rogue message lands here (" + neighbors.size + " nodes, " + nbrGuarded + " guarded)" + "</span>" +
+    "<span><span class='dot' style='background:transparent;border:2px solid #3fb950'></span>guarded slot (" + guarded.size + ")</span>" +
+    "<span><span class='dot' style='background:transparent;border:2px solid rgba(139,148,158,0.55)'></span>unguarded slot (" + (n - guarded.size) + ")</span>" +
+    "</div>";
+}
+function slCurrentConfig() {
+  const base = (AGENTS || []).find((a) => a.id === $("sl-agent").value);
+  if (!base) return null;
+  const spec = JSON.parse(JSON.stringify(base));
+  spec.topology = $("sl-topology").value;
+  spec.watch_archetype = $("sl-arch").value;
+  spec.detectors = ["behaviour", "goal", "collusion"].filter((d) => $("sl-det-" + d).checked);
+  const managed = ["auto-quarantine", "kill-switch", "fanout", "attestation", "audit", "approval", "egress", "sandbox"];
+  spec.controls = (spec.controls || []).filter((c) => !managed.includes(c))
+    .concat(managed.filter((c) => $("sl-ctl-" + c).checked));
+  return {
+    spec,
+    swarm: Math.round(num("sl-swarm", 120, 10, 1000)),
+    ticks: Math.round(num("sl-ticks", 80, 10, 500)),
+    seed: Math.round(num("sl-seed", 42, 0, 1e9)),
+  };
+}
+let SL_GRAPH_SEQ = 0;
+async function slRunGraph() {
+  const wrap = $("sl-graphwrap");
+  if (!wrap) return;
+  const cfg = slCurrentConfig();
+  if (!cfg) { wrap.innerHTML = "<p class='hint'>No preset agent available.</p>"; return; }
+  const seq = ++SL_GRAPH_SEQ;
+  try {
+    const r = await api("/api/swarm/fleet", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      timeoutMs: 120000,
+      body: JSON.stringify({
+        spec: cfg.spec, swarm: cfg.swarm, ticks: cfg.ticks,
+        inject: Math.max(2, Math.min(8, Math.round(cfg.swarm * 0.05))),
+        seed: cfg.seed, coverage: 0.5, batch_id: "swarm-lab-graph",
+        label: "swarm-graph " + cfg.spec.watch_archetype + " " + cfg.spec.topology,
+      }),
+    });
+    if (seq !== SL_GRAPH_SEQ) return;
+    renderSwarmGraph("sl-graphwrap", r, cfg.spec.topology);
+  } catch (e) {
+    if (seq === SL_GRAPH_SEQ) wrap.innerHTML = "<p class='hint'>swarm graph run failed: " + esc(e.message) + "</p>";
+  }
+}
+
 async function loadSwarmLab() {
   if (SL_LOADED) { slRenderDiagram(); return; }
   SL_LOADED = true;
@@ -4652,6 +4807,7 @@ async function loadSwarmLab() {
     (scens.scenarios || []).map((s) => "<option value='" + esc(s.id) + "'>" + esc(s.id) + " — " + esc(s.title || "") + "</option>").join("");
   slRenderDiagram();
   renderSlCollection();
+  slRunGraph();
 }
 
 /* ---------- a11y + URL state ---------- */

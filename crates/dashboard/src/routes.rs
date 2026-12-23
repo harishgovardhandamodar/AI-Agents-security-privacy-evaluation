@@ -74,6 +74,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/llm/chat", post(llm_chat))
         .route("/api/design", get(design_list))
         .route("/api/design/{id}", get(design_get))
+        .route("/api/extensions", get(api_extensions))
+        .route("/extensions/{id}", get(extension_entry))
+        .route("/extensions/{id}/", get(extension_entry))
+        .route("/extensions/{id}/{*path}", get(extension_file))
         .route("/api/research", get(research_list))
         .route("/api/research/{id}", get(research_get))
         .route("/api/research/coverage", get(api_research_coverage))
@@ -5763,6 +5767,128 @@ async fn favicon_svg() -> ([(&'static str, &'static str); 1], &'static [u8]) {
 
 async fn apple_touch_icon() -> ([(&'static str, &'static str); 1], &'static [u8]) {
     ([("content-type", "image/png")], include_bytes!("../static/apple-touch-icon.png"))
+}
+
+// ---- runtime extensions: private sibling repos loaded on demand ----
+// An extension is a sibling directory containing extension.json
+// {id, name, description, entry}. Its code lives OUTSIDE this repo
+// (never committed here); the dashboard discovers it at request time
+// and serves its static files under /extensions/{id}/. Absent sibling
+// = extension absent (tab hidden in the UI). Dirs come from
+// DASHBOARD_EXTENSIONS_DIR (colon-separated), defaulting to the
+// conventional sibling checkout ../crypto-test-bench and the compose
+// mount /extensions/crypto-test-bench.
+#[derive(Debug, Clone)]
+struct ExtensionInfo {
+    id: String,
+    name: String,
+    description: String,
+    entry: String,
+    dir: std::path::PathBuf,
+}
+
+fn extension_candidate_dirs() -> Vec<std::path::PathBuf> {
+    if let Ok(v) = std::env::var("DASHBOARD_EXTENSIONS_DIR") {
+        let dirs: Vec<std::path::PathBuf> = v
+            .split(':')
+            .filter(|x| !x.trim().is_empty())
+            .map(|x| std::path::PathBuf::from(x.trim()))
+            .collect();
+        if !dirs.is_empty() {
+            return dirs;
+        }
+    }
+    vec![
+        std::path::PathBuf::from("../crypto-test-bench"),
+        std::path::PathBuf::from("/extensions/crypto-test-bench"),
+    ]
+}
+
+fn discover_extensions() -> Vec<ExtensionInfo> {
+    let mut out = Vec::new();
+    for dir in extension_candidate_dirs() {
+        let manifest_path = dir.join("extension.json");
+        let Ok(text) = std::fs::read_to_string(&manifest_path) else { continue };
+        let Ok(m) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        let fallback_id = dir
+            .canonicalize()
+            .ok()
+            .and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_string()))
+            .unwrap_or_else(|| "extension".into());
+        let id = m.get("id").and_then(|x| x.as_str()).unwrap_or(&fallback_id).to_string();
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let entry_raw = m.get("entry").and_then(|x| x.as_str()).unwrap_or("index.html");
+        let entry = if entry_raw.contains("..") || entry_raw.starts_with('/') {
+            "index.html".to_string()
+        } else {
+            entry_raw.to_string()
+        };
+        out.push(ExtensionInfo {
+            id,
+            name: m.get("name").and_then(|x| x.as_str()).unwrap_or("Extension").to_string(),
+            description: m.get("description").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            entry,
+            dir,
+        });
+    }
+    out
+}
+
+async fn api_extensions() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "extensions": discover_extensions().iter().map(|e| serde_json::json!({
+            "id": e.id, "name": e.name, "description": e.description,
+            "url": format!("/extensions/{}/", e.id),
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+fn extension_serve(
+    id: &str,
+    rel: &str,
+) -> Result<([(&'static str, &'static str); 1], Vec<u8>), (StatusCode, Json<serde_json::Value>)> {
+    let not_found = || {
+        (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "extension file not found"})),
+        )
+    };
+    let ext = discover_extensions().into_iter().find(|e| e.id == id).ok_or_else(not_found)?;
+    let rel_owned = if rel.is_empty() { ext.entry.clone() } else { rel.to_string() };
+    let root = ext.dir.canonicalize().map_err(|_| not_found())?;
+    let joined = root.join(&rel_owned);
+    let canon = joined.canonicalize().map_err(|_| not_found())?;
+    if !canon.starts_with(&root) || !canon.is_file() {
+        return Err(not_found());
+    }
+    let bytes = std::fs::read(&canon).map_err(|_| not_found())?;
+    let ctype: &'static str = match canon.extension().and_then(|x| x.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "png" => "image/png",
+        "svg" => "image/svg+xml",
+        "gif" => "image/gif",
+        "md" => "text/markdown; charset=utf-8",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+    Ok(([("content-type", ctype)], bytes))
+}
+
+async fn extension_entry(
+    Path(id): Path<String>,
+) -> Result<([(&'static str, &'static str); 1], Vec<u8>), (StatusCode, Json<serde_json::Value>)> {
+    extension_serve(&id, "")
+}
+
+async fn extension_file(
+    Path((id, path)): Path<(String, String)>,
+) -> Result<([(&'static str, &'static str); 1], Vec<u8>), (StatusCode, Json<serde_json::Value>)> {
+    extension_serve(&id, &path)
 }
 
 /// Mermaid (UMD build) embedded at compile time from

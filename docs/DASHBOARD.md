@@ -51,6 +51,23 @@ ledger-batch lookup for campaign batches.
 | Design | Design & Architecture docs with live Mermaid diagrams (sibling-style tab): system context, runtime flows, data model, threat model, matrix & reporting. Source toggle per doc. |
 | Model | Backend health (axiom / fox-services), failover chat with backend pin. |
 
+## Runtime extensions (private sibling repos)
+
+The dashboard can load **private sibling repos as extensions** without
+their code ever entering this repo: a sibling directory containing
+`extension.json` (`{id, name, description, entry}`) is discovered at
+request time (`GET /api/extensions`, dirs from
+`DASHBOARD_EXTENSIONS_DIR` or default `../crypto-test-bench` /
+`/extensions/crypto-test-bench` in Docker via the read-only sibling
+mount in compose), served under `/extensions/{id}/…` with
+canonical-path traversal protection, and shown as a Swarms-group tab
+hosting it in an iframe. Absent sibling ⇒ tab hidden. The Crypto
+Test Bench (fictionalized trade-agent design/evaluations/reporting)
+lives in `../crypto-test-bench` (local-only, no remote) and loads
+this way; its registry remains the single source for the mapping
+test in this repo. See `docs/QUAI-RADAR-TRADE-EVAL.md` for the
+(machine-readable) mapping the extension presents.
+
 ## API
 
 | Endpoint | Method | Notes |

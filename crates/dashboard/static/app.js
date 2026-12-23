@@ -28,16 +28,22 @@ async function api(path, opts) {
 const TAB_GROUPS = {
   agents: [["agents", "Agents"], ["model", "Model & backends"]],
   simulate: [["simulate", "Simulate"], ["patternsim", "Pattern Sim"], ["patternsims", "Pattern Sims (Multi-Agents & Swarms)"], ["planner", "Planner"], ["a2a", "A2A Paper Trading"]],
-  monitor: [["monitor", "Monitor & showcase"], ["swarmlab", "Swarm Lab"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
+  monitor: [["monitor", "Monitor & showcase"], ["swarmlab", "Swarm Lab"], ["testbench", "Crypto Test Bench"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
   ledger: [["ledger", "Experiment Ledger"], ["consumption", "Consumption"]],
   research: [["research", "Research"], ["design", "Design docs"]],
 };
 const PANE_GROUP = {};
 Object.entries(TAB_GROUPS).forEach(([g, panes]) => panes.forEach(([p]) => { PANE_GROUP[p] = g; }));
 const GROUP_LAST_PANE = {};
+let EXT_CRYPTO_OK = false;
 function showPane(pane) {
+  if (pane === "testbench" && !EXT_CRYPTO_OK) return false;
   const group = PANE_GROUP[pane] || (TAB_GROUPS[pane] ? pane : null);
   if (!group) return false;
+  if (pane === "testbench") {
+    const f = $("tbext-frame");
+    if (f && !f.getAttribute("src")) f.setAttribute("src", "/extensions/crypto-test-bench/");
+  }
   const target = TAB_GROUPS[group].some(([p]) => p === pane) ? pane : GROUP_LAST_PANE[group] || TAB_GROUPS[group][0][0];
   GROUP_LAST_PANE[group] = target;
   document.querySelectorAll("#tabs button").forEach((b) => {
@@ -48,7 +54,7 @@ function showPane(pane) {
   document.querySelectorAll("main .tab").forEach((sec) => sec.classList.toggle("on", sec.id === "tab-" + target));
   const sub = $("subtabs");
   if (sub) {
-    const panes = TAB_GROUPS[group];
+    const panes = (TAB_GROUPS[group] || []).filter(([p]) => p !== "testbench" || EXT_CRYPTO_OK);
     sub.hidden = panes.length < 2;
     sub.innerHTML = panes.map(([p, label]) =>
       "<button role='tab' data-pane='" + p + "' class='" + (p === target ? "on" : "") + "' aria-selected='" + (p === target) + "'>" + esc(label) + "</button>").join("");
@@ -5164,6 +5170,21 @@ function initA11y() {
 /* ---------- init ---------- */
 (async () => {
   initTheme();
+  (async () => {
+    try {
+      const r = await api("/api/extensions");
+      const ext = (r.extensions || []).find((e) => e.id === "crypto-test-bench");
+      if (ext) {
+        EXT_CRYPTO_OK = true;
+        const t = $("tbext-title");
+        if (t) t.textContent = ext.name || "Crypto Test Bench";
+        const h = $("tbext-hint");
+        if (h && ext.description) h.textContent = ext.description + " Loaded at runtime from the private sibling repo — its code is never part of this repo.";
+        const cur = document.querySelector("main .tab.on");
+        if (cur) showPane(cur.id.replace("tab-", ""));
+      }
+    } catch (e) { /* extensions optional */ }
+  })();
   initA11y();
   renderAgentPlanes();
   initStoryUx();

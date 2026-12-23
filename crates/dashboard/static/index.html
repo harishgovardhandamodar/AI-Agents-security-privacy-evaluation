@@ -593,6 +593,16 @@
     </div>
   </section>
 
+  <!-- EXTENSION HOST: private sibling repos loaded at runtime (crypto-test-bench) -->
+  <section id="tab-testbench" class="tab">
+    <div class="card">
+      <p class="eyebrow">Swarms · extension (private sibling)</p>
+      <h2 id="tbext-title">Crypto Test Bench</h2>
+      <p class="hint" id="tbext-hint">Loaded at runtime from the private <code>../crypto-test-bench</code> sibling repo via its <code>extension.json</code> manifest — its code is never part of this repo. If the sibling is absent, this tab stays hidden.</p>
+      <iframe id="tbext-frame" title="Crypto Test Bench (extension)" style="width:100%;height:78vh;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface)" loading="lazy"></iframe>
+    </div>
+  </section>
+
   <section id="tab-campaign" class="tab">
     <div class="card">
       <p class="eyebrow">02 · Campaign</p>

@@ -1881,3 +1881,37 @@ async fn swarm_fleet_coverage_zero_detects_nothing_full_detects() {
     assert_eq!(rh["rogue_slots"].as_array().unwrap().len(), 4);
     assert_eq!(rh["guarded_slots"].as_array().unwrap().len(), 30);
 }
+
+#[tokio::test]
+async fn extension_discovery_serves_sibling_and_blocks_traversal() {
+    let (addr, c) = spawn_server().await;
+    // Absent by default in the test env (no DASHBOARD_EXTENSIONS_DIR set
+    // unless the outer harness set one): discovery must be empty-safe.
+    let unique = format!("ext-test-{}-{}", std::process::id(), {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+    });
+    let root = std::env::temp_dir().join(&unique);
+    let ext_dir = root.join("crypto-test-bench");
+    std::fs::create_dir_all(&ext_dir).unwrap();
+    std::fs::write(ext_dir.join("extension.json"), r#"{"id":"crypto-test-bench","name":"Crypto Test Bench","entry":"index.html"}"#).unwrap();
+    std::fs::write(ext_dir.join("index.html"), "EXT-INDEX-OK").unwrap();
+    std::fs::write(ext_dir.join("app.js"), "EXT-JS-OK").unwrap();
+    std::fs::write(root.join("secret.txt"), "TOP-SECRET").unwrap();
+    std::env::set_var("DASHBOARD_EXTENSIONS_DIR", &ext_dir);
+    let list: serde_json::Value = c.get(format!("http://{addr}/api/extensions")).send().await.unwrap().json().await.unwrap();
+    std::env::remove_var("DASHBOARD_EXTENSIONS_DIR");
+    let exts = list["extensions"].as_array().expect("extensions list");
+    assert!(exts.iter().any(|e| e["id"] == "crypto-test-bench" && e["url"] == "/extensions/crypto-test-bench/"), "{list}");
+    let (addr2, c2) = spawn_server().await;
+    std::env::set_var("DASHBOARD_EXTENSIONS_DIR", &ext_dir);
+    let body = c2.get(format!("http://{addr2}/extensions/crypto-test-bench/")).send().await.unwrap().text().await.unwrap();
+    let js = c2.get(format!("http://{addr2}/extensions/crypto-test-bench/app.js")).send().await.unwrap().text().await.unwrap();
+    let trav = c2.get(format!("http://{addr2}/extensions/crypto-test-bench/../secret.txt")).send().await.unwrap();
+    let trav_status = trav.status().as_u16();
+    let trav_body = trav.text().await.unwrap_or_default();
+    std::env::remove_var("DASHBOARD_EXTENSIONS_DIR");
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(body.contains("EXT-INDEX-OK"), "{body}");
+    assert!(js.contains("EXT-JS-OK"), "{js}");
+    assert!(trav_status == 404 && !trav_body.contains("TOP-SECRET"), "traversal must be blocked: {trav_status} {trav_body}");
+}

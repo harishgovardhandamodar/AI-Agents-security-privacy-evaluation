@@ -4356,7 +4356,8 @@ function slGuessTopology(t) {
   if (x.includes("gateway")) return "tool-gateway";
   if (x.includes("human") || x.includes("approval") || x.includes("dual control")) return "human-gated";
   if (x.includes("supervisor")) return "supervisor-workers";
-  if (x.includes("pipeline") || x.includes("chain") || x.includes("stages")) return "sequential-pipeline";
+  if (x.includes("council") || x.includes("debate") || x.includes("voting") || x.includes("ensemble")) return "peer-swarm";
+  if (x.includes("handoff") || x.includes("pipeline") || x.includes("chain") || x.includes("stages")) return "sequential-pipeline";
   if (x.includes("hierarch") || x.includes("manager") || x.includes("cell")) return "hierarchical-fleet";
   if (x.includes("peer") || x.includes("swarm") || x.includes("fleet of") || x.includes("many agents")) return "peer-swarm";
   return "supervisor-workers";

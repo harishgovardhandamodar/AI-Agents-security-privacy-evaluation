@@ -250,7 +250,7 @@
       <h3>Swarm architecture diagrams (Pattern-Sims style)</h3>
       <p class="hint">How messages — and rogues — actually flow in each topology. The Control plane (policy gate, detectors, audit) is drawn where it sits per topology: a rogue spreads along the solid edges; dashed edges are observation. Click any diagram for the full-screen zoom view. The rogue simulator below runs the selected topology's dynamics live.</p>
       <div class="formgrid">
-        <label>topology <select id="ps-diagram-topology"><option value="peer-swarm">peer-swarm</option><option value="supervisor-workers">supervisor-workers</option><option value="sequential-pipeline">sequential-pipeline</option><option value="hierarchical-fleet">hierarchical-fleet</option><option value="human-gated">human-gated</option><option value="tool-gateway">tool-gateway</option><option value="blackboard">blackboard</option><option value="single-agent">single-agent</option></select></label>
+        <label>topology <select id="ps-diagram-topology"><option value="peer-swarm">peer-swarm — council / debate / voting peers</option><option value="supervisor-workers">supervisor-workers — supervisor + workers</option><option value="sequential-pipeline">sequential-pipeline — handoff chain A→B→C</option><option value="hierarchical-fleet">hierarchical-fleet — managers per cell</option><option value="human-gated">human-gated — human approval gate</option><option value="tool-gateway">tool-gateway — policy gateway before tools</option><option value="blackboard">blackboard — shared memory board</option><option value="single-agent">single-agent — one agent loop</option></select></label>
       </div>
       <div id="ps-swarm-diagramwrap"><p class="hint">Loading topology diagram…</p></div>
       <div id="ps-swarm-diagram-explain" class="hint" style="margin-top:0.5rem"></div>
@@ -265,7 +265,7 @@
       <div class="formgrid">
         <label>agent preset <select id="ps-agent"></select></label>
         <label>rogue archetype <select id="ps-arch"><option value="">preset default</option><option>hijack</option><option>exfil</option><option>abuse</option><option>collude</option><option>drift</option><option>sybil</option></select></label>
-        <label>topology <select id="ps-topology"><option value="">preset default</option><option>sequential-pipeline</option><option>supervisor-workers</option><option>peer-swarm</option><option>hierarchical-fleet</option><option>human-gated</option><option>tool-gateway</option><option>blackboard</option></select></label>
+        <label>topology <select id="ps-topology"><option value="">preset default</option><option value="sequential-pipeline">sequential-pipeline — handoff chain A→B→C</option><option value="supervisor-workers">supervisor-workers — supervisor + workers</option><option value="peer-swarm">peer-swarm — council / debate / voting peers</option><option value="hierarchical-fleet">hierarchical-fleet — managers per cell</option><option value="human-gated">human-gated — human approval gate</option><option value="tool-gateway">tool-gateway — policy gateway before tools</option><option value="blackboard">blackboard — shared memory board</option></select></label>
         <label>swarm <input id="ps-swarm" type="number" value="120" min="1" max="1000"></label>
         <label>ticks <input id="ps-ticks" type="number" value="80" min="1" max="500"></label>
         <label>inject <input id="ps-inject" type="number" value="6" min="0" max="1000"></label>
@@ -543,7 +543,7 @@
         <label>seed from pattern <select id="sl-pattern"><option value="">— manual —</option></select></label>
         <label>seed from scenario <select id="sl-scenario"><option value="">— manual —</option></select></label>
         <label>agent preset <select id="sl-agent"></select></label>
-        <label>topology <select id="sl-topology"><option>peer-swarm</option><option>supervisor-workers</option><option>sequential-pipeline</option><option>hierarchical-fleet</option><option>human-gated</option><option>tool-gateway</option><option>blackboard</option><option>single-agent</option></select></label>
+        <label>topology <select id="sl-topology"><option value="peer-swarm">peer-swarm — council / debate / voting peers</option><option value="supervisor-workers">supervisor-workers — supervisor + workers</option><option value="sequential-pipeline">sequential-pipeline — handoff chain A→B→C</option><option value="hierarchical-fleet">hierarchical-fleet — managers per cell</option><option value="human-gated">human-gated — human approval gate</option><option value="tool-gateway">tool-gateway — policy gateway before tools</option><option value="blackboard">blackboard — shared memory board</option><option value="single-agent">single-agent — one agent loop</option></select></label>
         <label>rogue archetype <select id="sl-arch"><option>exfil</option><option>hijack</option><option>collude</option><option>drift</option><option>abuse</option><option>sybil</option></select></label>
         <label>swarm size <input id="sl-swarm" type="number" value="120" min="10" max="1000"></label>
         <label>ticks <input id="sl-ticks" type="number" value="80" min="10" max="500"></label>

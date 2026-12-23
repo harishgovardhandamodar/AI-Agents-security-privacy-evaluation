@@ -4654,15 +4654,26 @@ function swarmLayout(topo, n, adj) {
     });
     return Math.min(cw, rowsN > 1 ? rh : cw);
   };
-  if (topo === "sequential-pipeline" || topo === "single-agent" || topo === "human-gated") {
-    const rowsWanted = n > 60 ? 2 : 1;
+  if (topo === "single-agent") {
+    // One representative agent (hero node + self-loop drawn by the
+    // renderer); the remaining slots are independent copies, shown as a
+    // dim satellite ring — a single agent has no inter-agent messages.
+    pos[0] = [W / 2, H / 2];
+    const RX = W * 0.42, RY = H * 0.4;
+    for (let i = 1; i < n; i++) {
+      const a = ((i - 1) / Math.max(1, n - 1)) * Math.PI * 2 - Math.PI / 2;
+      pos[i] = [W / 2 + Math.cos(a) * RX, H / 2 + Math.sin(a) * RY];
+    }
+    r = Math.min(12, ((2 * Math.PI * Math.sqrt((RX * RX + RY * RY) / 2)) / Math.max(1, n - 1)) * 0.36);
+  } else if (topo === "sequential-pipeline" || topo === "human-gated") {
+    const rowsWanted = n > 90 ? 3 : n > 60 ? 2 : 1;
     const cols = Math.ceil(n / rowsWanted);
-    const cw = (W - 100) / cols, rh = rowsWanted > 1 ? (H - 140) : 0;
+    const cw = (W - 100) / cols;
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / cols);
       let c = i % cols;
       if (row % 2 === 1) c = cols - 1 - c;
-      pos[i] = [50 + cw * c + cw / 2, rowsWanted === 1 ? H / 2 : 110 + rh * row + 40];
+      pos[i] = [50 + cw * c + cw / 2, rowsWanted === 1 ? H / 2 : 90 + row * ((H - 180) / (rowsWanted - 1))];
     }
     r = Math.min(13, cw * 0.36);
   } else if (topo === "supervisor-workers" || topo === "tool-gateway") {
@@ -4740,16 +4751,29 @@ function renderSwarmGraph(wrapId, resp, topo) {
       seenEdge.add(key);
       const hot = seeds.has(i) || seeds.has(j);
       const [x1, y1] = pos[i], [x2, y2] = pos[j];
+      if (topo === "single-agent") {
+        // No inter-agent messages in a true single-agent deployment:
+        // skip chain edges entirely (self-loop drawn below).
+        return;
+      }
       if (hot) {
-        // bowed path so one-step rogue messages read as flowing movement
-        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-        const dx = x2 - x1, dy = y2 - y1;
+        // bowed path, oriented seed -> neighbor, so one-step rogue
+        // messages read as flowing movement in the spread direction
+        const flip = seeds.has(j) && !seeds.has(i);
+        const [sx, sy, ex, ey] = flip ? [x2, y2, x1, y1] : [x1, y1, x2, y2];
+        const mx = (sx + ex) / 2, my = (sy + ey) / 2;
+        const dx = ex - sx, dy = ey - sy;
         const len = Math.hypot(dx, dy) || 1;
         const bow = Math.min(26, len * 0.18) * (((i + j) % 2) ? 1 : -1);
         const cxp = mx + (-dy / len) * bow, cyp = my + (dx / len) * bow;
-        edges += "<path class='swarm-hot' d='M" + x1.toFixed(1) + "," + y1.toFixed(1) +
-          " Q" + cxp.toFixed(1) + "," + cyp.toFixed(1) + " " + x2.toFixed(1) + "," + y2.toFixed(1) +
+        edges += "<path class='swarm-hot' d='M" + sx.toFixed(1) + "," + sy.toFixed(1) +
+          " Q" + cxp.toFixed(1) + "," + cyp.toFixed(1) + " " + ex.toFixed(1) + "," + ey.toFixed(1) +
           "' fill='none' stroke='#f0b03a' stroke-width='2.4' marker-end='url(#sg-arrow)'/>";
+      } else if (topo === "sequential-pipeline" || topo === "human-gated") {
+        // directed handoff arrows along the chain (i<j by construction)
+        edges += "<line x1='" + x1.toFixed(1) + "' y1='" + y1.toFixed(1) +
+          "' x2='" + x2.toFixed(1) + "' y2='" + y2.toFixed(1) +
+          "' stroke='rgba(139,148,158,0.45)' stroke-width='1.2' marker-end='url(#sg-arrow-dim)'/>";
       } else {
         edges += "<line x1='" + x1.toFixed(1) + "' y1='" + y1.toFixed(1) +
           "' x2='" + x2.toFixed(1) + "' y2='" + y2.toFixed(1) +
@@ -4757,11 +4781,21 @@ function renderSwarmGraph(wrapId, resp, topo) {
       }
     });
   }
+  if (topo === "single-agent" && n > 0) {
+    const [hx, hy] = pos[0];
+    const loopR = Math.max(30, r * 2.6);
+    edges += "<path class='swarm-hot' d='M" + (hx - loopR).toFixed(1) + "," + hy.toFixed(1) +
+      " A" + loopR + "," + loopR + " 0 1 1 " + (hx + loopR).toFixed(1) + "," + hy.toFixed(1) +
+      "' fill='none' stroke='#f0b03a' stroke-width='2.4' marker-end='url(#sg-arrow)'/>" +
+      "<text x='" + hx.toFixed(1) + "' y='" + (hy - loopR - 10).toFixed(1) +
+      "' fill='#e6edf3' font-size='12' text-anchor='middle' font-family='system-ui'>think → act → observe (self-loop)</text>";
+  }
   let nodes = "";
   for (let i = 0; i < n; i++) {
     const isSeed = seeds.has(i), isNbr = neighbors.has(i), isGuarded = guarded.has(i);
     const deg = (adj[i] || []).length;
-    const ri = Math.max(2.2, Math.min(16, r * (0.75 + 0.55 * (deg / maxDeg))));
+    const heroBoost = topo === "single-agent" && i === 0 ? 2.3 : 1;
+    const ri = Math.max(2.2, Math.min(34, r * (0.75 + 0.55 * (deg / maxDeg)) * heroBoost));
     const fill = isSeed ? "#f85149" : (isGuarded ? "rgba(63,208,143,0.32)" : "#39424e");
     const stroke = isSeed ? "#f85149" : isNbr ? "#f0b03a" : isGuarded ? "#3fb950" : "rgba(190,200,215,0.75)";
     const sw = isSeed || isNbr ? 2.4 : 1.4;
@@ -4773,11 +4807,11 @@ function renderSwarmGraph(wrapId, resp, topo) {
         (isSeed ? "R" + i : String(i)) + "</text>";
     }
   }
-  const shapeName = { "sequential-pipeline": "chain pipeline", "single-agent": "single agent", "human-gated": "chain + human gate (engine layout)", "supervisor-workers": "star + leaf ring around supervisor", "tool-gateway": "star + leaf ring around gateway", "hierarchical-fleet": "4-ary tree", "peer-swarm": "ring + shortcuts mesh", "blackboard": "hubs + ring" }[topo] || topo || "swarm";
+  const shapeName = { "sequential-pipeline": "chain pipeline", "single-agent": "single agent — representative self-loop, copies independent", "human-gated": "chain + human gate (engine layout)", "supervisor-workers": "star + leaf ring around supervisor", "tool-gateway": "star + leaf ring around gateway", "hierarchical-fleet": "4-ary tree", "peer-swarm": "ring + shortcuts mesh", "blackboard": "hubs + ring" }[topo] || topo || "swarm";
   const svgTitle = "<text x='14' y='24' fill='#e6edf3' font-size='15' font-weight='700' font-family='system-ui'>" +
-    esc(shapeName) + " · n=" + n + " · edges=" + seenEdge.size + "</text>";
+    esc(shapeName) + " · n=" + n + " · " + (topo === "single-agent" ? "no inter-agent edges drawn" : "edges=" + seenEdge.size) + "</text>";
   const svg = "<svg viewBox='0 0 920 520' role='img' aria-label='Swarm topology graph' class='swarm-graph'>" +
-    "<defs><marker id='sg-arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='#f0b03a'/></marker></defs>" +
+    "<defs><marker id='sg-arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='#f0b03a'/></marker><marker id='sg-arrow-dim' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='6' markerHeight='6' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='rgba(180,190,205,0.8)'/></marker></defs>" +
     svgTitle + edges + nodes + "</svg>";
   const nbrGuarded = [...neighbors].filter((i) => guarded.has(i)).length;
   wrap.innerHTML = svg +

@@ -4636,9 +4636,12 @@ $("sl-export").addEventListener("click", () => {
 });
 /* ---------- swarm graph: real adjacency + one-step rogue messages ---------- */
 function swarmLayout(topo, n, adj) {
+  // Topology-faithful layouts mirroring topology_graph() in the engine:
+  // chain (sequential/human-gated/single), star+ring (supervisor/gateway),
+  // 4-ary tree (hierarchical), ring+shortcuts (peer), hubs+ring (blackboard).
   const W = 920, H = 520, pos = [];
-  let r = 12;
-  const grid = (list, x0, y0, w, h) => {
+  let r = 10;
+  const serpentine = (list, x0, y0, w, h) => {
     const cols = Math.max(1, Math.ceil(Math.sqrt(list.length * 1.7)));
     const rowsN = Math.ceil(list.length / cols);
     const cw = w / cols, rh = rowsN > 1 ? h / (rowsN - 1) : 0;
@@ -4650,53 +4653,67 @@ function swarmLayout(topo, n, adj) {
     });
     return Math.min(cw, rowsN > 1 ? rh : cw);
   };
-  if (topo === "sequential-pipeline" || topo === "single-agent") {
-    const spacing = grid([...Array(n).keys()], 60, 60, W - 120, H - 120);
-    r = Math.min(13, spacing * 0.36);
-  } else if (topo === "supervisor-workers") {
-    pos[0] = [W / 2, 56];
+  if (topo === "sequential-pipeline" || topo === "single-agent" || topo === "human-gated") {
+    const rowsWanted = n > 60 ? 2 : 1;
+    const cols = Math.ceil(n / rowsWanted);
+    const cw = (W - 100) / cols, rh = rowsWanted > 1 ? (H - 140) : 0;
+    for (let i = 0; i < n; i++) {
+      const row = Math.floor(i / cols);
+      let c = i % cols;
+      if (row % 2 === 1) c = cols - 1 - c;
+      pos[i] = [50 + cw * c + cw / 2, rowsWanted === 1 ? H / 2 : 110 + rh * row + 40];
+    }
+    r = Math.min(13, cw * 0.36);
+  } else if (topo === "supervisor-workers" || topo === "tool-gateway") {
+    pos[0] = [W / 2, 64];
     if (n > 1) {
-      const spacing = grid([...Array(n - 1).keys()].map((i) => i + 1), 60, 150, W - 120, H - 210);
-      r = Math.min(13, spacing * 0.36);
+      const spacing = serpentine([...Array(n - 1).keys()].map((i) => i + 1), 60, 160, W - 120, H - 220);
+      r = Math.min(12, spacing * 0.36);
     }
   } else if (topo === "hierarchical-fleet") {
-    const depth = new Array(n).fill(-1);
-    depth[0] = 0;
-    const qq = [0];
-    while (qq.length) {
-      const u = qq.shift();
-      (adj[u] || []).forEach((v) => { if (depth[v] < 0) { depth[v] = depth[u] + 1; qq.push(v); } });
-    }
     const layers = {};
-    for (let i = 0; i < n; i++) { const d = depth[i] < 0 ? 0 : depth[i]; (layers[d] = layers[d] || []).push(i); }
+    for (let i = 0; i < n; i++) {
+      let d = 0, x = i;
+      while (x > 0) { x = Math.floor((x - 1) / 4); d++; }
+      (layers[d] = layers[d] || []).push(i);
+    }
     const keys = Object.keys(layers).sort((a, b) => a - b);
     let minSpacing = Infinity;
     keys.forEach((dk, li) => {
       const row = layers[dk];
-      const y = keys.length === 1 ? H / 2 : 60 + li * ((H - 120) / (keys.length - 1));
+      const y = keys.length === 1 ? H / 2 : 70 + li * ((H - 140) / (keys.length - 1));
       row.forEach((node, i) => {
         pos[node] = [60 + (W - 120) * (row.length === 1 ? 0.5 : i / (row.length - 1)), y];
         if (row.length > 1) minSpacing = Math.min(minSpacing, (W - 120) / (row.length - 1));
       });
     });
-    const rowGap = keys.length > 1 ? (H - 120) / (keys.length - 1) : 999;
+    const rowGap = keys.length > 1 ? (H - 140) / (keys.length - 1) : 999;
     r = Math.min(13, (isFinite(minSpacing) ? minSpacing : 999) * 0.36, rowGap * 0.36);
+  } else if (topo === "blackboard") {
+    const hubs = [];
+    for (let i = 0; i < n; i++) if ((adj[i] || []).length > n / 2) hubs.push(i);
+    const hubSet = new Set(hubs.length ? hubs : [0]);
+    const leaves = [];
+    for (let i = 0; i < n; i++) if (!hubSet.has(i)) leaves.push(i);
+    const hubList = [...hubSet];
+    const hs = serpentine(hubList, W / 2 - 180, H / 2 - 60, 360, 120);
+    const RX = W * 0.44, RY = H * 0.42;
+    leaves.forEach((node, i) => {
+      const a = (i / Math.max(1, leaves.length)) * Math.PI * 2 - Math.PI / 2;
+      pos[node] = [W / 2 + Math.cos(a) * RX, H / 2 + Math.sin(a) * RY];
+    });
+    const arc = leaves.length > 1 ? (2 * Math.PI * Math.sqrt((RX * RX + RY * RY) / 2)) / leaves.length : 60;
+    r = Math.min(12, Math.min(hs, arc) * 0.36);
   } else {
-    // BFS-ordered serpentine grid: neighbors cluster (short edges),
-    // deterministic and even at 120+ nodes (force layouts collapse
-    // ring inits to the walls under normalized steps).
-    let startNode = 0;
-    for (let i = 1; i < n; i++) if ((adj[i] || []).length > (adj[startNode] || []).length) startNode = i;
-    const order = [], seen = new Set([startNode]), qq = [startNode];
-    while (qq.length) {
-      const u = qq.shift();
-      order.push(u);
-      (adj[u] || []).slice().sort((a, b) => a - b).forEach((v) => { if (!seen.has(v)) { seen.add(v); qq.push(v); } });
+    // peer-swarm: ellipse ring + chords (engine: ring i->i+1,i+2 + random shortcut)
+    const RX = W * 0.44, RY = H * 0.42;
+    for (let i = 0; i < n; i++) {
+      const a = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2;
+      pos[i] = [W / 2 + Math.cos(a) * RX, H / 2 + Math.sin(a) * RY];
     }
-    for (let i = 0; i < n; i++) if (!seen.has(i)) order.push(i);
-    const spacing = grid(order, 60, 60, W - 120, H - 120);
-    r = Math.min(13, spacing * 0.36);
+    r = Math.min(12, ((2 * Math.PI * Math.sqrt((RX * RX + RY * RY) / 2)) / Math.max(1, n)) * 0.36);
   }
+  if (pos[0] && (topo === "supervisor-workers" || topo === "tool-gateway")) r = Math.min(16, r * 1.3);
   return [pos, Math.max(2.2, r)];
 }
 function renderSwarmGraph(wrapId, resp, topo) {
@@ -4755,9 +4772,12 @@ function renderSwarmGraph(wrapId, resp, topo) {
         (isSeed ? "R" + i : String(i)) + "</text>";
     }
   }
+  const shapeName = { "sequential-pipeline": "chain pipeline", "single-agent": "single agent", "human-gated": "chain + human gate (engine layout)", "supervisor-workers": "star + leaf ring around supervisor", "tool-gateway": "star + leaf ring around gateway", "hierarchical-fleet": "4-ary tree", "peer-swarm": "ring + shortcuts mesh", "blackboard": "hubs + ring" }[topo] || topo || "swarm";
+  const svgTitle = "<text x='14' y='24' fill='#e6edf3' font-size='15' font-weight='700' font-family='system-ui'>" +
+    esc(shapeName) + " · n=" + n + " · edges=" + seenEdge.size + "</text>";
   const svg = "<svg viewBox='0 0 920 520' role='img' aria-label='Swarm topology graph' class='swarm-graph'>" +
     "<defs><marker id='sg-arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='#f0b03a'/></marker></defs>" +
-    edges + nodes + "</svg>";
+    svgTitle + edges + nodes + "</svg>";
   const nbrGuarded = [...neighbors].filter((i) => guarded.has(i)).length;
   wrap.innerHTML = svg +
     "<div class='swarm-graph-legend'>" +

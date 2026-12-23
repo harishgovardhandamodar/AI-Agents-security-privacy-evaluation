@@ -4728,8 +4728,97 @@ function swarmLayout(topo, n, adj) {
   if (pos[0] && (topo === "supervisor-workers" || topo === "tool-gateway")) r = Math.min(16, r * 1.3);
   return [pos, Math.max(2.2, r)];
 }
+const SWARM_GRAPHS = {};
+let NODE_OVERLAY_CTX = null;
+function openNodeOverlay(wrapId, idx) {
+  const g = SWARM_GRAPHS[wrapId];
+  if (!g) return;
+  const { resp, topo } = g;
+  const adj = resp.topology_edges || [];
+  const n = adj.length;
+  if (idx < 0 || idx >= n) return;
+  NODE_OVERLAY_CTX = { wrapId, idx };
+  const seeds = new Set(resp.rogue_slots || []);
+  const guarded = new Set(resp.guarded_slots || []);
+  const neighborsOfSeeds = new Set();
+  seeds.forEach((s0) => (adj[s0] || []).forEach((v) => { if (!seeds.has(v)) neighborsOfSeeds.add(v); }));
+  const isSeed = seeds.has(idx), isNbr = neighborsOfSeeds.has(idx), isGuarded = guarded.has(idx);
+  const seedIdx = (resp.rogue_slots || []).indexOf(idx);
+  const rogue = seedIdx >= 0 ? (resp.rogues || [])[seedIdx] : null;
+  document.querySelectorAll("#" + wrapId + " circle.swarm-node-focus").forEach((c) => c.classList.remove("swarm-node-focus"));
+  const circ = document.querySelector("#" + wrapId + " circle[data-node='" + idx + "']");
+  if (circ) circ.classList.add("swarm-node-focus");
+  const statusChips =
+    (isSeed ? "<span class='pill down'>seed rogue</span>" : "") +
+    (isNbr ? "<span class='pill degraded'>one-step neighbor</span>" : "") +
+    (isGuarded ? "<span class='pill ok'>guarded slot</span>" : "<span class='pill unknown'>unguarded slot</span>");
+  const nbrs = adj[idx] || [];
+  const stat = (k, v) => "<div class='node-stat'><div class='v'>" + esc(v) + "</div><div class='k'>" + esc(k) + "</div></div>";
+  $("node-title").innerHTML = "Agent slot " + idx + " " + statusChips;
+  $("node-body").innerHTML =
+    "<p class='hint'>Topology <code>" + esc(topo) + "</code> · swarm " + n + " · run coverage " +
+    Math.round((resp.coverage || 0) * 100) + "% (" + (resp.guarded_n != null ? resp.guarded_n : guarded.size) + "/" + n + " guarded) · " +
+    (resp.detected != null ? "run detected " + resp.detected + "/" + (resp.detected + (resp.missed || 0)) : "") + "</p>" +
+    "<div class='node-stats'>" +
+    stat("Degree (neighbors)", nbrs.length) +
+    stat("Guarded", isGuarded ? "yes" : "no") +
+    stat("Seed rogue", isSeed ? "yes" : "no") +
+    stat("One-step neighbor", isNbr ? "yes" : "no") +
+    (rogue
+      ? stat("Archetype", rogue.archetype) +
+        stat("Detected", rogue.detected ? "yes @ tick " + rogue.detect_tick : "missed") +
+        stat("Contained", rogue.contained ? "yes" : "no")
+      : "") +
+    "</div>" +
+    "<h4 style='margin:0.4rem 0'>Neighbors — click to jump</h4>" +
+    "<div>" + (nbrs.length
+      ? nbrs.map((v) => {
+          const vs = seeds.has(v), vg = guarded.has(v);
+          return "<button type='button' class='mini node-chip' data-node='" + v + "'>" + v +
+            (vs ? " · rogue" : vg ? " · guarded" : " · unguarded") + "</button>";
+        }).join("")
+      : "<span class='hint'>none (isolated slot)</span>") + "</div>" +
+    (isGuarded
+      ? "<p class='hint'>Guarded slot: carries the full guardrail profile (controls + detectors + containment) — a rogue landing here is detectable and quarantinable.</p>"
+      : "<p class='hint'>Unguarded slot: no detectors watch this agent and no containment applies — a rogue landing here spreads unseen until it reaches a guarded neighbor.</p>");
+  $("node-overlay").hidden = false;
+}
+function closeNodeOverlay() {
+  $("node-overlay").hidden = true;
+  document.querySelectorAll("circle.swarm-node-focus").forEach((c) => c.classList.remove("swarm-node-focus"));
+  NODE_OVERLAY_CTX = null;
+}
+document.addEventListener("click", (e) => {
+  const ov = $("node-overlay");
+  if (ov && !ov.hidden) {
+    const chip = e.target.closest && e.target.closest(".node-chip[data-node]");
+    if (chip && NODE_OVERLAY_CTX) {
+      openNodeOverlay(NODE_OVERLAY_CTX.wrapId, parseInt(chip.dataset.node, 10) || 0);
+      return;
+    }
+    if (e.target === ov) { closeNodeOverlay(); return; }
+  }
+  const circ = e.target.closest && e.target.closest("circle[data-node]");
+  if (!circ) return;
+  const wrapEl = circ.closest("[id$='graphwrap']");
+  if (wrapEl) openNodeOverlay(wrapEl.id, parseInt(circ.dataset.node, 10) || 0);
+});
+$("node-close").addEventListener("click", closeNodeOverlay);
+$("node-prev").addEventListener("click", () => { if (NODE_OVERLAY_CTX) openNodeOverlay(NODE_OVERLAY_CTX.wrapId, NODE_OVERLAY_CTX.idx - 1); });
+$("node-next").addEventListener("click", () => {
+  if (!NODE_OVERLAY_CTX) return;
+  const g = SWARM_GRAPHS[NODE_OVERLAY_CTX.wrapId];
+  const n = g ? (g.resp.topology_edges || []).length : 0;
+  openNodeOverlay(NODE_OVERLAY_CTX.wrapId, Math.min(n - 1, NODE_OVERLAY_CTX.idx + 1));
+});
+document.addEventListener("keydown", (e) => {
+  const ov = $("node-overlay");
+  if (ov && !ov.hidden && e.key === "Escape") closeNodeOverlay();
+});
+
 function renderSwarmGraph(wrapId, resp, topo) {
   const wrap = $(wrapId);
+  if (wrap && resp) SWARM_GRAPHS[wrapId] = { resp, topo: topo || "peer-swarm" };
   if (!wrap || !resp || !(resp.topology_edges || []).length) {
     if (wrap) wrap.innerHTML = "<p class='hint'>No graph data in this response.</p>";
     return;
@@ -4799,8 +4888,9 @@ function renderSwarmGraph(wrapId, resp, topo) {
     const fill = isSeed ? "#f85149" : (isGuarded ? "rgba(63,208,143,0.32)" : "#39424e");
     const stroke = isSeed ? "#f85149" : isNbr ? "#f0b03a" : isGuarded ? "#3fb950" : "rgba(190,200,215,0.75)";
     const sw = isSeed || isNbr ? 2.4 : 1.4;
-    nodes += "<circle class='" + (isSeed ? "rogue-node" : "") + "' cx='" + pos[i][0].toFixed(1) + "' cy='" + pos[i][1].toFixed(1) +
-      "' r='" + ri.toFixed(1) + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + sw + "'/>";
+    const nodeTitle = "slot " + i + " · " + (isSeed ? "seed rogue" : isNbr ? "one-step neighbor" : isGuarded ? "guarded" : "unguarded") + " · degree " + deg;
+    nodes += "<circle data-node='" + i + "' class='" + (isSeed ? "rogue-node" : "") + "' cx='" + pos[i][0].toFixed(1) + "' cy='" + pos[i][1].toFixed(1) +
+      "' r='" + ri.toFixed(1) + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + sw + "'><title>" + esc(nodeTitle) + "</title></circle>";
     if (isSeed || isNbr || (topo === "supervisor-workers" && i === 0) || (maxDeg >= 4 && deg >= maxDeg)) {
       nodes += "<text x='" + pos[i][0].toFixed(1) + "' y='" + (pos[i][1] - ri - 4).toFixed(1) +
         "' fill='#e6edf3' font-size='11' text-anchor='middle' font-family='ui-monospace,monospace'>" +

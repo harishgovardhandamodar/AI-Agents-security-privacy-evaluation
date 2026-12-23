@@ -859,6 +859,20 @@
   <form method="dialog"><button>Close</button></form>
 </dialog>
 
+<div id="node-overlay" class="node-overlay" hidden role="dialog" aria-modal="true" aria-label="Agent slot details">
+  <div class="node-card">
+    <div class="row" style="justify-content:space-between">
+      <h3 id="node-title" style="margin:0">Agent slot</h3>
+      <span>
+        <button type="button" id="node-prev" class="mini" aria-label="Previous node">←</button>
+        <button type="button" id="node-next" class="mini" aria-label="Next node">→</button>
+        <button type="button" id="node-close" class="mini danger" aria-label="Close node details">✕ Close</button>
+      </span>
+    </div>
+    <div id="node-body"></div>
+  </div>
+</div>
+
 <div id="diagram-overlay" class="diagram-overlay" hidden role="dialog" aria-modal="true" aria-label="Diagram full view">
   <div class="diagram-toolbar">
     <span class="diagram-title">Diagram — click-drag to pan · scroll to zoom · Esc to close</span>

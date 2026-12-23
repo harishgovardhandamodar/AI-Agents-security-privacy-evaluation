@@ -540,6 +540,11 @@
       <h3 style="margin-top:1rem">Swarm graph — topology + one step of messages</h3>
       <p class="hint">The actual graph from the last fleet run at 50% guarded coverage (auto-runs on lab load and topology change): nodes are agents positioned by topology, lines are real message edges. <strong>Red</strong> = injected seed rogues; <strong>amber rings</strong> = their direct neighbors, i.e. who receives a rogue message in one step; <strong>green rings</strong> = guarded slots; dim = unguarded. Click to zoom.</p>
       <div id="sl-graphwrap"><p class="hint">Loading swarm graph…</p></div>
+      <div id="sl-hier-gif" hidden>
+        <h4 style="margin-top:1rem">Hierarchical fleet — rotating 3D reference (real seeded run, 85 agents)</h4>
+        <img src="/assets/hierarchical-3d.gif" alt="Rotating 3D hierarchical swarm graph with seed rogues highlighted in red" style="width:100%;border:1px solid var(--color-border);border-radius:10px">
+        <p class="hint">Root + managers glow as seed rogues (R0–R5); amber edges are one-step rogue messages into their cells; green = guarded slots. Generated from a ledger-recorded fleet run — the same GIF is the X/LinkedIn share asset.</p>
+      </div>
       <div class="formgrid">
         <label>seed from pattern <select id="sl-pattern"><option value="">— manual —</option></select></label>
         <label>seed from scenario <select id="sl-scenario"><option value="">— manual —</option></select></label>

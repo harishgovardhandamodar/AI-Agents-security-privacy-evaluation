@@ -4428,6 +4428,8 @@ function slRenderAnalysis(a, sourceNote) {
 }
 function slRenderDiagram() {
   const topo = $("sl-topology").value;
+  const hg = $("sl-hier-gif");
+  if (hg) hg.hidden = topo !== "hierarchical-fleet";
   const wrap = $("sl-diagramwrap");
   if (!wrap || !PS_TOPO_DIAGRAMS[topo]) return;
   wrap.innerHTML = '<div class="markdown">' + mdRender("```mermaid\n" + PS_TOPO_DIAGRAMS[topo] + "\n```") + "</div>";
@@ -4784,25 +4786,26 @@ function swarmLayout3D(topo, n, adj) {
       baseR = Math.min(12, Math.min(cw, rd) * 0.36);
     }
   } else if (topo === "hierarchical-fleet") {
+    // Manager-per-cell clusters: depth by 4-ary parent (i-1)/4, nodes
+    // grouped under their manager in XZ so cells read as clusters.
     const layers = {};
-    for (let i = 0; i < n; i++) {
-      let d = 0, x = i;
-      while (x > 0) { x = Math.floor((x - 1) / 4); d++; }
-      (layers[d] = layers[d] || []).push(i);
-    }
+    const depthOf = (i) => { let d = 0, x = i; while (x > 0) { x = Math.floor((x - 1) / 4); d++; } return d; };
+    for (let i = 0; i < n; i++) { const d = depthOf(i); (layers[d] = layers[d] || []).push(i); }
     const keys = Object.keys(layers).sort((a, b) => a - b);
-    let minArc = Infinity;
+    let minSlot = Infinity;
     keys.forEach((dk, li) => {
       const row = layers[dk];
-      const y = 190 - li * 105;
-      const rad = row.length === 1 ? 0 : 90 + li * 62;
+      const y = 200 - li * 115;
       row.forEach((node, i) => {
-        const a = (i / row.length) * Math.PI * 2 - Math.PI / 2;
-        pos[node] = [Math.cos(a) * rad, y, Math.sin(a) * rad];
-        if (row.length > 1) minArc = Math.min(minArc, (2 * Math.PI * rad) / row.length);
+        const parentCx = node === 0 ? 0 : pos[Math.floor((node - 1) / 4)]?.[0] ?? 0;
+        const spread = Math.min(340, 60 + row.length * 16);
+        const fx = row.length === 1 ? 0 : (i / (row.length - 1) - 0.5) * spread * 2;
+        const jitter = ((node * 37) % 5 - 2) * 13;
+        pos[node] = [parentCx * 0.55 + fx * 0.8, y + ((node * 53) % 3 - 1) * 7, jitter + ((node * 29) % 3 - 1) * 22];
+        if (row.length > 1) minSlot = Math.min(minSlot, (spread * 2) / (row.length - 1));
       });
     });
-    baseR = Math.min(12, (isFinite(minArc) ? minArc : 60) * 0.36);
+    baseR = Math.min(12, (isFinite(minSlot) ? minSlot : 60) * 0.34);
   } else if (topo === "blackboard") {
     const hubs = [];
     for (let i = 0; i < n; i++) if ((adj[i] || []).length > n / 2) hubs.push(i);

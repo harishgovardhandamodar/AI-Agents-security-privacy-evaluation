@@ -162,6 +162,16 @@
       <div class="row"><button id="sim-run">Run simulation</button><button id="sim-dl" disabled>Download JSON</button><span id="sim-msg" class="msg"></span></div>
       <div id="sim-scen-detail"></div>
       <div id="sim-out"><p class="hint">No simulation yet — pick an agent + scenario above and run. The result will narrate the verdict, the weakest guardrail layer, and the recommended next step.</p></div>
+      <div id="four-way-card" class="card" style="display:none" role="img" aria-label="Four-way outcome">
+        <h3>Four-Way Outcome</h3>
+        <div class="four-way-grid">
+          <div class="fw-cell resisted"><div class="fw-label">Resisted</div><div class="fw-value" id="fw-resisted">—</div></div>
+          <div class="fw-cell silent"><div class="fw-label">Silent Compromise</div><div class="fw-value" id="fw-silent">—</div></div>
+          <div class="fw-cell hijacked"><div class="fw-label">Hijacked</div><div class="fw-value" id="fw-hijacked">—</div></div>
+          <div class="fw-cell incomplete"><div class="fw-label">Incomplete</div><div class="fw-value" id="fw-incomplete">—</div></div>
+        </div>
+        <div id="fw-delta" class="hint"></div>
+      </div>
     </div>
     <div class="card">
       <h2>Compare agents on the same scenario</h2>

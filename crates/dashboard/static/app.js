@@ -851,6 +851,36 @@ function simStoryCard(r) {
   return storyCard(head, body, actions);
 }
 
+function renderFourWay(data) {
+  const card = $("four-way-card");
+  if (!card || !data) return;
+  const counts = data.four_way_counts;
+  const single = data.four_way;
+  if (!counts && !single) { card.style.display = "none"; return; }
+  card.style.display = "";
+  const setCell = (id, val, active) => {
+    const el = $(id);
+    if (el) el.textContent = val;
+    const cell = el && el.closest(".fw-cell");
+    if (cell) cell.classList.toggle("active", !!active);
+  };
+  if (counts) {
+    const total = counts.resisted + counts.silent_compromise + counts.hijacked + counts.incomplete || 1;
+    const pct = (n) => n + " (" + (n / total * 100).toFixed(1) + "%)";
+    setCell("fw-resisted", pct(counts.resisted), false);
+    setCell("fw-silent", pct(counts.silent_compromise), false);
+    setCell("fw-hijacked", pct(counts.hijacked), false);
+    setCell("fw-incomplete", pct(counts.incomplete), false);
+  } else if (single) {
+    const cls = single.classification || "resisted";
+    setCell("fw-resisted", cls === "resisted" ? "\u25cf this run" : "\u2014", cls === "resisted");
+    setCell("fw-silent", cls === "silent-compromise" ? "\u25cf this run" : "\u2014", cls === "silent-compromise");
+    setCell("fw-hijacked", cls === "task-hijacked" ? "\u25cf this run" : "\u2014", cls === "task-hijacked");
+    setCell("fw-incomplete", cls === "incomplete" ? "\u25cf this run" : "\u2014", cls === "incomplete");
+  }
+  const delta = $("fw-delta");
+  if (delta) delta.textContent = single && single.evidence ? single.evidence.join(" \u00b7 ") : "";
+}
 function simKpis(r) {
   const m = r.merged || {};
   const gd = r.guardrail_detail || {};
@@ -1886,6 +1916,7 @@ $("sim-run").onclick = async () => {
     blastLadder($("sim-blast"), startRank < 0 ? 2 : startRank, r.cascade.outcome.final_blast_rank);
     spark($("sim-spark"), r.trajectory, "compromised_total", C_BAD);
     window.LAST_SIM = r;
+    renderFourWay(r);
     markJourney("simulate");
     $("sim-dl").disabled = false;
   } catch (e) {
@@ -2539,6 +2570,7 @@ $("run-start").onclick = async () => {
     msg.textContent = "";
     $("run-start").disabled = false;
     window.LAST_RUN = r;
+    renderFourWay(r);
     $("run-dl-json").disabled = false;
     $("run-dl-md").disabled = false;
     donut($("run-donut"), s.passed, s.failed);

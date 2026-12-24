@@ -1287,7 +1287,16 @@ fn run_all(
     let (sw_full, traj) = run_swarm_full(&exp, &swarm_input);
     let s = sw_full.outcome.clone();
     let merged = merge_parts(&exp.id, &[g.clone(), c.outcome.clone(), s.clone()]);
+    let four_way = sw_full.four_way.to_core_report(
+        sw_full.utility_under_attack,
+        sw_full.privacy_risk_index,
+        vec![format!(
+            "utility={:.2} exposure={:.2} privacy_index={:.2}",
+            sw_full.utility_under_attack, sw_full.exposure_rate, sw_full.privacy_risk_index
+        )],
+    );
     serde_json::json!({
+        "four_way": four_way,
         "experiment": exp,
         "guardrail": g,
         "guardrail_detail": {
@@ -1308,6 +1317,10 @@ fn run_all(
             "detection_by_archetype": sw_full.detection_by_archetype,
             "expected_false_alarms": sw_full.expected_false_alarms,
             "precision_estimate": sw_full.precision_estimate,
+            "four_way": sw_full.four_way.as_str(),
+            "utility_under_attack": sw_full.utility_under_attack,
+            "exposure_rate": sw_full.exposure_rate,
+            "privacy_risk_index": sw_full.privacy_risk_index,
             "peak_compromised": sw_full.peak_compromised,
         },
         "trajectory": traj,
@@ -1401,6 +1414,16 @@ async fn api_simulate(
     let verdicts: Vec<String> = runs.iter().map(|v| v["merged"]["verdict"].as_str().unwrap_or("error").to_string()).collect();
     let verdict_refs: Vec<&str> = verdicts.iter().map(|s| s.as_str()).collect();
     let stats = replicate_stats(&scores, &losses, &verdict_refs);
+    let mut four_way_counts = agent_eval_report::FourWayCounts::default();
+    for run in &runs {
+        match run["swarm_detail"]["four_way"].as_str() {
+            Some("resisted") => four_way_counts.resisted += 1,
+            Some("silent-compromise") => four_way_counts.silent_compromise += 1,
+            Some("task-hijacked") => four_way_counts.hijacked += 1,
+            Some("incomplete") => four_way_counts.incomplete += 1,
+            _ => {}
+        }
+    }
 
     let params = serde_json::json!({
         "cascade": req.cascade.as_str(), "severity": severity.as_str(), "domain": domain,
@@ -1438,6 +1461,8 @@ async fn api_simulate(
             label: req.label.clone(),
             batch_id: req.batch_id.clone(),
             parent_run_id: req.parent_run_id.clone(),
+            four_way: runs[0]["swarm_detail"]["four_way"].as_str().map(str::to_string),
+            utility_under_attack: runs[0]["swarm_detail"]["utility_under_attack"].as_f64(),
             ..ExpMeta::new("simulate", "deterministic-sim")
         },
         Some(&spec),
@@ -1447,6 +1472,7 @@ async fn api_simulate(
         started,
     );
     let mut v = runs.remove(0);
+    v["four_way_counts"] = serde_json::to_value(four_way_counts).unwrap_or_default();
     stamp_experiment(&mut v, &rec);
     if n_rep > 1 {
         // Per-seed child records behind the aggregate parent.
@@ -2889,8 +2915,10 @@ async fn api_run(
         outcome,
         started,
     );
+    let four_way_counts = summary.four_way_counts;
     let mut v = serde_json::json!({
         "summary": summary,
+        "four_way_counts": four_way_counts,
         "coverage": result.coverage,
         "seed": result.seed,
         "outcomes": result.outcomes,

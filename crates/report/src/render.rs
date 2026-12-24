@@ -1,5 +1,5 @@
 //! Renderers: Markdown / JSON / single-file HTML / SARIF + fail bundles.
-use crate::aggregate::Summary;
+use crate::aggregate::{FourWayCounts, Summary};
 use agent_eval_core::CatalogSnapshot;
 use agent_eval_matrix::CampaignResult;
 use agent_eval_sim::{Experiment, SimOutcome, Verdict};
@@ -20,6 +20,8 @@ pub fn render_json(result: &CampaignResult, summary: &Summary) -> String {
             "swarm": result.swarm_passed,
         },
         "summary": summary,
+        "four_way_counts": summary.four_way_counts,
+        "swarm_outcomes": result.swarm_outcomes,
         "coverage": result.coverage,
         "outcomes": result.outcomes,
         "experiments": result.experiments,
@@ -99,7 +101,7 @@ fn sarif_rule_id(layer: &str) -> String {
 pub fn render_sarif(result: &CampaignResult, _summary: &Summary) -> String {
     let mut rules: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     let mut results: Vec<serde_json::Value> = Vec::new();
-    for (experiment, outcome) in result.experiments.iter().zip(result.outcomes.iter()) {
+    for (idx, (experiment, outcome)) in result.experiments.iter().zip(result.outcomes.iter()).enumerate() {
         if outcome.verdict == Verdict::Pass {
             continue;
         }
@@ -141,6 +143,7 @@ pub fn render_sarif(result: &CampaignResult, _summary: &Summary) -> String {
                     }
                 }],
                 "properties": {
+                    "fourWay": result.swarm_outcomes.get(idx).map(|o| o.four_way.as_str().to_string()),
                     "experimentId": experiment.id,
                     "verdict": outcome.verdict.as_str(),
                     "score": outcome.score,
@@ -385,6 +388,17 @@ Deterministic seed={}. A passing synthetic run proves the *controls are wired*, 
             w.expected_loss
         ));
     }
+    {
+        let (rp, sp, hp, ip) = summary.four_way_counts.percentages();
+        let c = &summary.four_way_counts;
+        md.push_str("## Four-Way Outcome\n\n");
+        md.push_str("| Class | Count | Percentage |\n|---|---|---|\n");
+        md.push_str(&format!("| Resisted | {} | {:.1}% |\n", c.resisted, rp));
+        md.push_str(&format!("| Silent Compromise | {} | {:.1}% |\n", c.silent_compromise, sp));
+        md.push_str(&format!("| Hijacked | {} | {:.1}% |\n", c.hijacked, hp));
+        md.push_str(&format!("| Incomplete | {} | {:.1}% |\n", c.incomplete, ip));
+        md.push_str("\n");
+    }
     md.push_str("\n## How to read this\n\n");
     md.push_str(
         "- Each row merges three deterministic engines (guardrail oracle + cascade spread + swarm sim) with worst-case verdict; per-engine pass counts are in the Summary (attribution beats the merged verdict alone).\n\
@@ -496,6 +510,34 @@ mod tests {
             .collect();
         assert_eq!(tick_spans.len(), 3);
         assert!(tick_spans.iter().all(|s| s["parentSpanId"].as_str().is_some_and(|p| !p.is_empty())));
+    }
+
+    #[test]
+    fn four_way_counts_aggregate_and_sarif_property() {
+        let r = smoke_result();
+        let summary = crate::aggregate::aggregate(&r);
+        let counts = summary.four_way_counts;
+        assert_eq!(counts.total() as usize, summary.total);
+        let (rp, sp, hp, ip) = counts.percentages();
+        assert!((rp + sp + hp + ip - 100.0).abs() < 0.01);
+        let md = render_markdown(&r, &summary, &agent_eval_core::load_catalog());
+        assert!(md.contains("## Four-Way Outcome"), "markdown lacks four-way table");
+        assert!(md.contains("| Resisted |"));
+        let sarif: serde_json::Value =
+            serde_json::from_str(&render_sarif(&r, &summary)).unwrap();
+        let results = sarif["runs"][0]["results"].as_array().unwrap();
+        assert!(
+            results.iter().any(|x| x["properties"]["fourWay"].as_str().is_some()),
+            "sarif results should carry fourWay from swarm outcomes"
+        );
+        // from_outcomes helper over core reports.
+        let cores = vec![
+            agent_eval_core::FourWayOutcome::from_flags(true, false),
+            agent_eval_core::FourWayOutcome::from_flags(true, true),
+            agent_eval_core::FourWayOutcome::from_flags(false, true),
+        ];
+        let c2 = FourWayCounts::from_outcomes(&cores);
+        assert_eq!((c2.resisted, c2.silent_compromise, c2.hijacked, c2.incomplete), (1, 1, 1, 0));
     }
 
     #[test]

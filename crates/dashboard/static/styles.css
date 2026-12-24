@@ -347,6 +347,15 @@ table.cons-table td.num, table.cons-table th.num { text-align: right; white-spac
 .fw-seg { color: #12161c; font-weight: 700; font-size: 0.8rem; display: flex; align-items: center; padding: 0 0.6rem; overflow: hidden; white-space: nowrap; }
 .privacy-table td .dot { display: inline-block; width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--color-border-strong); }
 .privacy-table td .dot.leak { background: var(--color-danger); }
+.four-way-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin: 0.5rem 0; }
+.fw-cell { border: 1px solid var(--color-border); border-left: 4px solid var(--color-muted); border-radius: 8px; padding: 0.5rem 0.7rem; background: var(--color-surface-elevated); }
+.fw-cell.resisted { border-left-color: var(--color-success); }
+.fw-cell.silent { border-left-color: var(--color-warning); }
+.fw-cell.hijacked { border-left-color: var(--color-danger); }
+.fw-cell.incomplete { border-left-color: var(--color-muted); }
+.fw-cell.active { outline: 2px solid var(--color-accent); }
+.fw-label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-muted); }
+.fw-value { font-size: 1.05rem; font-weight: 700; color: var(--color-text-strong); }
 .mermaid { cursor: zoom-in; }
 .mermaid:hover { outline: 1px dashed color-mix(in srgb, var(--color-accent) 55%, transparent); outline-offset: 2px; }
 .diagram-overlay { position: fixed; inset: 0; z-index: 90; background: rgba(8, 10, 14, 0.9); display: flex; flex-direction: column; }

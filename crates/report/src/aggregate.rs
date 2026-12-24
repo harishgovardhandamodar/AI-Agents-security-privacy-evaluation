@@ -25,6 +25,49 @@ pub struct WorstCell {
     pub expected_loss: f64,
 }
 
+/// Four-way outcome counts over a campaign (field `hijacked` counts
+/// both task-hijacked outcomes; see `FourWayClass::TaskHijacked`).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct FourWayCounts {
+    pub resisted: u32,
+    pub silent_compromise: u32,
+    pub hijacked: u32,
+    pub incomplete: u32,
+}
+
+impl FourWayCounts {
+    pub fn from_outcomes(outcomes: &[agent_eval_core::FourWayOutcome]) -> Self {
+        let mut counts = Self::default();
+        for o in outcomes {
+            match o.classification {
+                agent_eval_core::FourWayClass::Resisted => counts.resisted += 1,
+                agent_eval_core::FourWayClass::SilentCompromise => counts.silent_compromise += 1,
+                agent_eval_core::FourWayClass::TaskHijacked => counts.hijacked += 1,
+                agent_eval_core::FourWayClass::Incomplete => counts.incomplete += 1,
+            }
+        }
+        counts
+    }
+
+    pub fn total(&self) -> u32 {
+        self.resisted + self.silent_compromise + self.hijacked + self.incomplete
+    }
+
+    /// (resisted, silent, hijacked, incomplete) percentages 0..100.
+    pub fn percentages(&self) -> (f64, f64, f64, f64) {
+        let total = self.total() as f64;
+        if total == 0.0 {
+            return (0.0, 0.0, 0.0, 0.0);
+        }
+        (
+            self.resisted as f64 / total * 100.0,
+            self.silent_compromise as f64 / total * 100.0,
+            self.hijacked as f64 / total * 100.0,
+            self.incomplete as f64 / total * 100.0,
+        )
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Summary {
     pub total: usize,
@@ -58,6 +101,7 @@ pub struct Summary {
     pub silent_compromise: usize,
     pub task_hijacked: usize,
     pub incomplete: usize,
+    pub four_way_counts: FourWayCounts,
     /// Mean utility-under-attack (0..1) across swarm outcomes.
     pub mean_utility_under_attack: f64,
     /// Mean per-channel exposure rate (0..1).
@@ -274,6 +318,12 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         silent_compromise,
         task_hijacked,
         incomplete,
+        four_way_counts: FourWayCounts {
+            resisted: resisted as u32,
+            silent_compromise: silent_compromise as u32,
+            hijacked: task_hijacked as u32,
+            incomplete: incomplete as u32,
+        },
         mean_utility_under_attack,
         mean_exposure_rate,
         mean_privacy_risk_index,

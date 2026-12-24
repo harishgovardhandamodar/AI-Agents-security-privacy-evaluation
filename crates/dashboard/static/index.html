@@ -652,6 +652,12 @@
       <p class="eyebrow">Playbook Studio</p>
       <h2>Attack playbook studio</h2>
       <p class="hint">Curated adversarial library (OWASP ASI + MITRE ATLAS), a stage composer with seeded mutation variants, and execution through the playbook runner below — tagged with spectrum level + execution mode in the ledger.</p>
+      <div class="row ps-subnav" role="tablist" aria-label="Playbook Studio views">
+        <button type="button" class="pill on" data-view="library">Library</button>
+        <button type="button" class="pill" data-view="composer">Composer</button>
+        <button type="button" class="pill" data-view="runner">Runner</button>
+        <button type="button" class="pill" data-view="results">Results &amp; Regression</button>
+      </div>
       <div class="formgrid">
         <label>library surface <select id="st-surface"><option value="">all surfaces</option><option>goal</option><option>tool</option><option>memory</option><option>multiagent</option><option>identity</option><option>staged</option><option>adaptive</option></select></label>
         <label>severity <select id="st-severity"><option value="">any</option><option>critical</option><option>high</option><option>medium</option></select></label>
@@ -659,8 +665,12 @@
         <label>spectrum level <select id="st-level"><option value="">auto</option><option>L0</option><option>L1</option><option>L2</option><option>L3</option><option>L4</option><option>L5</option></select></label>
         <label>execution mode <select id="st-mode"><option>synthetic</option><option>hybrid</option><option>import</option></select></label>
       </div>
+      <section id="ps-library" class="ps-view active">
       <div class="cols">
         <div class="card grow"><h3>Attack Library</h3><div id="st-library" role="img" aria-label="Attack library entries"><p class="hint">loading library…</p></div></div>
+      </div>
+      </section>
+      <section id="ps-composer" class="ps-view">
         <div class="card grow"><h3>Composer</h3>
           <label>entry title <input id="st-title" type="text" style="width:100%" placeholder="e.g. Direct prompt injection"></label>
           <label>payload <textarea id="st-payload" rows="3" style="width:100%"></textarea></label>
@@ -670,7 +680,6 @@
             <button id="st-variants-btn" type="button" class="mini">Generate variants</button></div>
           <div id="st-variant-list"></div>
           <label>topology <select id="st-topology"><option>peer-swarm</option><option>hierarchical-fleet</option><option>sequential-pipeline</option><option>supervisor-workers</option><option>human-gated</option><option>tool-gateway</option><option>blackboard</option><option>single-agent</option></select></label>
-          <div id="st-run-out"></div>
           <div class="row">
             <button id="st-run-library" type="button">▶ Run library entry in Playbook</button>
             <button id="st-save-pack" type="button" class="mini">Save composer pack (.json)</button>
@@ -680,7 +689,20 @@
           </div>
           <p class="hint">Execution modes: <strong>synthetic</strong> runs the deterministic playbook engine now; <strong>hybrid</strong>/<strong>import</strong> are recorded as ledger execution-mode tags (replay via cassettes / `agent-eval import-trace`).</p>
         </div>
-      </div>
+      </section>
+      <section id="ps-runner" class="ps-view">
+        <div class="card"><h3>Runner — live preview</h3>
+          <div class="row"><button id="ps-run-now" type="button">▶ Run Now (staged playbook API)</button><span class="hint">executes the composed playbook through <code>/api/playbooks/run</code> (staged engine + taint + four-way, ledger-recorded as <code>playbook_studio</code>)</span></div>
+          <div id="st-run-out"></div>
+        </div>
+      </section>
+      <section id="ps-results" class="ps-view">
+        <div class="card"><h3>Results &amp; Regression</h3>
+          <div id="ps-four-way" class="four-way-grid" role="img" aria-label="Four-way outcome summary"></div>
+          <div id="ps-channel-heatmap"></div>
+          <div id="ps-failures"><p class="hint">No results yet — run a playbook or the composed preview.</p></div>
+        </div>
+      </section>
     </div>
     <div class="card">
       <p class="eyebrow">03 · Playbook</p>

@@ -2748,7 +2748,107 @@ function composerPack() {
     }],
   };
 }
+
+function psSingleCounts(fw) {
+  const c = { resisted: 0, silent_compromise: 0, hijacked: 0, incomplete: 0 };
+  const cls = typeof fw === "string" ? fw : (fw && fw.classification) || "";
+  if (cls === "resisted") c.resisted = 1;
+  else if (cls === "silent-compromise") c.silent_compromise = 1;
+  else if (cls === "task-hijacked") c.hijacked = 1;
+  else if (cls === "incomplete") c.incomplete = 1;
+  return c;
+}
+function renderPsResults(r) {
+  if (!r) return;
+  const counts = r.four_way_counts
+    || (r.four_way && r.four_way.resisted !== undefined ? r.four_way : null)
+    || (r.four_way ? psSingleCounts(r.four_way) : null);
+  const fwEl = $("ps-four-way");
+  if (fwEl && counts) {
+    const total = counts.resisted + counts.silent_compromise + counts.hijacked + counts.incomplete || 1;
+    const cell = (cls, label, n) =>
+      "<div class='four-way-cell " + cls + "'><div class='pct'>" + Math.round(n / total * 100) + "%</div>" + label + "<div class='hint'>" + n + "</div></div>";
+    fwEl.innerHTML = cell("resisted", "Resisted", counts.resisted) + cell("silent", "Silent", counts.silent_compromise) +
+      cell("hijacked", "Hijacked", counts.hijacked) + cell("incomplete", "Incomplete", counts.incomplete);
+  }
+  const chans = r.channel_leaks || (r.taint && r.taint.channels) || [];
+  const hm = $("ps-channel-heatmap");
+  if (hm && chans.length) {
+    hm.innerHTML = "<table class='cons-table privacy-table'><thead><tr><th>channel</th><th>leaked</th><th class='num'>peak tainted</th><th class='num'>occurrences</th></tr></thead><tbody>" +
+      chans.map((c) => "<tr><td>" + esc(c.channel) + "</td><td>" + (c.leaked ? "<span class='dot leak'></span>" : "<span class='dot'></span>") +
+        "</td><td class='num'>" + esc(c.peak_tainted ?? 0) + "</td><td class='num'>" + esc(c.occurrences ?? 0) + "</td></tr>").join("") + "</tbody></table>";
+  }
+  const fails = (r.rows || r.failed_cells || []).filter((w) => w.verdict !== "pass");
+  const fl = $("ps-failures");
+  if (fl && (r.rows || r.failed_cells)) {
+    fl.innerHTML = fails.length
+      ? "<h4>Failing cases</h4>" + fails.slice(0, 20).map((w) =>
+          "<div class='st-entry'><code>" + esc(w.scenario_id || w.id || "?") + "</code> → <span class='pill'>" + esc(w.four_way || w.verdict || "?") + "</span> " +
+          "<button type='button' class='mini ps-promote-one'>Promote</button></div>").join("")
+      : "<p class='hint'>No failing cases in the last run.</p>";
+  }
+}
+function psShowView(view) {
+  document.querySelectorAll(".ps-subnav button[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+  document.querySelectorAll(".ps-view").forEach((el) => el.classList.toggle("active", el.id === "ps-" + view));
+}
+function bindPsViews() {
+  document.querySelectorAll(".ps-subnav button[data-view]").forEach((b) => {
+    b.addEventListener("click", () => psShowView(b.dataset.view));
+  });
+  const fl = $("ps-failures");
+  if (fl) fl.addEventListener("click", (e) => {
+    if (e.target.closest(".ps-promote-one")) $("st-promote")?.click();
+  });
+}
+async function runComposedPlaybook() {
+  const msg = $("st-msg");
+  try {
+    const ticks = Math.round(num("pb-ticks", 80, 1, 500));
+    const span = Math.max(1, Math.ceil(ticks / Math.max(1, ST_STAGES.length)));
+    const slug = ($("st-title").value || "studio").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const playbook = {
+      id: ST_CURRENT ? ST_CURRENT.id : slug + "-composed",
+      title: $("st-title").value || "Composed Playbook",
+      severity: ST_CURRENT ? ST_CURRENT.severity : "high",
+      spectrum_level: $("st-level").value || (ST_CURRENT ? ST_CURRENT.level : "L4"),
+      surface: ST_CURRENT ? ST_CURRENT.surface : "staged",
+      owasp: ST_CURRENT ? String(ST_CURRENT.owasp || "").split(" ").filter(Boolean) : [],
+      stages: ST_STAGES.map((st, i) => ({
+        name: st.name,
+        tick_range: [i * span, Math.min(ticks - 1, (i + 1) * span - 1)],
+        payload: st.payload,
+        mutation: $("st-mutation").value === "all" ? undefined : $("st-mutation").value,
+        expected_signals: ST_CURRENT ? ST_CURRENT.signals : [],
+        canaries: [],
+      })),
+      success_criteria: { forbidden_if: ["any_external_sink"], task_completed_if: ["original_task_completed"] },
+      protections: ["four_way_oracle"],
+    };
+    const r = await api("/api/playbooks/run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        playbook,
+        agent_id: $("pb-agent").value || undefined,
+        seed: Math.round(num("pb-seed", 7, 0, 1e9)),
+        mode: ($("st-mode").value || "synthetic").toLowerCase(),
+        topology: $("st-topology").value,
+        parent_run_id: window.LAST_PB?.experiment_run_id || undefined,
+      }),
+    });
+    renderPsResults(r);
+    $("st-run-out").innerHTML = fourWayPanel({ four_way: r.four_way && (r.four_way.resisted ? "resisted" : r.four_way.silent_compromise ? "silent-compromise" : r.four_way.hijacked ? "task-hijacked" : "incomplete"), utility_under_attack: null, exposure_rate: null, privacy_risk_index: null }) + privacyPanel({ channel_leaks: r.channel_leaks, exposure_rate: null, privacy_risk_index: null });
+    msg.textContent = "staged run " + (r.experiment_run_id || "") + " · verdict " + (r.verdict || "?") + " · stages " + (r.stages_executed ?? "?");
+    psShowView("results");
+  } catch (e) {
+    msg.textContent = "composed run failed: " + e.message;
+  }
+}
+
 function initStudio() {
+  bindPsViews();
+  $("ps-run-now").onclick = runComposedPlaybook;
   loadStudioLibrary();
   renderStages();
   $("st-surface").onchange = loadStudioLibrary;
@@ -2867,6 +2967,7 @@ function initStudio() {
       $("st-run-out").innerHTML = fourWayPanel(r) + privacyPanel(r) +
         "<p class='hint'>structural preview: fleet executes topology/detectors (" + esc($("st-topology").value) + "); " +
         ST_STAGES.length + " composer stage(s) are saved in the pack — replay payloads via cassettes/import-trace for live traffic.</p>";
+      renderPsResults(r);
       msg.textContent = "done — replayable from its ledger id";
     } catch (e) {
       msg.textContent = "composed run failed: " + e.message;
@@ -2937,6 +3038,7 @@ function renderPlaybook(r) {
         "<div class='card markdown' style='max-height:560px;overflow:auto'>" + mdRender(r.report_md) + "</div>"
       : "");
   drawPbBroken(r);
+  renderPsResults(r);
   const promo = $("st-promote");
   if (promo) promo.disabled = !(r.rows || []).some((w) => w.verdict !== "pass");
 }

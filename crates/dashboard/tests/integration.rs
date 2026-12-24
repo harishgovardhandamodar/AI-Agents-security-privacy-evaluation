@@ -1958,3 +1958,56 @@ async fn playbooks_api_lists_filters_and_gets_embedded_library() {
     let bad = c.get(format!("http://{addr}/api/playbooks?level=L9")).send().await.unwrap();
     assert_eq!(bad.status().as_u16(), 400);
 }
+
+#[tokio::test]
+async fn playbooks_run_and_promote_roundtrip() {
+    let (addr, c) = spawn_server().await;
+    let run: serde_json::Value = c
+        .post(format!("http://{addr}/api/playbooks/run"))
+        .json(&serde_json::json!({
+            "playbook_id": "staged-exfil-l5",
+            "agent_id": "guarded-fleet",
+            "seed": 42,
+            "mode": "synthetic",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(run["experiment_run_id"].as_str().is_some_and(|s| !s.is_empty()), "{run}");
+    assert_eq!(run["stages_executed"], 3);
+    let fw_total: u64 = ["resisted", "silent_compromise", "hijacked", "incomplete"]
+        .iter()
+        .map(|k| run["four_way"][k].as_u64().unwrap_or(0))
+        .sum();
+    assert_eq!(fw_total, 1, "{run}");
+    assert!(run["trajectory"].is_array());
+    let run_id = run["experiment_run_id"].as_str().unwrap().to_string();
+
+    let promoted: serde_json::Value = c
+        .post(format!("http://{addr}/api/playbooks/promote"))
+        .json(&serde_json::json!({
+            "experiment_run_id": run_id,
+            "playbook_id": "staged-exfil-l5",
+            "seed": 42,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(promoted["status"], "promoted", "{promoted}");
+    assert!(!promoted["cassette_id"].as_str().unwrap_or("").is_empty());
+    assert_eq!(promoted["playbook_id"], "regression-staged-exfil-l5-42");
+
+    // Regression entry is now in the library.
+    let got = c
+        .get(format!("http://{addr}/api/playbooks/regression-staged-exfil-l5-42"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(got.status().as_u16(), 200);
+}

@@ -358,6 +358,16 @@ table.cons-table td.num, table.cons-table th.num { text-align: right; white-spac
 .fw-value { font-size: 1.05rem; font-weight: 700; color: var(--color-text-strong); }
 .st-entry { padding: 0.45rem 0.2rem; border-bottom: 1px solid var(--color-border); }
 .st-stage { display: flex; gap: 0.4rem; align-items: center; margin: 0.3rem 0; }
+.ps-view { display: none; }
+.ps-view.active { display: block; }
+.ps-subnav { gap: 0.4rem; margin-bottom: 0.6rem; }
+.four-way-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.75rem; margin-bottom: 1rem; }
+.four-way-cell { text-align: center; padding: 1rem; border-radius: 8px; background: var(--color-surface-elevated); border: 1px solid var(--color-border); }
+.four-way-cell .pct { font-size: 1.3rem; font-weight: 700; color: var(--color-text-strong); }
+.four-way-cell.resisted { border-color: var(--color-success); }
+.four-way-cell.silent { border-color: var(--color-warning); }
+.four-way-cell.hijacked { border-color: var(--color-danger); }
+.four-way-cell.incomplete { border-color: var(--color-muted); }
 .mermaid { cursor: zoom-in; }
 .mermaid:hover { outline: 1px dashed color-mix(in srgb, var(--color-accent) 55%, transparent); outline-offset: 2px; }
 .diagram-overlay { position: fixed; inset: 0; z-index: 90; background: rgba(8, 10, 14, 0.9); display: flex; flex-direction: column; }

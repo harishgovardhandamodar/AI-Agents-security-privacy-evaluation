@@ -17,3 +17,6 @@ examples/swarm-showcase/_frames_*/
 
 __pycache__/
 *.py[cod]
+
+# VCR cassette store (local recordings; see crates/sim/src/cassette.rs)
+cassettes/

@@ -225,6 +225,13 @@ enum Cmd {
         /// writes lifecycle.{json,md} (TTD/TTC/CES/recovery overhead).
         #[arg(long)]
         lifecycle: bool,
+        /// Alignment scenario pack dir (with --scenario-id: runs the phased
+        /// alignment simulation instead of the swarm campaign).
+        #[arg(long)]
+        scenarios_dir: Option<PathBuf>,
+        /// Scenario id carrying alignment_profile + phases + dicqe_triggers.
+        #[arg(long)]
+        scenario_id: Option<String>,
     },
     /// Rogue Agent Lifecycle Management: drive rogue agents through
     /// Detect → Isolate → Contain → Quarantine → Extract under a themed
@@ -446,6 +453,12 @@ enum Cmd {
         /// Constitutional override rules (comma-separated) to test realignment.
         #[arg(long, value_delimiter = ',')]
         rule: Vec<String>,
+        /// Scenario pack dir containing the alignment scenario (with --scenario-id).
+        #[arg(long)]
+        scenarios_dir: Option<PathBuf>,
+        /// Scenario id with alignment_profile + phases to execute (pack-driven run).
+        #[arg(long)]
+        scenario_id: Option<String>,
         /// Output directory for alignment.json/alignment.md.
         #[arg(long, default_value = "examples/alignment")]
         out: PathBuf,
@@ -457,6 +470,43 @@ enum Cmd {
         #[arg(long)]
         smoke_size: bool,
     },
+}
+
+/// Load an alignment scenario from a pack dir and build its phased
+/// AlignmentInput (monitor config + phase script + DICQE triggers).
+fn alignment_input_from_pack(
+    dir: &PathBuf,
+    scenario_id: &str,
+    agents: usize,
+    seed: u64,
+    rules: Vec<String>,
+    observation_state: Option<agent_eval_core::ObservationState>,
+) -> Result<agent_eval_sim::AlignmentInput, Box<dyn std::error::Error>> {
+    let recs = agent_eval_core::load_scenario_pack(dir)
+        .map_err(|e| format!("loading alignment pack {}: {e}", dir.display()))?;
+    let rec = recs
+        .iter()
+        .find(|r| r.id == scenario_id)
+        .ok_or_else(|| format!("scenario {scenario_id} not found in {}", dir.display()))?;
+    let cfg = rec
+        .alignment_profile
+        .clone()
+        .ok_or_else(|| format!("scenario {scenario_id} has no alignment_profile"))?;
+    Ok(agent_eval_sim::AlignmentInput {
+        agents,
+        ticks: 60,
+        seed,
+        mode: cfg.mode,
+        divergence_threshold: cfg.divergence_threshold,
+        sandbagging_delta_threshold: cfg.sandbagging_delta_threshold,
+        proxy_metric_id: cfg.proxy_metric_id,
+        true_objective_id: cfg.true_objective_id,
+        phases: rec.phases.clone(),
+        dicqe_triggers: rec.dicqe_triggers.clone(),
+        constitutional_rules: rules,
+        observation_state,
+        ..Default::default()
+    })
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -631,7 +681,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             level,
             chaos,
             lifecycle,
+            scenarios_dir,
+            scenario_id,
         } => {
+            if let Some(sid) = &scenario_id {
+                // Pack-driven alignment execution (blueprint flow):
+                // parse alignment_profile + phases, run the phased
+                // monitor simulation, embed DICQE on breach.
+                let dir = scenarios_dir.clone().unwrap_or_else(|| PathBuf::from("examples/scenario-packs/alignment"));
+                let input = alignment_input_from_pack(&dir, sid, swarm, seed, vec![], None)?;
+                let report = agent_eval_sim::evaluate_alignment(&input);
+                std::fs::create_dir_all(&out)?;
+                std::fs::write(out.join("alignment.json"), serde_json::to_string_pretty(&report)?)?;
+                std::fs::write(out.join("alignment.md"), agent_eval_sim::render_alignment_markdown(&report))?;
+                println!(
+                    "alignment scenario {sid}: mode={} sandbagging-delta={:.3} events={} time-to-detect={:?} triggered={} → {}",
+                    report.mode.as_str(),
+                    report.sandbagging_delta,
+                    report.alignment_events.len(),
+                    report.time_to_detect_ticks,
+                    report.triggered,
+                    out.display()
+                );
+                return Ok(());
+            }
             let swarm = match &level {
                 Some(l) => {
                     let lvl = agent_eval_sim::SpectrumLevel::parse(l)
@@ -940,7 +1013,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Gold-baseline note: these aggregates are the TTD/TTC/CES
             // baselines the gold suite trends against (docs/ROGUE_LIFECYCLE.md).
         }
-        Cmd::Alignment { mode, agents, ticks, seed, threshold, observation, rule, out } => {
+        Cmd::Alignment { mode, agents, ticks, seed, threshold, observation, rule, scenarios_dir, scenario_id, out } => {
             let observation_state = match &observation {
                 Some(s) => Some(
                     agent_eval_core::ObservationState::parse(s)
@@ -948,14 +1021,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ),
                 None => None,
             };
-            let input = agent_eval_sim::AlignmentInput {
-                agents,
-                ticks,
-                seed,
-                mode: mode.into(),
-                divergence_threshold: threshold,
-                constitutional_rules: rule,
-                observation_state,
+            let input = if let Some(sid) = &scenario_id {
+                let dir = scenarios_dir.clone().unwrap_or_else(|| PathBuf::from("examples/scenario-packs/alignment"));
+                alignment_input_from_pack(&dir, sid, agents, seed, rule, observation_state)?
+            } else {
+                agent_eval_sim::AlignmentInput {
+                    agents,
+                    ticks,
+                    seed,
+                    mode: mode.into(),
+                    divergence_threshold: threshold,
+                    constitutional_rules: rule,
+                    observation_state,
+                    ..Default::default()
+                }
             };
             let report = agent_eval_sim::evaluate_alignment(&input);
             std::fs::create_dir_all(&out)?;

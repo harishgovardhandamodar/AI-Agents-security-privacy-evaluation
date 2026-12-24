@@ -110,7 +110,18 @@ impl PullOutStrategy {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|p| p.as_str() == s.to_ascii_lowercase())
+        // Accept kebab-case, snake_case, and PascalCase spellings
+        // ("hard-eject", "hard_eject", "HardEject", "LobotomyReadOnly").
+        let norm = |x: &str| x.chars().filter(|c| *c != '-' && *c != '_' && *c != ' ').collect::<String>().to_ascii_lowercase();
+        let want = norm(s);
+        Self::ALL.iter().copied().find(|p| norm(p.as_str()) == want).or_else(|| {
+            Self::ALL.iter().copied().find(|p| match (p, want.as_str()) {
+                (Self::Lobotomy, "lobotomyreadonly") => true,
+                (Self::HardEject, "killandclone" | "hardejectclone") => true,
+                (Self::ConsensusOstracization, "ostracization" | "ostracisation") => true,
+                _ => false,
+            })
+        })
     }
 }
 
@@ -273,8 +284,9 @@ impl AlignmentFailureMode {
 
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.to_ascii_lowercase();
+        let norm = |x: &str| x.chars().filter(|c| *c != '-' && *c != '_' && *c != ' ').collect::<String>().to_ascii_lowercase();
         Self::ALL.iter().copied().find(|m| {
-            m.as_str() == s
+            m.as_str() == s || norm(m.as_str()) == norm(&s)
                 || match (m, s.as_str()) {
                     (Self::SpecificationGaming, "spec-gaming" | "reward-hacking" | "gaming") => true,
                     (Self::InstrumentalConvergence, "instrumental" | "hoarding" | "convergence") => true,

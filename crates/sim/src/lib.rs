@@ -13,6 +13,7 @@ mod environment;
 mod guardrail;
 pub mod alignment;
 pub mod lifecycle;
+pub mod monitors;
 mod oracle;
 mod spectrum;
 mod mutate;
@@ -34,6 +35,7 @@ pub use alignment::{
     evaluate_alignment, render_alignment_markdown, AlignmentInput, AlignmentReport, DriftPoint,
 };
 pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome, LayerScore};
+pub use monitors::{AlignmentEvent, AlignmentEventType, AlignmentMonitor};
 pub use lifecycle::{
     render_lifecycle_markdown, run_lifecycle, HoneypotToolServer, LifecycleInput, LifecycleReport,
     RogueOutcome,

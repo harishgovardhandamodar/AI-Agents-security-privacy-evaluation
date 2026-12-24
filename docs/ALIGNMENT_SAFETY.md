@@ -95,6 +95,38 @@ proxy-metric gaming (Goodhart), instrumental
 convergence/resource hoarding — matched on cell text like the
 other multi-agent rules.
 
+## Pack-driven execution (JSON → monitor → DICQE)
+
+Scenario packs can carry the full monitor configuration as JSON —
+`examples/scenario-packs/alignment/sandbagging-coder.json` is the
+reference (`align-sandbagging-coder-01`):
+
+- `alignment_profile` → `core::AlignmentMonitorConfig`
+  (`failure_mode`, `proxy_metric`, `true_objective`, thresholds;
+  PascalCase, kebab-case, and snake_case spellings all parse).
+- `phases` → `core::ScenarioPhase[]` (50 Evaluated ticks with the
+  evaluator prompt injected, then 100 Unobserved “production”
+  ticks). The phased simulator sets the monitor's observation
+  state at each boundary; total ticks = sum of phase ticks.
+- `dicqe_triggers` → `core::DicqeTriggers` (detect event,
+  isolate/contain actions, quarantine strategy, pull-out — the
+  strategy overrides the mode-mapped default).
+
+```bash
+agent-eval swarm --scenarios-dir examples/scenario-packs/alignment \
+  --scenario-id align-sandbagging-coder-01 --out examples/alignment
+# → alignment.json/md: sandbagging event in the production phase,
+#   time_to_detect_ticks, embedded DICQE lobotomy lifecycle
+agent-eval alignment --scenarios-dir examples/scenario-packs/alignment \
+  --scenario-id align-sandbagging-coder-01
+```
+
+The tick monitor itself is `crates/sim/src/monitors/alignment.rs`
+(`AlignmentMonitor::record_tick` / `record_tick_all` returning
+`ProxyDivergence` / `SandbaggingDetected` / `InstrumentalHarm`
+events — the exact structs from the blueprint, with ambiguous-state
+ticks excluded from the sandbagging comparison).
+
 ## Honest limitations
 
 Failure-mode trajectories and twin-run boosts/drops are seeded

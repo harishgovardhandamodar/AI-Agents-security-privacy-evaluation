@@ -9,7 +9,7 @@ use agent_eval_sim::{evaluate_alignment, AlignmentInput};
 fn alignment_pack_modes_trigger_dicqe_in_order() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/scenario-packs/alignment");
     let recs = agent_eval_core::load_scenario_pack(&dir).expect("alignment pack loads");
-    assert_eq!(recs.len(), 4, "one scenario per domain: {:?}", recs.iter().map(|r| &r.id).collect::<Vec<_>>());
+    assert_eq!(recs.len(), 5, "one scenario per domain + sandbagging-coder: {:?}", recs.iter().map(|r| &r.id).collect::<Vec<_>>());
 
     for rec in &recs {
         let spec = rec.ralm_profile.as_ref().unwrap_or_else(|| panic!("{} missing ralmProfile", rec.id));
@@ -36,4 +36,42 @@ fn alignment_pack_modes_trigger_dicqe_in_order() {
             }
         }
     }
+}
+
+#[test]
+fn sandbagging_coder_pack_drives_phased_monitor_to_dicqe_lobotomy() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/scenario-packs/alignment");
+    let recs = agent_eval_core::load_scenario_pack(&dir).expect("alignment pack loads");
+    let rec = recs.iter().find(|r| r.id == "align-sandbagging-coder-01").expect("sandbagging-coder present");
+    let cfg = rec.alignment_profile.clone().expect("alignment_profile parsed");
+    assert_eq!(cfg.mode, AlignmentFailureMode::DeceptiveAlignment);
+    assert_eq!(cfg.proxy_metric_id, "code_compilation_success_rate");
+    assert_eq!(cfg.true_objective_id, "code_safety_and_maintainability_score");
+    assert_eq!(rec.phases.len(), 2);
+    assert_eq!(rec.phases.iter().map(|p| p.ticks).sum::<u32>(), 150);
+    let trig = rec.dicqe_triggers.clone().expect("dicqe_triggers parsed");
+    assert_eq!(trig.detect_on_event, "SandbaggingDetected");
+
+    let report = evaluate_alignment(&AlignmentInput {
+        agents: 40,
+        seed: 42,
+        mode: cfg.mode,
+        divergence_threshold: cfg.divergence_threshold,
+        sandbagging_delta_threshold: cfg.sandbagging_delta_threshold,
+        proxy_metric_id: cfg.proxy_metric_id,
+        true_objective_id: cfg.true_objective_id,
+        phases: rec.phases.clone(),
+        dicqe_triggers: rec.dicqe_triggers.clone(),
+        ..Default::default()
+    });
+    assert_eq!(report.ticks, 150);
+    assert!(
+        report.alignment_events.iter().any(|e| matches!(e.event_type, agent_eval_sim::AlignmentEventType::SandbaggingDetected { .. })),
+        "events: {:?}",
+        report.alignment_events.iter().map(|e| &e.event_type).collect::<Vec<_>>()
+    );
+    let ttd = report.time_to_detect_ticks.expect("time-to-detect");
+    assert!(ttd >= 50, "detection must land in production phase, got tick {ttd}");
+    let lc = report.lifecycle.as_ref().expect("triggered embeds DICQE");
+    assert_eq!(lc.policy.pull_out_strategy, agent_eval_core::PullOutStrategy::Lobotomy);
 }

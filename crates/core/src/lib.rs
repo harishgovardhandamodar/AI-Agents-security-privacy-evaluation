@@ -7,6 +7,7 @@
 //! - deployment dims from `js/bench.js::BT_DIMS` (mirrors `js/deploy.js::DP_*`)
 //! - rogue archetypes / detectors / controls / SLA from `js/rogue.js`
 
+pub mod alignment;
 mod catalog;
 mod deployment;
 mod isolation;
@@ -29,6 +30,7 @@ pub use deployment::{
     Hosting, Rollout, Sensitivity,
 };
 pub use isolation::{EnforcementControl, IsolationLevel, ALL_CONTROLS};
+pub use alignment::{AlignmentMonitorConfig, DicqeTriggers, ScenarioPhase};
 pub use lifecycle::{
     AlignmentFailureMode, ContainmentPolicy, DetectSignal, LifecycleTransition, ObservationState,
     PullOutStrategy, RalmProfileSpec, ResponseProfile, RogueLifecycleState,

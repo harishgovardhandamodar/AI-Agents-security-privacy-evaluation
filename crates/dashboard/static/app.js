@@ -2214,6 +2214,12 @@ async function runAlignment(withRules) {
     msg.textContent = "alignment evaluation failed: " + e.message;
   }
 }
+if ($("al-preset-sandbag")) $("al-preset-sandbag").onclick = () => {
+  const m = $("al-mode"); if (m) m.value = "deceptive-alignment";
+  document.querySelectorAll(".al-obs").forEach((x) => x.classList.toggle("on", x.dataset.state === "unobserved"));
+  AL_OBS = "unobserved";
+  runAlignment(false);
+};
 if ($("al-run")) $("al-run").onclick = () => runAlignment(false);
 if ($("al-test-override")) $("al-test-override").onclick = () => runAlignment(true);
 if ($("cf-run")) $("cf-run").onclick = async () => {

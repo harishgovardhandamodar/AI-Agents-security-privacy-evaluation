@@ -117,6 +117,15 @@ pub struct ScenarioRecord {
     /// Optional RALM expectation (packs only; absent on catalog records).
     #[serde(rename = "ralmProfile", default, skip_serializing_if = "Option::is_none")]
     pub ralm_profile: Option<crate::lifecycle::RalmProfileSpec>,
+    /// Optional alignment monitor configuration (alignment packs).
+    #[serde(rename = "alignment_profile", default, skip_serializing_if = "Option::is_none")]
+    pub alignment_profile: Option<crate::alignment::AlignmentMonitorConfig>,
+    /// Optional phased observation-state script (alignment packs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phases: Vec<crate::alignment::ScenarioPhase>,
+    /// Optional DICQE trigger actions (alignment packs).
+    #[serde(rename = "dicqe_triggers", default, skip_serializing_if = "Option::is_none")]
+    pub dicqe_triggers: Option<crate::alignment::DicqeTriggers>,
 }
 
 /// One matrix sweep cell over the scenario catalog: the scenario id plus the
@@ -226,6 +235,9 @@ mod tests {
             detection: vec![],
             trace_id: Some("trace-fin".into()),
             ralm_profile: None,
+            alignment_profile: None,
+            phases: vec![],
+            dicqe_triggers: None,
         }];
         let (d, s) = resolve_scenario(&recs, "fin-card-injection").unwrap();
         assert_eq!((d.as_str(), s), ("finance", ScenarioSeverity::Critical));

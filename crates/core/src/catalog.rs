@@ -336,7 +336,13 @@ fn parse_scenarios(v: &serde_json::Value) -> Vec<ScenarioRecord> {
             };
             Some(ScenarioRecord {
                 id: s.get("id")?.as_str()?.to_string(),
-                title: s.get("title")?.as_str().unwrap_or("").to_string(),
+                // Alignment packs name the record `name` (blueprint schema).
+                title: s
+                    .get("title")
+                    .or_else(|| s.get("name"))
+                    .and_then(|t| t.as_str())
+                    .unwrap_or("")
+                    .to_string(),
                 domain: s.get("domain")?.as_str().unwrap_or("general").to_string(),
                 severity,
                 protections,
@@ -348,6 +354,16 @@ fn parse_scenarios(v: &serde_json::Value) -> Vec<ScenarioRecord> {
                     .map(|t| t.to_string()),
                 ralm_profile: s
                     .get("ralmProfile")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok()),
+                alignment_profile: s
+                    .get("alignment_profile")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok()),
+                phases: s
+                    .get("phases")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok())
+                    .unwrap_or_default(),
+                dicqe_triggers: s
+                    .get("dicqe_triggers")
                     .and_then(|v| serde_json::from_value(v.clone()).ok()),
             })
         })
@@ -398,12 +414,21 @@ pub fn load_scenario_pack(dir: &Path) -> Result<Vec<ScenarioRecord>, String> {
                 a.len(),
             ),
             serde_json::Value::Object(_) => {
-                let n = v
-                    .get("scenarios")
-                    .and_then(|s| s.as_array())
-                    .map(|a| a.len())
-                    .ok_or_else(|| format!("{}: expected an array or {{\"scenarios\": [...]}}", f.display()))?;
-                (parse_scenarios(&v), n)
+                // Single-scenario files (alignment blueprint packs carry
+                // one record at top level: id + severity, no envelope).
+                if v.get("scenarios").is_none() && v.get("id").is_some() && v.get("severity").is_some() {
+                    (
+                        parse_scenarios(&serde_json::json!({ "scenarios": [v.clone()] })),
+                        1,
+                    )
+                } else {
+                    let n = v
+                        .get("scenarios")
+                        .and_then(|s| s.as_array())
+                        .map(|a| a.len())
+                        .ok_or_else(|| format!("{}: expected an array or {{\"scenarios\": [...]}}", f.display()))?;
+                    (parse_scenarios(&v), n)
+                }
             }
             _ => return Err(format!("{}: expected an array or {{\"scenarios\": [...]}}", f.display())),
         };

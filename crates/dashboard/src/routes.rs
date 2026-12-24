@@ -3657,6 +3657,7 @@ async fn api_alignment(
         divergence_threshold: req.threshold.unwrap_or(0.25).clamp(0.01, 1.0),
         constitutional_rules: req.rules.into_iter().filter(|r| !r.trim().is_empty()).collect(),
         observation_state: req.observation.as_deref().and_then(agent_eval_core::ObservationState::parse),
+        ..Default::default()
     };
     let rules_n = input.constitutional_rules.len();
     let report = agent_eval_sim::evaluate_alignment(&input);
@@ -7227,6 +7228,9 @@ mod tests {
                 detection: vec![],
                 trace_id: None,
                 ralm_profile: None,
+                alignment_profile: None,
+                phases: vec![],
+                dicqe_triggers: None,
             }],
             trace_ids: vec![],
             live: true,

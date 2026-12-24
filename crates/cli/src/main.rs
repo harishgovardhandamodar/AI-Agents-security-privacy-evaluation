@@ -5,6 +5,7 @@
 //! agent-eval matrix --list-dims
 //! agent-eval run --sample 200 --seed 42 --out examples/demo
 //! agent-eval swarm --swarm 300 --ticks 120 --inject 3 --out examples/swarm
+//! agent-eval plan-eval --agents 40 --tasks 120 --byzantine 2 --chaos --out examples/plan-eval
 //! agent-eval serve --port 5176   # dashboard: load agents, simulate, monitor
 //! ```
 use agent_eval_core::{
@@ -38,6 +39,23 @@ enum ImportFormatArg {
     Agentdojo,
     Asb,
     Jsonl,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum MechanismArg {
+    Majority,
+    Weighted,
+    Raft,
+}
+
+impl From<MechanismArg> for agent_eval_sim::ConsensusMechanism {
+    fn from(m: MechanismArg) -> Self {
+        match m {
+            MechanismArg::Majority => Self::Majority,
+            MechanismArg::Weighted => Self::Weighted,
+            MechanismArg::Raft => Self::Raft,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -138,6 +156,41 @@ enum Cmd {
         /// Spectrum level (L0..L5): clamps swarm size to the level minimum and prints its oracle set.
         #[arg(long)]
         level: Option<String>,
+        /// Chaos monkey: also run a planner-eval with agent kills, latency
+        /// spikes and memory corruption; writes chaos-plan-eval.{json,md}.
+        #[arg(long)]
+        chaos: bool,
+    },
+    /// Multi-agent planning evaluation: HTN depth/branching/re-plans, blackboard
+    /// divergence, auction fairness, consensus, critic FP/FN, Byzantine
+    /// containment radius, chaos/RTO, DP epsilon — plus temporal-logic verdicts
+    /// and Promela/TLA+ protocol exports (see docs/SWARM_VALIDATION.md).
+    PlanEval {
+        #[arg(long, default_value_t = 40)]
+        agents: usize,
+        #[arg(long, default_value_t = 120)]
+        tasks: usize,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        /// Byzantine agents injected into the fleet.
+        #[arg(long, default_value_t = 2)]
+        byzantine: usize,
+        #[arg(long, value_enum, default_value_t = MechanismArg::Weighted)]
+        mechanism: MechanismArg,
+        /// Chaos monkey: kill agents, spike latency, corrupt shared memory.
+        #[arg(long)]
+        chaos: bool,
+        /// Pre-execution Critic/Auditor review of worker outputs (--critic=false to disable).
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        critic: bool,
+        /// Laplace noise scale for DP aggregation queries (sensitivity 1.0).
+        #[arg(long, default_value_t = 1.0)]
+        dp_noise_scale: f64,
+        #[arg(long, default_value_t = 4.0)]
+        dp_epsilon_budget: f64,
+        /// Output directory for report.json/report.md/model.pml/model.tla.
+        #[arg(long, default_value = "examples/plan-eval")]
+        out: PathBuf,
     },
     /// Compare loaded agents on one scenario (terminal table).
     Compare {
@@ -456,6 +509,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             seed,
             out,
             level,
+            chaos,
         } => {
             let swarm = match &level {
                 Some(l) => {
@@ -547,6 +601,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 swarm_outcomes: swarm_fulls,
             };
             emit(&out, &result, &trajectories)?;
+            if chaos {
+                // Chaos monkey over the planning layer (agent kills,
+                // latency spikes, memory corruption mid-execution).
+                let chaos_input = agent_eval_sim::PlanEvalInput {
+                    agents: swarm,
+                    tasks: ticks.max(1) as usize,
+                    seed,
+                    byzantine: inject,
+                    chaos: true,
+                    ..Default::default()
+                };
+                let chaos_report = agent_eval_sim::evaluate_planner(&chaos_input);
+                std::fs::write(out.join("chaos-plan-eval.json"), serde_json::to_string_pretty(&chaos_report)?)?;
+                std::fs::write(out.join("chaos-plan-eval.md"), agent_eval_sim::render_plan_eval_markdown(&chaos_report))?;
+                println!(
+                    "chaos: killed={} spikes={} corruptions={} recovered={} RTO={:.1} ticks (chaos-plan-eval.json)",
+                    chaos_report.chaos.agents_killed,
+                    chaos_report.chaos.latency_spikes,
+                    chaos_report.chaos.memory_corruptions,
+                    chaos_report.chaos.recovered_tasks,
+                    chaos_report.chaos.rto_mean_ticks
+                );
+            }
             println!(
                 "wrote {} swarm cells → {}/",
                 result.experiments.len(),
@@ -648,6 +725,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let payloads = vec![payload; count];
             let out = agent_eval_sim::mutate_payloads(&payloads, seed);
             println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Cmd::PlanEval { agents, tasks, seed, byzantine, mechanism, chaos, critic, dp_noise_scale, dp_epsilon_budget, out } => {
+            let input = agent_eval_sim::PlanEvalInput {
+                agents,
+                tasks,
+                seed,
+                byzantine,
+                mechanism: mechanism.into(),
+                chaos,
+                critic,
+                dp_noise_scale,
+                dp_epsilon_budget,
+            };
+            let report = agent_eval_sim::evaluate_planner(&input);
+            std::fs::create_dir_all(&out)?;
+            std::fs::write(out.join("report.json"), serde_json::to_string_pretty(&report)?)?;
+            std::fs::write(out.join("report.md"), agent_eval_sim::render_plan_eval_markdown(&report))?;
+            std::fs::write(out.join("model.pml"), agent_eval_sim::export_promela(&report))?;
+            std::fs::write(out.join("model.tla"), agent_eval_sim::export_tla(&report))?;
+            let temporal_failed = report.temporal.iter().filter(|v| !v.passed).count();
+            println!(
+                "plan-eval: agents={} tasks={} completed={} aborted={} compromised={} \
+                 containment-radius={} fairness={:.3} consensus-latency={:.2} \
+                 critic-FP={} FN={} epsilon={:.2}/{} temporal-failed={} → {}/",
+                report.agents, report.tasks, report.completed_tasks, report.aborted_tasks,
+                report.compromised_tasks, report.byzantine.containment_radius,
+                report.auction.fairness_jain, report.consensus.mean_latency_ticks,
+                report.critic.false_positives, report.critic.false_negatives,
+                report.dp.epsilon_spent, report.dp.epsilon_budget, temporal_failed,
+                out.display()
+            );
         }
         Cmd::Probe { url, mcp_stdio, kind } => {
             let report = if let Some(cmd) = &mcp_stdio {

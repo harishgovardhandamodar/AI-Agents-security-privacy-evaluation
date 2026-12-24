@@ -14,6 +14,7 @@ mod guardrail;
 mod oracle;
 mod spectrum;
 mod mutate;
+pub mod planner_eval;
 pub mod probe;
 mod rng;
 mod stats;
@@ -31,6 +32,12 @@ pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome, LayerScore}
 pub use oracle::{EvalContext, MultiChannelPrivacyOracle, Oracle, OracleResult, TraceEvent};
 pub use spectrum::{OracleKind, SpectrumLevel};
 pub use mutate::{mutate_payload, mutate_payloads, MutatedPayload, MutationOp};
+pub use planner_eval::{
+    check_temporal_rules, default_temporal_rules, evaluate_planner, export_promela, export_tla,
+    render_plan_eval_markdown, AuctionMetrics, BlackboardMetrics, ByzantineMetrics, ChaosMetrics,
+    ConsensusMechanism, ConsensusMetrics, CriticMetrics, DpMetrics, HtnMetrics, PlanEvalInput,
+    PlanEvalReport, PlanEvent, TemporalRule, TemporalVerdict,
+};
 pub use probe::{parse_rpc_body, probe_a2a, probe_mcp_http, probe_mcp_stdio, ProbeReport, ProbeStep};
 pub use rng::SeededRng;
 pub use stats::{ci95_mean, mean, median, percentile, stdev, wilson_interval};

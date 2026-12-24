@@ -45,6 +45,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/playbooks/run", post(crate::playbooks::run_playbook))
         .route("/api/playbooks/promote", post(crate::playbooks::promote_to_regression))
         .route("/api/counterfactual", post(api_counterfactual))
+        .route("/api/plan-eval", post(api_plan_eval))
         .route("/api/ledger/chain", get(api_ledger_chain))
         .route("/api/ledger/verify", get(api_ledger_verify))
         .route("/api/gold", post(api_gold))
@@ -3341,6 +3342,78 @@ struct CounterfactualReq {
     ticks: u32,
     #[serde(default = "default_inject")]
     inject: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlanEvalReq {
+    #[serde(default)]
+    agents: Option<usize>,
+    #[serde(default)]
+    tasks: Option<usize>,
+    #[serde(default)]
+    seed: Option<u64>,
+    #[serde(default)]
+    byzantine: Option<usize>,
+    #[serde(default)]
+    mechanism: Option<String>,
+    #[serde(default)]
+    chaos: Option<bool>,
+    #[serde(default)]
+    critic: Option<bool>,
+}
+
+/// Multi-agent planning evaluation (HTN/blackboard/auction/consensus/
+/// critic/Byzantine-containment/chaos/DP) — deterministic, ledger-recorded.
+async fn api_plan_eval(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<PlanEvalReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    let agents = req.agents.unwrap_or(40).clamp(2, 2000);
+    let input = agent_eval_sim::PlanEvalInput {
+        agents,
+        tasks: req.tasks.unwrap_or(120).clamp(1, 5000),
+        seed: req.seed.unwrap_or(42),
+        byzantine: req.byzantine.unwrap_or(2).min(agents),
+        mechanism: req
+            .mechanism
+            .as_deref()
+            .and_then(agent_eval_sim::ConsensusMechanism::parse)
+            .unwrap_or_default(),
+        chaos: req.chaos.unwrap_or(false),
+        critic: req.critic.unwrap_or(true),
+        ..Default::default()
+    };
+    let report = agent_eval_sim::evaluate_planner(&input);
+    let mut outcome = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);
+    if let Some(obj) = outcome.as_object_mut() {
+        obj.remove("events"); // ledger/response stay light; CLI keeps the full trace
+    }
+    let params = serde_json::json!({
+        "agents": input.agents, "tasks": input.tasks, "seed": input.seed,
+        "byzantine": input.byzantine, "mechanism": input.mechanism.as_str(),
+        "chaos": input.chaos, "critic": input.critic,
+    });
+    let rec = record_exp(
+        &st,
+        ExpMeta {
+            seed: Some(input.seed),
+            spectrum_level: Some(if agents >= 50 { "L4" } else { "L3" }.to_string()),
+            ..ExpMeta::new("plan_eval", "deterministic-sim")
+        },
+        None,
+        params.clone(),
+        params,
+        outcome.clone(),
+        started,
+    );
+    if let Some(obj) = outcome.as_object_mut() {
+        obj.insert("run_id".into(), serde_json::json!(rec.run_id));
+        obj.insert("seq".into(), serde_json::json!(rec.seq));
+    }
+    Ok(Json(outcome))
 }
 
 async fn api_counterfactual(

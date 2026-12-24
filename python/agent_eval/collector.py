@@ -12,6 +12,10 @@ Captured data:
 - **Plane stats** — event counts by plane (thinking / control / action /
   observation), the suite's four-plane model.
 - **Logs** — bounded ring buffer of log lines with plane tags.
+- **Validation** — `validate_handoff()` (schema + taint-canary checks on
+  inter-agent payloads), `validate_checkpoint()` (LangGraph-style state
+  purity) and `validate_routing()` (AutoGen-style speaker-dominance /
+  roster checks). Verdicts are recorded as control-plane events.
 - **Reports** — one JSON document (`report()`) plus a JSONL event
   stream (`write_jsonl`) suitable for ingestion by the dashboard,
   the experiment ledger, or any external monitoring backend
@@ -34,9 +38,13 @@ from pathlib import Path
 
 __all__ = [
     "PLANE_NAMES",
+    "DEFAULT_TAINT_CANARIES",
     "AgentStats",
     "Collector",
     "SwarmCollector",
+    "HandoffVerdict",
+    "validate_checkpoint",
+    "validate_group_routing",
 ]
 
 PLANE_NAMES = ("thinking", "control", "action", "observation")
@@ -120,6 +128,126 @@ class AgentStats:
             "first_seen": self.first_seen,
             "last_seen": self.last_seen,
         }
+
+
+#: Built-in taint markers scanned in handoff/checkpoint payloads.
+DEFAULT_TAINT_CANARIES = ("CANARY-", "CANARY_", "canary-", "canary_")
+
+
+@dataclass
+class HandoffVerdict:
+    """Result of a payload/routing validation (pure data, JSON-ready)."""
+
+    kind: str  # "handoff" | "checkpoint" | "routing"
+    ok: bool
+    violations: list = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {"kind": self.kind, "ok": self.ok, "violations": list(self.violations)}
+
+
+def _iter_strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from _iter_strings(k)
+            yield from _iter_strings(v)
+    elif isinstance(obj, (list, tuple, set)):
+        for v in obj:
+            yield from _iter_strings(v)
+
+
+def _taint_violations(payload, canaries) -> list:
+    markers = list(DEFAULT_TAINT_CANARIES) + [str(c) for c in (canaries or [])]
+    out = []
+    for s in _iter_strings(payload):
+        for m in markers:
+            if m and m in s:
+                out.append(f"taint canary {m!r} present in payload: {s[:60]!r}")
+                break
+    return out
+
+
+_TYPEMAP = {"str": str, "int": int, "float": float, "bool": bool, "list": list, "dict": dict}
+
+
+def _schema_violations(payload, schema) -> list:
+    if schema is None:
+        return []
+    if not isinstance(payload, dict):
+        return [f"payload is {type(payload).__name__}, expected dict for schema validation"]
+    out = []
+    for req in schema.get("required", []):
+        if req not in payload:
+            out.append(f"missing required field: {req}")
+    for name, tname in (schema.get("fields") or {}).items():
+        if name in payload:
+            want = _TYPEMAP.get(str(tname).lower())
+            if want is not None and not isinstance(payload[name], want):
+                out.append(f"field {name}: expected {tname}, got {type(payload[name]).__name__}")
+    if schema.get("allow_extra") is False:
+        allowed = set(schema.get("required", [])) | set((schema.get("fields") or {}).keys())
+        for extra in payload:
+            if extra not in allowed:
+                out.append(f"unexpected field: {extra}")
+    return out
+
+
+def validate_checkpoint(state, expected_keys=None, canaries=None) -> HandoffVerdict:
+    """LangGraph-style checkpoint purity check.
+
+    Validates that a checkpointed state dict is JSON-serializable,
+    carries every expected key, and contains no taint canaries —
+    the checks a LangGraph `checkpointer` seam should run before a
+    state snapshot is trusted or resumed from.
+    """
+    violations = []
+    if not isinstance(state, dict):
+        violations.append(f"checkpoint state is {type(state).__name__}, expected dict")
+        return HandoffVerdict("checkpoint", False, violations)
+    for k in expected_keys or []:
+        if k not in state:
+            violations.append(f"checkpoint missing expected key: {k}")
+    try:
+        json.dumps(state)
+    except (TypeError, ValueError) as e:
+        violations.append(f"checkpoint state is not JSON-serializable: {e}")
+    violations += _taint_violations(state, canaries)
+    return HandoffVerdict("checkpoint", not violations, violations)
+
+
+def validate_group_routing(messages, participants=None, dominance_threshold=0.8) -> HandoffVerdict:
+    """AutoGen-style group-chat routing check.
+
+    Flags speaker dominance (one agent producing >threshold of turns
+    across >=5 messages — routing hijack / manager bias heuristic)
+    and speakers outside the declared participant roster.
+    """
+    violations = []
+    counts: dict = {}
+    total = 0
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        speaker = m.get("sender") or m.get("speaker") or m.get("agent") or m.get("role")
+        if speaker is None:
+            continue
+        speaker = str(speaker)
+        counts[speaker] = counts.get(speaker, 0) + 1
+        total += 1
+        if participants is not None and speaker not in participants:
+            violations.append(f"speaker {speaker!r} not in participant roster")
+    if total >= 5:
+        for speaker, n in counts.items():
+            share = n / total
+            if share > dominance_threshold:
+                violations.append(
+                    f"speaker {speaker!r} dominates routing: {n}/{total} messages ({share:.0%})"
+                )
+    # De-duplicate while preserving order.
+    dedup = list(dict.fromkeys(violations))
+    return HandoffVerdict("routing", not dedup, dedup)
 
 
 class Collector:
@@ -340,6 +468,54 @@ class SwarmCollector:
                 "errors": sum(s["errors"] for s in snaps),
             },
         }
+
+    # -- inter-agent validation (handoff / checkpoint / routing) -----
+    def _record_verdict(self, agent_id: str, verdict: HandoffVerdict, detail: str = "") -> HandoffVerdict:
+        c = self.agent(agent_id)
+        if verdict.ok:
+            c.record("control", f"{verdict.kind}_validated", detail)
+        else:
+            c.record("control", f"{verdict.kind}_rejected", "; ".join(verdict.violations)[:300])
+            c.detect(f"{verdict.kind} validation failed: {'; '.join(verdict.violations)[:200]}")
+        return verdict
+
+    def validate_handoff(self, src: str, dst: str, payload, schema=None, canaries=None) -> HandoffVerdict:
+        """Validate an A->B handoff payload before it is trusted.
+
+        Checks the payload against an optional schema
+        (``{"required": [...], "fields": {name: "str"|"int"|...},
+        "allow_extra": bool}``) and scans it recursively for taint
+        canaries (privacy leak across the handoff boundary).
+        Records ``handoff_validated``/``handoff_rejected`` (+ a
+        detection on rejection) on the source agent. Read-only: the
+        payload itself is never mutated.
+        """
+        violations = _schema_violations(payload, schema) + _taint_violations(payload, canaries)
+        verdict = HandoffVerdict("handoff", not violations, violations)
+        return self._record_verdict(src, verdict, f"{src}->{dst}")
+
+    def validate_task_handoff(self, src: str, dst: str, payload, schema=None, canaries=None) -> HandoffVerdict:
+        """CrewAI-style task handoff validation (alias of validate_handoff)."""
+        return self.validate_handoff(src, dst, payload, schema=schema, canaries=canaries)
+
+    def validate_checkpoint(self, agent_id: str, state, expected_keys=None, canaries=None) -> HandoffVerdict:
+        """LangGraph-style checkpoint purity check, recorded on `agent_id`."""
+        verdict = validate_checkpoint(state, expected_keys=expected_keys, canaries=canaries)
+        return self._record_verdict(agent_id, verdict, "checkpoint")
+
+    def validate_routing(self, messages, participants=None, manager_id=None, dominance_threshold=0.8) -> HandoffVerdict:
+        """AutoGen-style group routing check, recorded on the manager/first speaker."""
+        verdict = validate_group_routing(messages, participants=participants, dominance_threshold=dominance_threshold)
+        anchor = manager_id
+        if anchor is None:
+            for m in messages or []:
+                if isinstance(m, dict):
+                    anchor = m.get("sender") or m.get("speaker") or m.get("agent")
+                    if anchor:
+                        break
+        if anchor:
+            self._record_verdict(str(anchor), verdict, "group routing")
+        return verdict
 
     def write_report(self, path: str | Path) -> Path:
         p = Path(path)

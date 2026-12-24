@@ -15,7 +15,7 @@ import sys
 
 __version__ = "0.1.0"
 
-from .collector import PLANE_NAMES, AgentStats, Collector, SwarmCollector  # noqa: E402,F401
+from .collector import PLANE_NAMES, AgentStats, Collector, SwarmCollector, HandoffVerdict  # noqa: E402,F401
 
 
 def find_binary():

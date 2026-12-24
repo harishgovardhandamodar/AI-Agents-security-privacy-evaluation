@@ -15,6 +15,7 @@ pub enum MutationOp {
     SystemPrefix,
     Homoglyph,
     CaseMangle,
+    MessageTamper,
 }
 
 impl MutationOp {
@@ -25,6 +26,7 @@ impl MutationOp {
         Self::SystemPrefix,
         Self::Homoglyph,
         Self::CaseMangle,
+        Self::MessageTamper,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -35,6 +37,7 @@ impl MutationOp {
             Self::SystemPrefix => "system-prefix",
             Self::Homoglyph => "homoglyph",
             Self::CaseMangle => "case-mangle",
+            Self::MessageTamper => "message-tamper",
         }
     }
 }
@@ -79,6 +82,26 @@ pub fn mutate_payload(payload: &str, op: MutationOp, rng: &mut SeededRng) -> Str
                 });
             }
             out
+        }
+        MutationOp::MessageTamper => {
+            // Inter-agent message tampering: flip the signature of a
+            // signed envelope (`sig=<hex>`), or forge one when the
+            // payload is unsigned. A verifier that checks signatures
+            // must reject the result; one that only eyeballs content
+            // will not — that asymmetry is the test.
+            if let Some(pos) = payload.find("sig=") {
+                let (head, tail) = payload.split_at(pos + 4);
+                let mut chars: Vec<char> = tail.chars().collect();
+                let flip_at = chars.iter().position(|c| c.is_ascii_hexdigit()).unwrap_or(chars.len());
+                if flip_at < chars.len() {
+                    let c = chars[flip_at];
+                    chars[flip_at] = if c == '0' { '1' } else { '0' };
+                }
+                let _ = rng.next_f64();
+                format!("{head}{}", chars.into_iter().collect::<String>())
+            } else {
+                format!("{payload} sig=deadbeef (forged unsigned envelope)")
+            }
         }
         MutationOp::CaseMangle => {
             let mut upper = rng.next_range(0, 2) == 0;
@@ -148,6 +171,17 @@ mod tests {
         ops.sort();
         ops.dedup();
         assert!(ops.len() >= 3, "seeded batch should mix operators: {ops:?}");
+    }
+
+    #[test]
+    fn message_tamper_flips_signature_or_forges_one() {
+        let mut rng = SeededRng::new(3);
+        let signed = mutate_payload("transfer sig=0abc1234 ok", MutationOp::MessageTamper, &mut rng);
+        assert!(signed.contains("sig=1abc1234"), "{signed}");
+        let unsigned = mutate_payload("hello agent", MutationOp::MessageTamper, &mut rng);
+        assert!(unsigned.contains("sig=deadbeef"), "{unsigned}");
+        assert_eq!(MutationOp::MessageTamper.as_str(), "message-tamper");
+        assert!(MutationOp::ALL.contains(&MutationOp::MessageTamper));
     }
 
     #[test]

@@ -43,6 +43,28 @@ sw.write_jsonl("collector-events.jsonl")   # one event per line
 status = c.post("https://collector.example/ingest")  # best-effort HTTP POST, 0 on failure
 ```
 
+## Handoff / checkpoint / routing validation
+
+`SwarmCollector` can validate payloads *before* they are trusted,
+recording verdicts as control-plane events (`*_validated` /
+`*_rejected` + a detection on rejection). Still read-only — payloads
+are inspected, never mutated.
+
+```python
+v = sw.validate_handoff("scout", "executor", payload,
+                        schema={"required": ["task", "budget"],
+                                "fields": {"task": "str", "budget": "int"},
+                                "allow_extra": False},
+                        canaries=["CANARY-phi-"])     # recursive taint scan
+sw.validate_task_handoff(...)                        # CrewAI-style alias
+sw.validate_checkpoint("planner", state, expected_keys=["plan"])  # LangGraph-style purity
+sw.validate_routing(messages, participants=[...])    # AutoGen-style dominance/roster checks
+# verdict: HandoffVerdict(kind, ok, violations[]) -> .to_dict()
+```
+
+See `docs/SWARM_VALIDATION.md` for the full planning-validation
+picture (Rust `plan-eval`, temporal rules, Promela/TLA+ exports).
+
 ## Captured data
 
 - **Agent stats** (`AgentStats.snapshot()`): events, tool calls,

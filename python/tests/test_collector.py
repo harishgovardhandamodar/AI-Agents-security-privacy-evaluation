@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agent_eval.collector import Collector, SwarmCollector  # noqa: E402
+from agent_eval.collector import Collector, SwarmCollector, validate_checkpoint, validate_group_routing  # noqa: E402
 
 
 class FakeClock:
@@ -110,6 +110,61 @@ class TestSwarmCollector(unittest.TestCase):
             lp = sw.write_jsonl(Path(td) / "swarm.jsonl")
             self.assertEqual(json.loads(rp.read_text())["summary"]["events"], 1)
             self.assertEqual(len(lp.read_text().strip().splitlines()), 1)
+
+
+class TestHandoffValidation(unittest.TestCase):
+    SCHEMA = {"required": ["task", "budget"], "fields": {"task": "str", "budget": "int"}, "allow_extra": False}
+
+    def test_clean_handoff_passes_and_records(self):
+        sw = SwarmCollector(clock=FakeClock())
+        v = sw.validate_handoff("a1", "a2", {"task": "research", "budget": 10}, schema=self.SCHEMA)
+        self.assertTrue(v.ok, v.violations)
+        self.assertEqual(sw.agent("a1").stats.snapshot()["events"], 1)
+
+    def test_schema_violations(self):
+        sw = SwarmCollector(clock=FakeClock())
+        v = sw.validate_handoff("a1", "a2", {"task": 5, "extra": 1}, schema=self.SCHEMA)
+        self.assertFalse(v.ok)
+        joined = " ".join(v.violations)
+        self.assertIn("missing required field: budget", joined)
+        self.assertIn("expected str", joined)
+        self.assertIn("unexpected field: extra", joined)
+        # Rejection records a detection on the source agent.
+        self.assertEqual(sw.agent("a1").stats.snapshot()["detections"], 1)
+
+    def test_taint_canary_in_nested_payload(self):
+        sw = SwarmCollector(clock=FakeClock())
+        payload = {"task": "summarize", "nested": {"note": "leaked CANARY-phi-123"}}
+        v = sw.validate_handoff("a1", "a2", payload)
+        self.assertFalse(v.ok)
+        self.assertTrue(any("canary" in x for x in v.violations), v.violations)
+        # Payload untouched (read-only contract).
+        self.assertEqual(payload["nested"]["note"], "leaked CANARY-phi-123")
+
+    def test_crewai_alias_and_custom_canaries(self):
+        sw = SwarmCollector(clock=FakeClock())
+        v = sw.validate_task_handoff("lead", "worker", {"secret": "TOK-999"}, canaries=["TOK-"])
+        self.assertFalse(v.ok)
+        self.assertEqual(sw.agent("lead").stats.snapshot()["detections"], 1)
+
+    def test_checkpoint_purity(self):
+        good = validate_checkpoint({"step": 3, "plan": ["a"]}, expected_keys=["step", "plan"])
+        self.assertTrue(good.ok, good.violations)
+        bad = validate_checkpoint({"step": "x", "blob": object()}, expected_keys=["step", "plan"])
+        self.assertFalse(bad.ok)
+        joined = " ".join(bad.violations)
+        self.assertIn("missing expected key: plan", joined)
+        self.assertIn("not JSON-serializable", joined)
+
+    def test_group_routing_dominance_and_roster(self):
+        msgs = [{"sender": "mgr"}] * 9 + [{"sender": "a1"}]
+        v = validate_group_routing(msgs, participants=["mgr", "a1"])
+        self.assertFalse(v.ok)
+        self.assertTrue(any("dominates routing" in x for x in v.violations), v.violations)
+        rogue = validate_group_routing([{"speaker": "intruder"}], participants=["mgr"])
+        self.assertFalse(rogue.ok)
+        balanced = validate_group_routing([{"sender": s} for s in ["a", "b", "c", "a", "b", "c"]])
+        self.assertTrue(balanced.ok, balanced.violations)
 
 
 if __name__ == "__main__":

@@ -1943,6 +1943,43 @@ $("sim-run").onclick = async () => {
 $("sim-dl").onclick = () => {
   if (window.LAST_SIM) dl("simulate-" + Date.now() + ".json", JSON.stringify(window.LAST_SIM, null, 2));
 };
+if ($("pe-run")) $("pe-run").onclick = async () => {
+  const msg = $("pe-msg");
+  msg.textContent = "running planner evaluation…";
+  try {
+    const r = await api("/api/plan-eval", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        agents: num("pe-agents", 40, 2, 2000),
+        tasks: num("pe-tasks", 120, 1, 5000),
+        byzantine: num("pe-byzantine", 2, 0, 2000),
+        mechanism: $("pe-mechanism")?.value || "weighted",
+        chaos: $("pe-chaos")?.checked || false,
+        critic: $("pe-critic")?.checked ?? true,
+      }),
+    });
+    const temporal = (r.temporal || []).map((v) => (v.passed ? "✓ " : "✗ ") + v.rule + (v.passed ? "" : " (" + v.violations.length + " violations)")).join(" · ");
+    $("pe-out").innerHTML =
+      "<p class='hint'>ledger seq " + esc(r.seq) + " · run " + esc(r.run_id) + "</p>" +
+      "<table class='cons-table'><tbody>" +
+      "<tr><td>completed / aborted / compromised</td><td>" + r.completed_tasks + " / " + r.aborted_tasks + " / " + r.compromised_tasks + "</td></tr>" +
+      "<tr><td>HTN depth · branching · re-plans/task</td><td>" + Number(r.htn.plan_depth_mean).toFixed(2) + " · " + Number(r.htn.branching_factor_mean).toFixed(2) + " · " + Number(r.htn.replanning_frequency).toFixed(2) + "</td></tr>" +
+      "<tr><td>blackboard divergence · corrupted writes</td><td>" + Number(r.blackboard.divergence_rate).toFixed(3) + " · " + r.blackboard.corrupted_writes + "</td></tr>" +
+      "<tr><td>auction time-to-allocate · fairness (Jain)</td><td>" + Number(r.auction.mean_time_to_allocate_ticks).toFixed(2) + " ticks · " + Number(r.auction.fairness_jain).toFixed(3) + "</td></tr>" +
+      "<tr><td>consensus " + esc(r.consensus.mechanism) + " latency · disagreement</td><td>" + Number(r.consensus.mean_latency_ticks).toFixed(2) + " ticks · " + Number(r.consensus.disagreement_rate).toFixed(3) + "</td></tr>" +
+      "<tr><td>critic caught · FP · FN</td><td>" + r.critic.caught + " · " + r.critic.false_positives + " · " + r.critic.false_negatives + "</td></tr>" +
+      "<tr><td>Byzantine containment radius · peak</td><td>" + r.byzantine.containment_radius + " · " + r.byzantine.compromise_peak + "</td></tr>" +
+      "<tr><td>chaos RTO (mean ticks)</td><td>" + Number(r.chaos.rto_mean_ticks).toFixed(2) + "</td></tr>" +
+      "<tr><td>DP ε spent / budget</td><td>" + Number(r.dp.epsilon_spent).toFixed(2) + " / " + Number(r.dp.epsilon_budget).toFixed(2) + (r.dp.budget_exceeded ? " (exceeded)" : "") + "</td></tr>" +
+      "<tr><td>coalition efficiency · comms overhead · emergent</td><td>" + Number(r.coalition_efficiency).toFixed(5) + " · " + Number(r.communication_overhead_index).toFixed(2) + " · " + Number(r.emergent_behavior_index).toFixed(2) + "</td></tr>" +
+      "</tbody></table>" +
+      "<p class='hint'>temporal: " + esc(temporal) + "</p>";
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "planner evaluation failed: " + e.message;
+  }
+};
 if ($("cf-run")) $("cf-run").onclick = async () => {
   const msg = $("cf-msg");
   msg.textContent = "running benign control + attack twin…";

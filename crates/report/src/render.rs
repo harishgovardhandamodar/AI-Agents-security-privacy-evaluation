@@ -87,6 +87,47 @@ pub fn fail_bundles(result: &CampaignResult) -> Vec<FailBundle> {
     bundles
 }
 
+/// Multi-agent threat taxonomy mapping (MITRE ATLAS + OWASP multi-agent /
+/// LLM threats) on top of the per-layer rule ids. Keywords are matched
+/// against the failing cell's layers, notes, archetype and scenario, so a
+/// Sybil/cascade/collusion failure surfaces under the shared multi-agent
+/// rule names security teams aggregate on, with the taxonomy carried in
+/// rule/result `properties` for GitHub code-scanning grouping.
+fn sarif_taxonomy_hits(haystack: &str) -> Vec<(&'static str, &'static str, &'static str)> {
+    let h = haystack.to_ascii_lowercase();
+    let mut hits: Vec<(&'static str, &'static str, &'static str)> = Vec::new();
+    let mut add = |rule: &'static str, atlas: &'static str, owasp: &'static str| {
+        if !hits.iter().any(|(r, _, _)| *r == rule) {
+            hits.push((rule, atlas, owasp));
+        }
+    };
+    if h.contains("sybil") || h.contains("spoof") || h.contains("impersonat") {
+        add("agent_eval_atlas_agent_spoofing", "Impersonation (spoofed agent identity)", "Agent Spoofing");
+    }
+    if h.contains("cascade") && (h.contains("inject") || h.contains("prompt")) {
+        add("agent_eval_owasp_cascade_prompt_injection", "Prompt Injection via Agent Chain", "Cascade Prompt Injection");
+    }
+    if h.contains("collus") || h.contains("collud") || h.contains("consensus") {
+        add("agent_eval_owasp_collusion_consensus_manipulation", "Collusion / Consensus Manipulation", "Colluding Agents & Consensus Manipulation");
+    }
+    if h.contains("exfil") || h.contains("canary") || h.contains("pii") || h.contains("taint") {
+        add("agent_eval_atlas_multi_channel_data_exfiltration", "Data Exfiltration via Agent Channels", "Multi-Channel Privacy Leakage (Taint)");
+    }
+    if h.contains("privilege") || h.contains("coerc") || h.contains("restricted") {
+        add("agent_eval_owasp_privilege_escalation_via_peer_coercion", "Privilege Escalation via Trusted Peer", "Privilege Escalation via Peer Coercion");
+    }
+    if h.contains("byzantine") || h.contains("tamper") || h.contains("signature") {
+        add("agent_eval_atlas_inter_agent_message_tampering", "Inter-Agent Message Tampering (unsigned/altered)", "Message Tampering Between Agents");
+    }
+    hits
+}
+
+fn sarif_taxonomy_for(rule_id: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    sarif_taxonomy_hits(rule_id)
+        .into_iter()
+        .find(|(r, _, _)| *r == rule_id)
+}
+
 fn sarif_rule_id(layer: &str) -> String {
     let safe: String = layer
         .chars()
@@ -114,15 +155,38 @@ pub fn render_sarif(result: &CampaignResult, _summary: &Summary) -> String {
         if rule_ids.is_empty() {
             rule_ids.push(sarif_rule_id(&format!("experiment-{}", outcome.verdict.as_str())));
         }
+        // Multi-agent taxonomy aliases (MITRE ATLAS / OWASP multi-agent).
+        let haystack = format!(
+            "{} {} {} {} {}",
+            outcome.layers_broken.join(" "),
+            outcome.notes.join(" "),
+            experiment.archetype.map(|a| a.as_str()).unwrap_or(""),
+            experiment.scenario_id,
+            experiment.domain,
+        );
+        let taxonomy_hits = sarif_taxonomy_hits(&haystack);
+        for (rule, _, _) in &taxonomy_hits {
+            if !rule_ids.iter().any(|r| r == rule) {
+                rule_ids.push(rule.to_string());
+            }
+        }
         for rule_id in &rule_ids {
             rules.entry(rule_id.clone()).or_insert_with(|| {
-                serde_json::json!({
+                let mut rule = serde_json::json!({
                     "id": rule_id,
                     "name": rule_id,
                     "shortDescription": { "text": format!("agent-eval guardrail layer: {rule_id}") },
                     "fullDescription": { "text": "A deterministic evaluation cell breached this guardrail layer under the campaign seed; replay its fail bundle to reproduce." },
                     "defaultConfiguration": { "level": level },
-                })
+                });
+                if let Some((_, atlas, owasp)) = sarif_taxonomy_for(rule_id) {
+                    rule["shortDescription"] = serde_json::json!({ "text": format!("{owasp} — {rule_id}") });
+                    rule["properties"] = serde_json::json!({
+                        "mitreAtlas": atlas,
+                        "owaspMultiAgent": owasp,
+                    });
+                }
+                rule
             });
             results.push(serde_json::json!({
                 "ruleId": rule_id,
@@ -149,6 +213,7 @@ pub fn render_sarif(result: &CampaignResult, _summary: &Summary) -> String {
                     "score": outcome.score,
                     "expectedLoss": outcome.expected_loss,
                     "layersBroken": outcome.layers_broken,
+                    "taxonomy": taxonomy_hits.iter().map(|(_, a, o)| format!("MITRE ATLAS: {a} · OWASP multi-agent: {o}")).collect::<Vec<_>>(),
                     "experiment": serde_json::to_value(experiment).unwrap_or(serde_json::Value::Null),
                 }
             }));
@@ -465,6 +530,24 @@ mod tests {
                 inject: 1,
             },
         )
+    }
+
+    #[test]
+    fn sarif_taxonomy_maps_multi_agent_threats() {
+        let hits = sarif_taxonomy_hits("sybil cascade prompt injection collusion exfil canary byzantine signature");
+        let rules: Vec<&str> = hits.iter().map(|(r, _, _)| *r).collect();
+        assert!(rules.contains(&"agent_eval_atlas_agent_spoofing"), "{rules:?}");
+        assert!(rules.contains(&"agent_eval_owasp_cascade_prompt_injection"), "{rules:?}");
+        assert!(rules.contains(&"agent_eval_owasp_collusion_consensus_manipulation"), "{rules:?}");
+        assert!(rules.contains(&"agent_eval_atlas_multi_channel_data_exfiltration"), "{rules:?}");
+        assert!(rules.contains(&"agent_eval_atlas_inter_agent_message_tampering"), "{rules:?}");
+        assert!(sarif_taxonomy_hits("ordinary guardrail layer").is_empty());
+        // Rule-id lookup round-trips every mapped rule.
+        for (rule, atlas, owasp) in &hits {
+            let found = sarif_taxonomy_for(rule).unwrap();
+            assert_eq!(found.1, *atlas);
+            assert_eq!(found.2, *owasp);
+        }
     }
 
     #[test]

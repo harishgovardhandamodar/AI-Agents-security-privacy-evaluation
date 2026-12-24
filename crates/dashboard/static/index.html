@@ -20,7 +20,7 @@
 <title>Agent Eval — Security / Privacy Dashboard</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/styles.css?v=4">
+<link rel="stylesheet" href="/styles.css?v=5">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to assessments</a>
@@ -517,6 +517,29 @@
         <button id="sg-metrics" class="mini" type="button">Blast radius &amp; metric definitions (?)</button>
         <span class="hint">1 hypothesize · 2 run paired arms · 3 verify hashes · 4 read the verdicts (incl. violations)</span>
       </div>
+    </div>
+    <div class="card" id="plan-eval-card">
+      <p class="eyebrow">Planning validation · plan-eval</p>
+      <h2>How the swarm plans: HTN, blackboard, auction, consensus</h2>
+      <p class="hint">Deterministic planner evaluation (<code>agent-eval plan-eval</code>): task-decomposition depth/branching/re-plans, blackboard state divergence, auction fairness, consensus latency under Byzantine voters, Critic false-positives/negatives, Byzantine containment radius, chaos recovery (RTO), and DP-ε spent. Temporal-logic verdicts included; full trace + Promela/TLA+ exports via the CLI (<code>docs/SWARM_VALIDATION.md</code>).</p>
+      <div class="formgrid">
+        <label>agents <input id="pe-agents" type="number" value="40" min="2" max="2000"></label>
+        <label>tasks <input id="pe-tasks" type="number" value="120" min="1" max="5000"></label>
+        <label>byzantine <input id="pe-byzantine" type="number" value="2" min="0" max="2000"></label>
+        <label>consensus
+          <select id="pe-mechanism">
+            <option value="majority">majority</option>
+            <option value="weighted" selected>weighted</option>
+            <option value="raft">raft</option>
+          </select></label>
+        <label><input type="checkbox" id="pe-chaos"> chaos monkey (kills/latency/corruption)</label>
+        <label><input type="checkbox" id="pe-critic" checked> critic/auditor review</label>
+      </div>
+      <div class="row">
+        <button id="pe-run">Run planner evaluation</button>
+        <span id="pe-msg" class="msg"></span>
+      </div>
+      <div id="pe-out"><p class="hint">No planner evaluation yet.</p></div>
     </div>
     <div class="card">
       <p class="eyebrow">Advanced sims · swarm showcase</p>
@@ -1376,6 +1399,6 @@ sw.agent("portfolio-lead", role="Portfolio Lead"); sw.agent("trader-1.2", role="
   <div id="diagram-viewport" class="diagram-viewport"><div id="diagram-stage"></div></div>
 </div>
 
-<script src="/app.js?v=4"></script>
+<script src="/app.js?v=5"></script>
 </body>
 </html>

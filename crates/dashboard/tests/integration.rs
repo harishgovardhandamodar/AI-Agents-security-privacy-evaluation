@@ -27,6 +27,8 @@ async fn spawn_server() -> (SocketAddr, reqwest::Client) {
         arxiv_base: "http://127.0.0.1:1/api/query".into(),
         user_scenarios: Arc::new(std::sync::Mutex::new(vec![])),
         scenario_store: dir.join("user-scenarios.jsonl"),
+            playbook_library: std::sync::Mutex::new(agent_eval_core::FilePlaybookLibrary::load_default()),
+            cassette_store: agent_eval_sim::CassetteStore::from_env(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -506,6 +508,8 @@ async fn planner_uses_model_plan_when_valid() {
         arxiv_base: "http://127.0.0.1:1/api/query".into(),
         user_scenarios: Arc::new(std::sync::Mutex::new(vec![])),
         scenario_store: dir.join("user-scenarios.jsonl"),
+            playbook_library: std::sync::Mutex::new(agent_eval_core::FilePlaybookLibrary::load_default()),
+            cassette_store: agent_eval_sim::CassetteStore::from_env(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -679,6 +683,8 @@ async fn planner_retries_empty_completion() {
         arxiv_base: "http://127.0.0.1:1/api/query".into(),
         user_scenarios: Arc::new(std::sync::Mutex::new(vec![])),
         scenario_store: dir.join("user-scenarios.jsonl"),
+            playbook_library: std::sync::Mutex::new(agent_eval_core::FilePlaybookLibrary::load_default()),
+            cassette_store: agent_eval_sim::CassetteStore::from_env(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -863,6 +869,8 @@ async fn operator_auth_gates_mutations() {
         arxiv_base: "http://127.0.0.1:1/api/query".into(),
         user_scenarios: Arc::new(std::sync::Mutex::new(vec![])),
         scenario_store: dir.join("user-scenarios.jsonl"),
+            playbook_library: std::sync::Mutex::new(agent_eval_core::FilePlaybookLibrary::load_default()),
+            cassette_store: agent_eval_sim::CassetteStore::from_env(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1004,6 +1012,8 @@ async fn llm_requests_carry_service_name() {
         arxiv_base: "http://127.0.0.1:1/api/query".into(),
         user_scenarios: Arc::new(std::sync::Mutex::new(vec![])),
         scenario_store: dir.join("user-scenarios.jsonl"),
+            playbook_library: std::sync::Mutex::new(agent_eval_core::FilePlaybookLibrary::load_default()),
+            cassette_store: agent_eval_sim::CassetteStore::from_env(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1266,6 +1276,8 @@ async fn consumption_foxdash_online_aggregates_totals_models_and_prices() {
         arxiv_base: "http://127.0.0.1:1/api/query".into(),
         user_scenarios: Arc::new(std::sync::Mutex::new(vec![])),
         scenario_store: dir.join("user-scenarios.jsonl"),
+            playbook_library: std::sync::Mutex::new(agent_eval_core::FilePlaybookLibrary::load_default()),
+            cassette_store: agent_eval_sim::CassetteStore::from_env(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1367,6 +1379,8 @@ async fn experiment_ledger_persists_across_restart() {
         arxiv_base: "http://127.0.0.1:1/api/query".into(),
         user_scenarios: Arc::new(std::sync::Mutex::new(vec![])),
         scenario_store: dir.join("user-scenarios.jsonl"),
+            playbook_library: std::sync::Mutex::new(agent_eval_core::FilePlaybookLibrary::load_default()),
+            cassette_store: agent_eval_sim::CassetteStore::from_env(),
         })
     };
     async fn serve(state: Arc<AppState>) -> SocketAddr {
@@ -1433,6 +1447,8 @@ async fn compute_endpoints_require_operator_token_when_set() {
         arxiv_base: "http://127.0.0.1:1/api/query".into(),
         user_scenarios: Arc::new(std::sync::Mutex::new(vec![])),
         scenario_store: dir.join("user-scenarios.jsonl"),
+            playbook_library: std::sync::Mutex::new(agent_eval_core::FilePlaybookLibrary::load_default()),
+            cassette_store: agent_eval_sim::CassetteStore::from_env(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1608,6 +1624,8 @@ async fn radar_ingest_bulk_adds_to_library_and_dedupes() {
         arxiv_base: format!("http://{stub_addr}/api/query"),
         user_scenarios: Arc::new(std::sync::Mutex::new(vec![])),
         scenario_store: dir.join("user-scenarios.jsonl"),
+            playbook_library: std::sync::Mutex::new(agent_eval_core::FilePlaybookLibrary::load_default()),
+            cassette_store: agent_eval_sim::CassetteStore::from_env(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

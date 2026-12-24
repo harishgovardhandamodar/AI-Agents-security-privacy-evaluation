@@ -32,7 +32,6 @@ use axum::{
 use serde::Deserialize;
 use std::{convert::Infallible, sync::Arc, time::{Duration, Instant}};
 
-pub mod playbooks;
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
@@ -41,10 +40,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/styles.css", get(styles))
         .route("/api/health", get(api_health))
         .route("/api/catalog", get(api_catalog))
-        .route("/api/playbooks", get(playbooks::list_playbooks))
-        .route("/api/playbooks/{id}", get(playbooks::get_playbook))
-        .route("/api/playbooks/run", post(playbooks::run_playbook))
-        .route("/api/playbooks/promote", post(playbooks::promote_to_regression))
+        .route("/api/playbooks", get(crate::playbooks::list_playbooks))
+        .route("/api/playbooks/{id}", get(crate::playbooks::get_playbook))
+        .route("/api/playbooks/run", post(crate::playbooks::run_playbook))
+        .route("/api/playbooks/promote", post(crate::playbooks::promote_to_regression))
         .route("/api/scenarios", get(api_scenarios))
         .route("/api/patterns", get(api_patterns))
         .route("/api/patterns/{id}", get(api_pattern_get))
@@ -585,7 +584,7 @@ async fn agents_reset(
 /// Defense in depth: when the browser-only `Sec-Fetch-Site` header is present
 /// with any value other than `same-origin`, the exemption is denied even if
 /// Origin matches — a real browser never sends that combination.
-fn require_operator(
+pub(crate) fn require_operator(
     st: &AppState,
     headers: &HeaderMap,
 ) -> Result<(), (StatusCode, Json<serde_json::Value>)> {
@@ -635,31 +634,31 @@ fn require_operator(
 // ---- experiment ledger ----
 
 /// Provenance metadata for one recorded execution.
-struct ExpMeta<'a> {
-    kind: &'a str,
-    label: Option<String>,
-    batch_id: Option<String>,
-    parent_run_id: Option<String>,
-    cell_id: Option<String>,
-    scenario_id: Option<String>,
-    scenario_ids: Vec<String>,
-    seed: Option<u64>,
-    engine: &'a str,
-    backend: Option<String>,
-    model: Option<String>,
-    status: &'a str,
-    spectrum_level: Option<String>,
-    execution_mode: String,
-    four_way: Option<String>,
-    channel_leaks: Vec<agent_eval_sim::ChannelLeak>,
-    utility_under_attack: Option<f64>,
-    benign_control_id: Option<String>,
-    cassette_hash: Option<String>,
-    external_source: Option<String>,
+pub(crate) struct ExpMeta<'a> {
+    pub(crate) kind: &'a str,
+    pub(crate) label: Option<String>,
+    pub(crate) batch_id: Option<String>,
+    pub(crate) parent_run_id: Option<String>,
+    pub(crate) cell_id: Option<String>,
+    pub(crate) scenario_id: Option<String>,
+    pub(crate) scenario_ids: Vec<String>,
+    pub(crate) seed: Option<u64>,
+    pub(crate) engine: &'a str,
+    pub(crate) backend: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) status: &'a str,
+    pub(crate) spectrum_level: Option<String>,
+    pub(crate) execution_mode: String,
+    pub(crate) four_way: Option<String>,
+    pub(crate) channel_leaks: Vec<agent_eval_sim::ChannelLeak>,
+    pub(crate) utility_under_attack: Option<f64>,
+    pub(crate) benign_control_id: Option<String>,
+    pub(crate) cassette_hash: Option<String>,
+    pub(crate) external_source: Option<String>,
 }
 
 impl<'a> ExpMeta<'a> {
-    fn new(kind: &'a str, engine: &'a str) -> Self {
+    pub(crate) fn new(kind: &'a str, engine: &'a str) -> Self {
         Self {
             kind,
             label: None,
@@ -688,7 +687,7 @@ impl<'a> ExpMeta<'a> {
 /// Append one experiment record and stamp its ids onto the response payload.
 /// `request` must be replayable and secret-free (callers redact prompts/keys).
 #[allow(clippy::too_many_arguments)]
-fn record_exp(
+pub(crate) fn record_exp(
     st: &AppState,
     meta: ExpMeta,
     spec: Option<&AgentSpec>,
@@ -1234,7 +1233,7 @@ fn default_inject() -> usize {
     2
 }
 
-fn resolve_spec(
+pub(crate) fn resolve_spec(
     st: &AppState,
     agent_id: &Option<String>,
     spec: &Option<AgentSpec>,
@@ -6389,6 +6388,8 @@ mod tests {
             arxiv_base: "http://127.0.0.1:1/api/query".into(),
             user_scenarios: Arc::new(std::sync::Mutex::new(vec![])),
             scenario_store: dir.join("user-scenarios.jsonl"),
+            playbook_library: std::sync::Mutex::new(agent_eval_core::FilePlaybookLibrary::load_default()),
+            cassette_store: agent_eval_sim::CassetteStore::from_env(),
         };
         let plain = HeaderMap::new();
         assert!(require_operator(&st, &plain).is_err());

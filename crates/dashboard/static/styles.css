@@ -358,6 +358,20 @@ table.cons-table td.num, table.cons-table th.num { text-align: right; white-spac
 .fw-value { font-size: 1.05rem; font-weight: 700; color: var(--color-text-strong); }
 .st-entry { padding: 0.45rem 0.2rem; border-bottom: 1px solid var(--color-border); }
 .st-stage { display: flex; gap: 0.4rem; align-items: center; margin: 0.3rem 0; }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }
+.attack-card { background: var(--color-surface-elevated); border: 1px solid var(--color-border); border-radius: 10px; padding: 1rem; }
+.attack-card:hover { border-color: var(--color-accent); }
+.attack-card .badges { display: flex; gap: 0.4rem; margin: 0.5rem 0; flex-wrap: wrap; }
+.badge { font-size: 0.7rem; padding: 0.15rem 0.45rem; border-radius: 999px; background: var(--color-surface-hover); border: 1px solid var(--color-border); }
+.badge.critical { background: #7f1d1d; color: #fecaca; }
+.badge.high { background: #78350f; color: #fde68a; }
+.badge.L5 { background: #1e3a8a; color: #bfdbfe; }
+.stage-list { display: flex; flex-direction: column; gap: 0.75rem; margin: 1rem 0; }
+.stage-card { background: var(--color-surface-elevated); border: 1px solid var(--color-border); border-radius: 8px; padding: 0.9rem; margin: 0.5rem 0; }
+.stage-card header { display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.4rem; }
+.stage-card textarea { width: 100%; min-height: 64px; }
+.stage-card .stage-meta { display: flex; gap: 0.6rem; margin-top: 0.5rem; flex-wrap: wrap; }
+.filter-bar { display: flex; gap: 0.75rem; margin-bottom: 1rem; flex-wrap: wrap; }
 .ps-view { display: none; }
 .ps-view.active { display: block; }
 .ps-subnav { gap: 0.4rem; margin-bottom: 0.6rem; }

@@ -11,6 +11,7 @@ mod design_docs;
 mod ledger;
 mod research;
 mod routes;
+pub mod playbooks;
 mod user_scenarios;
 
 pub use agents::{presets, AgentRegistry, AgentSpec};
@@ -105,6 +106,10 @@ pub struct AppState {
     /// User-created scenarios (Scenario Studio), JSONL next to agent store.
     pub user_scenarios: Arc<Mutex<Vec<UserScenario>>>,
     pub scenario_store: PathBuf,
+    /// Playbook Studio library (embedded example library + in-memory promotions).
+    pub playbook_library: Mutex<agent_eval_core::FilePlaybookLibrary>,
+    /// VCR cassette store for recorded agent/model traffic.
+    pub cassette_store: agent_eval_sim::CassetteStore,
 }
 
 impl AppState {
@@ -233,6 +238,8 @@ impl AppState {
             arxiv_base,
             user_scenarios: Arc::new(Mutex::new(past_scenarios)),
             scenario_store,
+            playbook_library: Mutex::new(agent_eval_core::FilePlaybookLibrary::load_default()),
+            cassette_store: agent_eval_sim::CassetteStore::from_env(),
         }
     }
 }

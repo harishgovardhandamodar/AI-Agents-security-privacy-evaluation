@@ -1,9 +1,8 @@
 //! Playbook Studio API: library list/get, staged run, promote-to-regression.
-//! Handlers live here (submodule of routes) and reuse the existing
-//! ledger/agent-resolution helpers. The library is process-shared
-//! (embedded example library + in-memory promotions this session).
+//! Handlers reuse the ledger/agent-resolution helpers from `routes`;
+//! the library + cassette store live on `AppState` (loaded at startup).
 
-use super::{record_exp, require_operator, ExpMeta};
+use crate::routes::{record_exp, require_operator, ExpMeta};
 use crate::AppState;
 use agent_eval_core::{
     FilePlaybookLibrary, LibraryFilter, Playbook, PlaybookLibrary, Severity, SpectrumLevel,
@@ -13,13 +12,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json,
 };
-use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
-
-fn library() -> &'static Mutex<FilePlaybookLibrary> {
-    static LIB: OnceLock<Mutex<FilePlaybookLibrary>> = OnceLock::new();
-    LIB.get_or_init(|| Mutex::new(FilePlaybookLibrary::load_default()))
-}
 
 #[derive(Debug, serde::Deserialize)]
 pub struct ListPlaybooksQuery {
@@ -103,6 +96,7 @@ fn err(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<serde_js
 
 /// GET /api/playbooks — full playbook objects (frontend needs stages).
 pub async fn list_playbooks(
+    State(st): State<std::sync::Arc<AppState>>,
     Query(q): Query<ListPlaybooksQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     let level_str = q.spectrum_level.as_deref().or(q.level.as_deref());
@@ -125,7 +119,7 @@ pub async fn list_playbooks(
         }
         None => None,
     };
-    let lib = library().lock().unwrap();
+    let lib = st.playbook_library.lock().unwrap();
     let list = lib.list(&LibraryFilter {
         search: q.search.clone(),
         surface: q.surface.clone(),
@@ -140,9 +134,10 @@ pub async fn list_playbooks(
 
 /// GET /api/playbooks/{id}
 pub async fn get_playbook(
+    State(st): State<std::sync::Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
-    let lib = library().lock().unwrap();
+    let lib = st.playbook_library.lock().unwrap();
     match lib.get(&id) {
         Some(p) => Ok(Json(serde_json::to_value(p).unwrap_or_default())),
         None => Err(err(StatusCode::NOT_FOUND, format!("unknown playbook: {id}"))),
@@ -172,7 +167,7 @@ pub async fn run_playbook(
 ) -> Result<Json<RunPlaybookResponse>, (StatusCode, Json<serde_json::Value>)> {
     require_operator(&st, &headers)?;
     let playbook: Playbook = if let Some(id) = &req.playbook_id {
-        let lib = library().lock().unwrap();
+        let lib = st.playbook_library.lock().unwrap();
         lib.get(id)
             .ok_or_else(|| err(StatusCode::NOT_FOUND, format!("unknown playbook: {id}")))?
     } else if let Some(p) = req.playbook.clone() {
@@ -184,7 +179,7 @@ pub async fn run_playbook(
         ));
     };
     let started = Instant::now();
-    let spec = super::resolve_spec(&st, &req.agent_id, &req.agent_spec)?;
+    let spec = crate::routes::resolve_spec(&st, &req.agent_id, &req.agent_spec)?;
     let seed = req.seed.unwrap_or(42);
     let mut exp = spec.to_experiment(
         agent_eval_core::CascadeClass::Cascading,
@@ -346,7 +341,7 @@ pub async fn promote_to_regression(
         ));
     };
     let src = {
-        let lib = library().lock().unwrap();
+        let lib = st.playbook_library.lock().unwrap();
         lib.get(&req.playbook_id)
             .ok_or_else(|| err(StatusCode::NOT_FOUND, format!("unknown playbook: {}", req.playbook_id)))?
     };
@@ -357,10 +352,11 @@ pub async fn promote_to_regression(
         regression.protections.push("regression".to_string());
     }
     {
-        let mut lib = library().lock().unwrap();
+        let mut lib = st.playbook_library.lock().unwrap();
         let _ = lib.save(regression.clone());
     }
-    let cassette_id = agent_eval_sim::CassetteStore::from_env()
+    let cassette_id = st
+        .cassette_store
         .record(
             &rec.request,
             &serde_json::json!({

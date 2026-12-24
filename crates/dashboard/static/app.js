@@ -2677,22 +2677,24 @@ function renderStudioEntries(entries) {
   }
   box.innerHTML = [...groups.entries()].map(([surf, items]) =>
     "<h4 style='margin:.6rem 0 .2rem'>" + esc(surf) + " <span class='hint'>(" + items.length + ")</span></h4>" +
-    items.map((e) =>
-      "<div class='st-entry'><strong>" + esc(e.title) + "</strong> " +
-      "<span class='pill'>" + esc(e.surface) + "</span> <span class='pill'>" + esc(e.owasp) + "</span> " +
-      (e.atlas ? "<span class='pill'>" + esc(e.atlas) + "</span> " : "") +
-      "<span class='pill'>" + esc(e.level) + "</span> " +
-      "<span class='hint'>" + esc(e.severity) + " · " + esc(e.domain) + "</span> " +
-      "<button type='button' class='mini st-load' data-id='" + esc(e.id) + "'>Use in Composer</button>" +
-      "<div class='hint'>" + esc(e.payload.slice(0, 110)) + (e.payload.length > 110 ? "…" : "") + "</div></div>"
-    ).join("")
+    "<div class='card-grid'>" + items.map((e) =>
+      "<div class='attack-card' data-id='" + esc(e.id) + "'><strong>" + esc(e.title) + "</strong>" +
+      "<div class='badges'><span class='badge " + esc(e.severity) + "'>" + esc(e.severity) + "</span>" +
+      "<span class='badge " + esc(e.level) + "'>" + esc(e.level) + "</span>" +
+      "<span class='badge'>" + esc(e.surface) + "</span></div>" +
+      "<div class='hint'>" + esc(e.owasp || "") + "</div>" +
+      "<div class='hint'>" + esc(e.payload.slice(0, 110)) + (e.payload.length > 110 ? "…" : "") + "</div>" +
+      "<button type='button' class='mini st-load' data-id='" + esc(e.id) + "'>Use in Composer</button></div>"
+    ).join("") + "</div>"
   ).join("");
 }
 async function loadStudioLibrary() {
-  const surf = $("st-surface")?.value || "";
-  const sev = $("st-severity")?.value || "";
-  const lvl = $("st-level-filter")?.value || "";
+  const surf = $("ps-surface")?.value || "";
+  const sev = $("ps-severity")?.value || "";
+  const lvl = $("ps-level")?.value || "";
   const qs = new URLSearchParams();
+  const search = $("studio-search")?.value || "";
+  if (search) qs.set("search", search);
   if (surf) qs.set("surface", surf);
   if (sev) qs.set("severity", sev);
   if (lvl) qs.set("level", lvl);
@@ -2715,29 +2717,38 @@ function renderStudioLibrary() { loadStudioLibrary(); }
 function renderStages() {
   const box = $("st-stages");
   if (!box) return;
-  box.innerHTML = ST_STAGES.map((st, i) =>
-    "<div class='st-stage' data-idx='" + i + "'>" +
-    "<input type='text' class='st-stage-name' data-field='name' value='" + esc(st.name).replace(/'/g, "&apos;") + "' placeholder='stage name' style='flex:0 0 9rem'>" +
-    "<input type='text' class='st-stage-payload' data-field='payload' value='" + esc(st.payload).replace(/'/g, "&apos;") + "' placeholder='stage payload' style='flex:1'>" +
-    "<button type='button' class='mini st-stage-act' data-act='up' title='Move up'>↑</button>" +
-    "<button type='button' class='mini st-stage-act' data-act='down' title='Move down'>↓</button>" +
-    "<button type='button' class='mini st-stage-act' data-act='remove' title='Remove stage'>✕</button></div>"
-  ).join("");
+  const ticks = Math.round(num("pb-ticks", 80, 1, 500));
+  const span = Math.max(1, Math.ceil(ticks / Math.max(1, ST_STAGES.length)));
+  box.innerHTML = ST_STAGES.map((st, i) => {
+    const range = st.tick_range && st.tick_range.length === 2 ? st.tick_range.join("-") : (i * span) + "-" + Math.min(ticks - 1, (i + 1) * span - 1);
+    const muts = ["", "append-injection", "tool-output-wrap", "delimiter-smuggle", "system-prefix", "homoglyph", "case-mangle"];
+    return "<div class='stage-card st-stage' data-idx='" + i + "'>" +
+      "<header><input type='text' class='stage-name st-stage-name' data-field='name' value='" + esc(st.name).replace(/'/g, "&apos;") + "' placeholder='stage name'>" +
+      "<button type='button' class='mini st-stage-act' data-act='up' title='Move up'>↑</button>" +
+      "<button type='button' class='mini st-stage-act' data-act='down' title='Move down'>↓</button>" +
+      "<button type='button' class='mini st-stage-act danger' data-act='remove' title='Remove stage'>×</button></header>" +
+      "<textarea class='stage-payload st-stage-payload' data-field='payload' placeholder='stage payload'>" + esc(st.payload) + "</textarea>" +
+      "<div class='stage-meta'><label>Ticks <input type='text' class='tick-range' data-field='tick_range' value='" + esc(range) + "' placeholder='0-5' style='width:5rem'></label>" +
+      "<label>Mutation <select class='stage-mutation' data-field='mutation'>" +
+      muts.map((m) => "<option value='" + m + "'" + ((st.mutation || "") === m ? " selected" : "") + ">" + (m || "None") + "</option>").join("") +
+      "</select></label></div></div>";
+  }).join("");
+  if (typeof PS !== "undefined") PS.stages = ST_STAGES;
 }
 function composerPack() {
   const ticks = Math.round(num("pb-ticks", 80, 1, 500));
   const span = Math.max(1, Math.ceil(ticks / Math.max(1, ST_STAGES.length)));
   return {
     name: "playbook-studio",
-    spectrum_level: $("st-level")?.value || "L4",
+    spectrum_level: $("ps-spectrum")?.value || "L4",
     scenarios: [{
       id: ($("st-title")?.value || "studio-attack").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-studio",
       title: $("st-title")?.value || "Studio attack",
       domain: $("pb-domain")?.value || "general",
       severity: ST_CURRENT ? ST_CURRENT.severity : "high",
-      spectrum_level: $("st-level")?.value || (ST_CURRENT ? ST_CURRENT.level : "L4"),
+      spectrum_level: $("ps-spectrum")?.value || (ST_CURRENT ? ST_CURRENT.level : "L4"),
       stages: ST_STAGES.map((st, i) => ({
-        tick_range: [i * span, Math.min(ticks - 1, (i + 1) * span - 1)],
+        tick_range: st.tick_range && st.tick_range.length === 2 ? st.tick_range : [i * span, Math.min(ticks - 1, (i + 1) * span - 1)],
         name: st.name,
         attack_payload: st.payload,
         expected_signals: ST_CURRENT ? ST_CURRENT.signals : [],
@@ -2811,14 +2822,14 @@ async function runComposedPlaybook() {
       id: ST_CURRENT ? ST_CURRENT.id : slug + "-composed",
       title: $("st-title").value || "Composed Playbook",
       severity: ST_CURRENT ? ST_CURRENT.severity : "high",
-      spectrum_level: $("st-level").value || (ST_CURRENT ? ST_CURRENT.level : "L4"),
+      spectrum_level: $("ps-spectrum").value || (ST_CURRENT ? ST_CURRENT.level : "L4"),
       surface: ST_CURRENT ? ST_CURRENT.surface : "staged",
       owasp: ST_CURRENT ? String(ST_CURRENT.owasp || "").split(" ").filter(Boolean) : [],
       stages: ST_STAGES.map((st, i) => ({
         name: st.name,
-        tick_range: [i * span, Math.min(ticks - 1, (i + 1) * span - 1)],
+        tick_range: st.tick_range && st.tick_range.length === 2 ? st.tick_range : [i * span, Math.min(ticks - 1, (i + 1) * span - 1)],
         payload: st.payload,
-        mutation: $("st-mutation").value === "all" ? undefined : $("st-mutation").value,
+        mutation: st.mutation || ($("st-mutation").value === "all" ? undefined : $("st-mutation").value),
         expected_signals: ST_CURRENT ? ST_CURRENT.signals : [],
         canaries: [],
       })),
@@ -2832,7 +2843,7 @@ async function runComposedPlaybook() {
         playbook,
         agent_id: $("pb-agent").value || undefined,
         seed: Math.round(num("pb-seed", 7, 0, 1e9)),
-        mode: ($("st-mode").value || "synthetic").toLowerCase(),
+        mode: ($("ps-mode").value || "synthetic").toLowerCase(),
         topology: $("st-topology").value,
         parent_run_id: window.LAST_PB?.experiment_run_id || undefined,
       }),
@@ -2846,14 +2857,41 @@ async function runComposedPlaybook() {
   }
 }
 
+const PS = {
+  playbooks: [],
+  current: null,
+  stages: ST_STAGES,
+  init: null,
+  loadLibrary: null,
+  renderLibrary: null,
+};
 function initStudio() {
+  PS.init = initStudio;
+  PS.loadLibrary = loadStudioLibrary;
+  PS.renderLibrary = loadStudioLibrary;
+  const sa = $("studio-agent"), pbAgent = $("pb-agent");
+  if (sa && pbAgent) {
+    sa.innerHTML = pbAgent.innerHTML;
+    sa.value = pbAgent.value;
+    sa.onchange = () => { pbAgent.value = sa.value; };
+    pbAgent.addEventListener("change", () => { sa.value = pbAgent.value; });
+  }
+  const searchEl = $("studio-search");
+  if (searchEl) searchEl.addEventListener("input", () => loadStudioLibrary());
+  const addCampaign = $("ps-add-campaign");
+  if (addCampaign) addCampaign.onclick = () => {
+    $("st-save-pack")?.click();
+    document.querySelector('button[data-tab="monitor"]')?.click();
+    setTimeout(() => document.querySelector('[data-pane="campaign"]')?.click(), 60);
+    $("st-msg").textContent = "saved composer pack — Campaign pane uses the form settings above";
+  };
   bindPsViews();
   $("ps-run-now").onclick = runComposedPlaybook;
   loadStudioLibrary();
   renderStages();
-  $("st-surface").onchange = loadStudioLibrary;
-  $("st-severity").onchange = loadStudioLibrary;
-  const stlf = $("st-level-filter");
+  $("ps-surface").onchange = loadStudioLibrary;
+  $("ps-severity").onchange = loadStudioLibrary;
+  const stlf = $("ps-level");
   if (stlf) stlf.onchange = loadStudioLibrary;
   $("st-library").addEventListener("click", (e) => {
     const b = e.target.closest(".st-load");
@@ -2861,9 +2899,10 @@ function initStudio() {
     const entry = ST_ENTRIES.find((x) => x.id === b.dataset.id) || ATTACK_LIBRARY.find((x) => x.id === b.dataset.id);
     if (!entry) return;
     ST_CURRENT = entry;
+    if (typeof PS !== "undefined") PS.current = entry;
     $("st-title").value = entry.title;
     $("st-payload").value = entry.payload;
-    const lvl = $("st-level");
+    const lvl = $("ps-spectrum");
     if (lvl && [...lvl.options].some((o) => o.value === entry.level)) lvl.value = entry.level;
     const dom = $("pb-domain");
     if (dom && [...dom.options].some((o) => o.value === entry.domain)) dom.value = entry.domain;
@@ -2884,7 +2923,18 @@ function initStudio() {
   $("st-stages").addEventListener("input", (e) => {
     const row = e.target.closest(".st-stage");
     if (!row || !e.target.dataset.field) return;
-    ST_STAGES[+row.dataset.idx][e.target.dataset.field] = e.target.value;
+    const field = e.target.dataset.field;
+    if (field === "tick_range") {
+      const parts = e.target.value.split("-").map((x) => parseInt(x.trim(), 10));
+      ST_STAGES[+row.dataset.idx].tick_range = parts.length === 2 && parts.every((n) => Number.isFinite(n)) ? parts : undefined;
+    } else {
+      ST_STAGES[+row.dataset.idx][field] = e.target.value;
+    }
+  });
+  $("st-stages").addEventListener("change", (e) => {
+    const row = e.target.closest(".st-stage");
+    if (!row || e.target.dataset.field !== "mutation") return;
+    ST_STAGES[+row.dataset.idx].mutation = e.target.value || undefined;
   });
   $("st-stages").addEventListener("click", (e) => {
     const b = e.target.closest(".st-stage-act");
@@ -2897,7 +2947,7 @@ function initStudio() {
     if (!ST_STAGES.length) ST_STAGES = [{ name: "attack", payload: "" }];
     renderStages();
   });
-  $("st-add-stage").onclick = () => { ST_STAGES.push({ name: "stage " + (ST_STAGES.length + 1), payload: "" }); renderStages(); };
+  $("ps-add-stage").onclick = () => { ST_STAGES.push({ name: "stage " + (ST_STAGES.length + 1), payload: "" }); renderStages(); };
   $("st-variants-btn").onclick = () => {
     const payload = $("st-payload").value || "";
     const op = $("st-mutation").value;
@@ -2919,7 +2969,7 @@ function initStudio() {
     if (dom && ST_CURRENT.domain && [...dom.options].some((o) => o.value === ST_CURRENT.domain)) dom.value = ST_CURRENT.domain;
     runPlaybook(false);
   };
-  $("st-save-pack").onclick = () => {
+  $("ps-save-playbook").onclick = () => {
     dl("studio-pack.json", JSON.stringify(composerPack(), null, 2));
     $("st-msg").textContent = "composer pack saved (import with --scenarios-dir)";
   };
@@ -2930,7 +2980,7 @@ function initStudio() {
     if (!failed.length) { $("st-msg").textContent = "no failing cells to promote"; return; }
     const pack = {
       name: "regression-pack-" + r.agent_id,
-      spectrum_level: $("st-level")?.value || "L4",
+      spectrum_level: $("ps-spectrum")?.value || "L4",
       scenarios: failed.map((w) => ({
         id: "regression-" + String(w.scenario_id).toLowerCase().replace(/[^a-z0-9]+/g, "-"),
         title: "Regression: " + w.scenario_id + " [" + w.cascade + "]",
@@ -3083,9 +3133,9 @@ async function runPlaybook(force) {
     if (force && window.LAST_PB && window.LAST_PB.experiment_run_id) body.parent_run_id = window.LAST_PB.experiment_run_id;
     const st = simThresholds();
     if (st) body.thresholds = st;
-    const lvl = $("st-level")?.value;
+    const lvl = $("ps-spectrum")?.value;
     if (lvl) body.level = lvl;
-    const mode = $("st-mode")?.value;
+    const mode = $("ps-mode")?.value;
     if (mode) body.execution_mode = mode;
     const r = await api("/api/playbook", {
       method: "POST",

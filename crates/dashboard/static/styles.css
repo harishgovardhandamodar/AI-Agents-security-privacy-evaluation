@@ -573,12 +573,14 @@ html[data-rail="iconic"] .rail-toggle { font-size: 0.85rem; padding: 0.45rem 0; 
 html[data-rail="iconic"] .ux-mode button { font-size: 0.55rem; letter-spacing: -0.02em; padding: 0.35rem 0; }
 html[data-rail="iconic"] .ux-mode button { font-size: 0.6rem; padding: 0.3rem 0.1rem; }
 
-.ledger-graph { overflow: auto; max-height: 430px; border: 1px solid var(--color-border); border-radius: 12px; padding: 0.5rem; background: var(--color-surface); margin-bottom: 0.8rem; }
+.ledger-graph { overflow: auto; height: min(74vh, 780px); border: 1px solid var(--color-border); border-radius: 12px; padding: 0.5rem; background: var(--color-surface); margin-bottom: 0.8rem; }
 .ledger-graph[hidden] { display: none; }
+.ledger-graph:fullscreen { height: 100%; border-radius: 0; background: var(--color-surface); }
+.ledger-graph-svg { display: block; }
 .lg-node { cursor: pointer; }
 .lg-node:hover rect, .lg-node:focus rect { stroke-width: 2.6px; }
-.lg-id { fill: var(--color-text-strong); font: 600 11px ui-monospace, monospace; }
-.lg-kind, .lg-fw { fill: var(--color-muted); font-size: 10px; }
+.lg-id { fill: var(--color-text-strong); font: 600 12px ui-monospace, monospace; }
+.lg-kind, .lg-fw { fill: var(--color-muted); font-size: 11px; }
 
 @media print {
   .app-side, .topbar .backends, footer, .row button, #res-subnav { display: none !important; }

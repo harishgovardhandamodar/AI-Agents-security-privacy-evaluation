@@ -4871,6 +4871,25 @@ function fourWayColor(fw) {
     : fw === "task-hijacked" ? "var(--color-danger)"
     : "var(--color-border-strong)";
 }
+let LEDGER_GRAPH_ZOOM = 1;
+let LEDGER_GRAPH_ZOOM_SET = false;
+let LEDGER_GRAPH_SIZE = { w: 0, h: 0 };
+function applyLedgerGraphZoom(fit) {
+  const box = $("ledger-graph");
+  if (!box || !LEDGER_GRAPH_SIZE.w) return;
+  const svg = box.querySelector("svg");
+  if (!svg) return;
+  if (fit || !LEDGER_GRAPH_ZOOM_SET) {
+    const avail = Math.max(320, box.clientWidth - 16);
+    LEDGER_GRAPH_ZOOM = Math.min(1.6, Math.max(0.25, avail / LEDGER_GRAPH_SIZE.w));
+  }
+  LEDGER_GRAPH_ZOOM = Math.min(4, Math.max(0.2, LEDGER_GRAPH_ZOOM));
+  svg.setAttribute("width", Math.round(LEDGER_GRAPH_SIZE.w * LEDGER_GRAPH_ZOOM));
+  svg.setAttribute("height", Math.round(LEDGER_GRAPH_SIZE.h * LEDGER_GRAPH_ZOOM));
+  svg.style.maxWidth = "none";
+  const label = $("ledger-graph-zoom-label");
+  if (label) label.textContent = Math.round(LEDGER_GRAPH_ZOOM * 100) + "%";
+}
 function renderLedgerGraph() {
   const box = $("ledger-graph");
   if (!box || box.hidden) return;
@@ -4894,10 +4913,18 @@ function renderLedgerGraph() {
     if (!byDepth.has(d)) byDepth.set(d, []);
     byDepth.get(d).push(r);
   });
+  // Wrap each depth band to at most PER_ROW nodes so the whole graph
+  // fits the pane width at readable size (scroll vertically for depth).
+  const PER_ROW = 5;
   const pos = new Map();
-  byDepth.forEach((arr, d) => arr.forEach((r, i) => pos.set(r.run_id, { x: 16 + i * 186, y: 16 + d * 84 })));
-  const W = Math.max(560, ...[...pos.values()].map((p) => p.x + 176));
-  const H = 32 + (Math.max(0, ...depth.values()) + 1) * 84;
+  let yCursor = 16;
+  [...byDepth.keys()].sort((a, b) => a - b).forEach((d) => {
+    const arr = byDepth.get(d);
+    arr.forEach((r, i) => pos.set(r.run_id, { x: 16 + (i % PER_ROW) * 186, y: yCursor + Math.floor(i / PER_ROW) * 64 }));
+    yCursor += Math.ceil(arr.length / PER_ROW) * 64 + 24;
+  });
+  const W = Math.max(560, ...[...pos.values()].map((p) => p.x + 186));
+  const H = yCursor + 8;
   const edgeRecs = recs.filter((r) => r.parent_run_id && byId.has(r.parent_run_id));
   const edges = edgeRecs.map((r) => {
     const a = pos.get(r.parent_run_id), b = pos.get(r.run_id);
@@ -4909,12 +4936,14 @@ function renderLedgerGraph() {
     return "<g class='lg-node' data-run='" + esc(r.run_id) + "' tabindex='0' role='button' aria-label='" + esc(r.run_id + " " + r.kind) + "'>" +
       "<rect x='" + p.x + "' y='" + p.y + "' width='170' height='52' rx='9' fill='var(--color-surface-elevated)' stroke='" + fourWayColor(r.four_way) + "' stroke-width='1.6'/>" +
       "<text x='" + (p.x + 10) + "' y='" + (p.y + 18) + "' class='lg-id'>" + esc(r.run_id.slice(0, 20)) + "</text>" +
-      "<text x='" + (p.x + 10) + "' y='" + (p.y + 34) + "' class='lg-kind'>" + esc(r.kind + " \u00b7 " + (r.agent_id || "\u2014")) + "</text>" +
+      "<text x='" + (p.x + 10) + "' y='" + (p.y + 34) + "' class='lg-kind'>" + esc((r.kind + " \u00b7 " + (r.agent_id || "\u2014")).slice(0, 27)) + "</text>" +
       "<text x='" + (p.x + 10) + "' y='" + (p.y + 47) + "' class='lg-fw'>" + esc(fw) + "</text></g>";
   }).join("");
-  box.innerHTML = "<svg viewBox='0 0 " + W + " " + H + "' width='100%' role='img' aria-label='Ledger graph: " + recs.length + " runs, edges parent to child'>" +
+  LEDGER_GRAPH_SIZE = { w: W, h: H };
+  box.innerHTML = "<svg class='ledger-graph-svg' viewBox='0 0 " + W + " " + H + "' width='" + W + "' height='" + H + "' role='img' aria-label='Ledger graph: " + recs.length + " runs, edges parent to child'>" +
     "<defs><marker id='lg-arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='context-stroke'/></marker></defs>" +
     edges + nodes + "</svg>";
+  applyLedgerGraphZoom(false);
   const msg = $("ledger-graph-msg");
   if (msg) msg.textContent = recs.length + " runs \u00b7 " + edgeRecs.length + " parent\u2192child edges \u00b7 click a node for its traceback";
 }
@@ -5022,8 +5051,26 @@ if ($("ledger-chain-toggle")) $("ledger-chain-toggle").onclick = () => {
 if ($("ledger-graph-toggle")) $("ledger-graph-toggle").onclick = () => {
   const g = $("ledger-graph");
   g.hidden = !g.hidden;
+  const zoom = $("ledger-graph-zoom");
+  if (zoom) zoom.hidden = g.hidden;
   if (!g.hidden) renderLedgerGraph();
 };
+if ($("ledger-graph-zoom-in")) $("ledger-graph-zoom-in").onclick = () => { LEDGER_GRAPH_ZOOM_SET = true; LEDGER_GRAPH_ZOOM *= 1.25; applyLedgerGraphZoom(false); };
+if ($("ledger-graph-zoom-out")) $("ledger-graph-zoom-out").onclick = () => { LEDGER_GRAPH_ZOOM_SET = true; LEDGER_GRAPH_ZOOM /= 1.25; applyLedgerGraphZoom(false); };
+if ($("ledger-graph-fit")) $("ledger-graph-fit").onclick = () => { LEDGER_GRAPH_ZOOM_SET = false; applyLedgerGraphZoom(true); };
+if ($("ledger-graph-full")) $("ledger-graph-full").onclick = () => {
+  const g = $("ledger-graph");
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else if (g.requestFullscreen) g.requestFullscreen().catch(() => {});
+};
+document.addEventListener("fullscreenchange", () => { if (!$("ledger-graph")?.hidden) applyLedgerGraphZoom(!LEDGER_GRAPH_ZOOM_SET); });
+if ($("ledger-graph")) $("ledger-graph").addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  LEDGER_GRAPH_ZOOM_SET = true;
+  LEDGER_GRAPH_ZOOM *= e.deltaY < 0 ? 1.1 : 0.9;
+  applyLedgerGraphZoom(false);
+}, { passive: false });
 if ($("ledger-graph")) $("ledger-graph").addEventListener("click", (e) => {
   const n = e.target.closest(".lg-node");
   if (n) openTrace(n.dataset.run);

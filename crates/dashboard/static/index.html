@@ -20,7 +20,7 @@
 <title>Agent Eval — Security / Privacy Dashboard</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/styles.css?v=3">
+<link rel="stylesheet" href="/styles.css?v=4">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to assessments</a>
@@ -440,7 +440,7 @@
       <div id="ledger-stats" class="row" style="flex-wrap:wrap;gap:0.4rem"></div>
       <div class="row"><button id="ledger-chain-toggle" class="mini">⛓ Blockchain view</button><button id="ledger-verify" class="mini">Verify chain</button><span id="chain-msg" class="msg"></span></div>
       <div id="ledger-chain" class="chain-strip" role="img" aria-label="Ledger blockchain blocks"></div>
-      <div class="row"><button id="ledger-graph-toggle" class="mini">Graph view</button><span id="ledger-graph-msg" class="hint"></span></div>
+      <div class="row"><button id="ledger-graph-toggle" class="mini">Graph view</button><span id="ledger-graph-msg" class="hint"></span><span id="ledger-graph-zoom" hidden><button id="ledger-graph-zoom-out" class="mini" title="Zoom out">−</button><span id="ledger-graph-zoom-label" class="hint">100%</span><button id="ledger-graph-zoom-in" class="mini" title="Zoom in">+</button><button id="ledger-graph-fit" class="mini" title="Fit graph to width">Fit</button><button id="ledger-graph-full" class="mini" title="Fullscreen graph">⛶ Full</button></span></div>
       <div id="ledger-graph" class="ledger-graph" hidden role="img" aria-label="Ledger parent-child graph"></div>
       <div class="cons-scroll" id="ledger-table"><p class="hint">Loading…</p></div>
     </div>
@@ -1376,6 +1376,6 @@ sw.agent("portfolio-lead", role="Portfolio Lead"); sw.agent("trader-1.2", role="
   <div id="diagram-viewport" class="diagram-viewport"><div id="diagram-stage"></div></div>
 </div>
 
-<script src="/app.js?v=3"></script>
+<script src="/app.js?v=4"></script>
 </body>
 </html>

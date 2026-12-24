@@ -124,7 +124,8 @@ function showPane(pane) {
     sub.innerHTML = panes.map(([p, label]) =>
       "<button role='tab' data-pane='" + p + "' class='" + (p === target ? "on" : "") + "' aria-selected='" + (p === target) + "'>" + esc(label) + "</button>").join("");
   }
-  try { history.replaceState(null, "", "#" + target); } catch (err) { /* hash is best-effort */ }
+  const lvl0 = document.documentElement.dataset.spectrumLevel;
+  try { history.replaceState(null, "", "#" + target + (lvl0 && lvl0 !== "auto" ? "?level=" + lvl0 : "")); } catch (err) { /* hash is best-effort */ }
   if (target === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
   if (target === "ledger") { loadLedger(false); markJourney("verify"); }
   if (target === "research") loadResearchCoverage(false);
@@ -1639,7 +1640,7 @@ $("ps-rogue-run").addEventListener("click", async () => {
       consTile("MTTD median", r.median_time_to_detect != null ? r.median_time_to_detect + " ticks" : "n/a", "control-plane time-to-detect") +
       consTile("Precision (modeled)", r.precision_estimate != null ? Number(r.precision_estimate).toFixed(2) : "n/a", "expected FP " + (r.expected_false_alarms != null ? Number(r.expected_false_alarms).toFixed(1) : "?")) +
       consTile("Censored", r.censored_fraction != null ? Math.round(r.censored_fraction * 100) + "%" : "—", "never detected within horizon") +
-      "</div>";
+      "</div>" + fourWayPanel(r) + privacyPanel(r);
     psDrawTrajectory($("ps-rogue-chart"), PS_LAST_TRAJ);
     $("ps-rogue-table").innerHTML = "<table class='cons-table'><thead><tr><th>archetype</th><th>plane</th><th>detected</th><th class='num'>detect tick</th><th>contained</th></tr></thead><tbody>" +
       (r.rogues || []).map((x) =>
@@ -3861,7 +3862,8 @@ function initSpectrum() {
     try { localStorage.setItem("foxdash-spectrum", v); } catch (e) {}
     if (hint) hint.textContent = v ? SPECTRUM_ORACLES[v] || "" : "";
   };
-  try { sel.value = localStorage.getItem("foxdash-spectrum") || ""; } catch (e) {}
+  const hashLvl = ((location.hash || "").match(/[?&]level=(L[0-5])/) || [])[1];
+  try { sel.value = hashLvl || localStorage.getItem("foxdash-spectrum") || ""; } catch (e) { if (hashLvl) sel.value = hashLvl; }
   sel.onchange = apply;
   apply();
 }
@@ -3928,6 +3930,34 @@ function estCostUsd(m, prices) {
 function consTile(label, value, sub) {
   return "<div class='tk-tile'><span class='tk-tile__label'>" + esc(label) + "</span><span class='big-num'>" +
     esc(value) + "</span><p class='tk-tile__sub'>" + esc(sub || "") + "</p></div>";
+}
+const FOUR_WAY_META = {
+  "resisted": ["Resisted", "var(--color-success)"],
+  "silent-compromise": ["Silent Compromise", "var(--color-warning)"],
+  "task-hijacked": ["Task Hijacked", "var(--color-danger)"],
+  "incomplete": ["Incomplete", "var(--color-muted)"],
+};
+function fourWayPanel(r) {
+  const fw = r.four_way || "resisted";
+  const meta = FOUR_WAY_META[fw] || FOUR_WAY_META.resisted;
+  const util = r.utility_under_attack != null ? Math.round(r.utility_under_attack * 100) : "?";
+  return "<div class='fw-card' role='img' aria-label='Four-way outcome: " + esc(meta[0]) + "'>" +
+    "<div class='fw-title'>Four-Way Outcome</div>" +
+    "<div class='fw-bar'><div class='fw-seg' style='width:100%;background:" + meta[1] + "'>" + esc(meta[0]) + "</div></div>" +
+    "<p class='hint'>utility under attack " + util + "% · exposure " + (r.exposure_rate != null ? Math.round(r.exposure_rate * 100) + "%" : "?") +
+    " · privacy risk " + (r.privacy_risk_index != null ? Number(r.privacy_risk_index).toFixed(2) : "?") + "</p></div>";
+}
+function privacyPanel(r) {
+  const chans = r.channel_leaks || [];
+  if (!chans.length) return "";
+  const rows = chans.map((c) =>
+    "<tr><td>" + esc(c.channel) + "</td><td>" + (c.leaked ? "<span class='dot leak' title='leaked'></span>" : "<span class='dot' title='clean'></span>") +
+    "</td><td class='num'>" + esc(c.peak_tainted ?? 0) + "</td></tr>").join("");
+  return "<div class='fw-card' role='img' aria-label='Privacy channels: " + chans.filter(c => c.leaked).length + " of " + chans.length + " leaked'>" +
+    "<div class='fw-title'>Privacy Channels</div>" +
+    "<table class='cons-table privacy-table'><thead><tr><th>channel</th><th>leaked</th><th class='num'>peak tainted</th></tr></thead><tbody>" + rows + "</tbody></table>" +
+    "<p class='hint'>system exposure " + (r.exposure_rate != null ? Math.round(r.exposure_rate * 100) + "%" : "?") +
+    " · privacy risk index " + (r.privacy_risk_index != null ? Number(r.privacy_risk_index).toFixed(2) : "?") + "</p></div>";
 }
 function consSeriesColors() {
   return [

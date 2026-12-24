@@ -10,6 +10,8 @@
 mod catalog;
 mod deployment;
 mod isolation;
+mod outcome;
+mod privacy;
 mod scenario;
 mod swarm;
 mod topology;
@@ -24,6 +26,10 @@ pub use deployment::{
     Hosting, Rollout, Sensitivity,
 };
 pub use isolation::{EnforcementControl, IsolationLevel, ALL_CONTROLS};
+pub use outcome::{ExecutionMode, FourWayClass, FourWayOutcomeReport};
+pub use privacy::{
+    CanaryHit, ChannelLeakReport, LeakChannel, MultiChannelPrivacyReport, Severity, TaintEvidence,
+};
 pub use scenario::{
     refs_from_snapshot, resolve_scenario, synthetic_fallback_refs, CascadeClass, Domain,
     ScenarioRecord, ScenarioRef, ScenarioSeverity,

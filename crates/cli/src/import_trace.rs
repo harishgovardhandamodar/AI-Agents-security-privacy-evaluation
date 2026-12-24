@@ -198,6 +198,7 @@ fn normalize_record(v: &serde_json::Value, format: TraceFormat) -> NormalizedTra
         memory_writes: vec![],
         logs: vec![],
         generated_files: vec![],
+        ..Default::default()
     };
 
     match format {

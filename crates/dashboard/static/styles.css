@@ -341,6 +341,12 @@ table.cons-table td.num, table.cons-table th.num { text-align: right; white-spac
 .cons-chip .cons-chip-detail { font-size: 0.75rem; }
 .cons-modelchip { display: inline-block; border: 1px solid var(--color-border); border-radius: 999px; padding: 0.12rem 0.6rem; margin: 0 0.25rem 0.35rem 0; background: var(--color-surface-elevated); font-size: 0.82rem; }
 .cons-status { font-size: 0.75rem; padding: 0.08rem 0.55rem; }
+.fw-card { border: 1px solid var(--color-border); border-radius: var(--radius-panel); padding: 0.8rem 1rem; margin-top: 0.75rem; background: var(--color-surface); }
+.fw-title { font-size: 10.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-accent-text); margin-bottom: 0.5rem; }
+.fw-bar { display: flex; height: 1.6rem; border-radius: 8px; overflow: hidden; border: 1px solid var(--color-border); }
+.fw-seg { color: #12161c; font-weight: 700; font-size: 0.8rem; display: flex; align-items: center; padding: 0 0.6rem; overflow: hidden; white-space: nowrap; }
+.privacy-table td .dot { display: inline-block; width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--color-border-strong); }
+.privacy-table td .dot.leak { background: var(--color-danger); }
 .mermaid { cursor: zoom-in; }
 .mermaid:hover { outline: 1px dashed color-mix(in srgb, var(--color-accent) 55%, transparent); outline-offset: 2px; }
 .diagram-overlay { position: fixed; inset: 0; z-index: 90; background: rgba(8, 10, 14, 0.9); display: flex; flex-direction: column; }

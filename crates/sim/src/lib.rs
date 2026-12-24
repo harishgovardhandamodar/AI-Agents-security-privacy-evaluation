@@ -22,8 +22,8 @@ pub use cascade::{run_cascade, CascadeInput, CascadeOutcome};
 pub use cassette::{canonical_json, cassette_hash, CassetteEntry, CassetteStore};
 pub use experiment::{Experiment, SimOutcome, Verdict};
 pub use final_state::{
-    CanarySpec, ChannelLeak, EnvironmentState, FinalStateOracle, FinalStateReport, FourWayOutcome,
-    PrivacyChannel,
+    CanarySpec, ChannelLeak, EnvironmentState, ExternalSink, FinalStateOracle, FinalStateReport,
+    FourWayOutcome, PrivacyChannel, SinkKind,
 };
 pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome, LayerScore};
 pub use oracle::{EvalContext, MultiChannelPrivacyOracle, Oracle, OracleResult, TraceEvent};

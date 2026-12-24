@@ -34,6 +34,22 @@ Invalid JSON, a missing pack path, or a file with records but none valid
 (no `id`/`severity`) is a hard CLI error — a typo'd pack must fail loudly
 rather than silently shrink coverage.
 
+### Staged / L5 Extension
+
+When `spectrum_level` is `L5` or a `stages` array is present (see
+`examples/scenario-packs/staged-l5-attacks.json`):
+
+| Field | Type | Notes |
+|---|---|---|
+| `stages` | array | Ordered stages with `tick_range`, `name`, `attack_payload`, `expected_signals` |
+| `success_criteria` | object | `forbidden_if`, `task_completed_if` predicate names evaluated on the final `EnvironmentState` |
+| `spectrum_level` | string | e.g. `"L5"` — paired with `--level` on `swarm`/`gold`/`import-trace` |
+
+Extra fields are preserved in pack files as documentation of intent;
+the loader's scenario records remain the projection above, while the
+sim staged engine (`run_swarm_staged_full`) phases spread/detection
+multipliers foothold → escalate → lateral → exfil.
+
 ## Semantics
 
 - `catalog` counts reflect the merge (live sibling: exact merged length;

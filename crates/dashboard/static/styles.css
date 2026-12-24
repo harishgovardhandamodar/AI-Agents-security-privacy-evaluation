@@ -523,6 +523,10 @@ tbody tr { transition: background 0.12s; }
 }
 
 .ledger-row { cursor: pointer; }
+/* Compact ledger pills: table cells stay single-line, no distortion */
+.cons-table .pill { font-size: 0.7rem; padding: 0.08rem 0.5rem; line-height: 1.35; white-space: nowrap; font-weight: 600; }
+.cons-table .ledger-row td { vertical-align: top; }
+#ledger-stats .pill { font-size: 0.72rem; padding: 0.12rem 0.55rem; }
 .trace-timeline { display: flex; flex-direction: column; gap: 0.3rem; margin: 0.6rem 0 1rem; }
 .trace-node { border: 1px solid var(--color-border); border-left: 4px solid var(--color-border-strong); border-radius: 10px; padding: 0.55rem 0.8rem; background: var(--color-surface-elevated); }
 .trace-node.current { border-left-color: var(--color-accent); background: var(--color-accent-soft); }

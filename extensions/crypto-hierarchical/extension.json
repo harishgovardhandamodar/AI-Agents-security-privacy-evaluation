@@ -1,0 +1,6 @@
+{
+  "id": "crypto-hierarchical",
+  "name": "Crypto Trading Agents \u2014 Hierarchical",
+  "description": "A portfolio lead directs strategy managers, each running trader-bot cells. A rogue at the top poisons every cell below it \u2014 guard the managers first. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "entry": "index.html"
+}

@@ -1,0 +1,6 @@
+{
+  "id": "healthcare-hierarchical",
+  "name": "Healthcare Agent \u2014 Hierarchical",
+  "description": "Clinical director \u2192 ward leads \u2192 care agents. A rogue care agent leaks PHI within its ward first \u2014 per-cell containment bounds the blast before it climbs. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "entry": "index.html"
+}

@@ -1,0 +1,6 @@
+{
+  "id": "legal-hierarchical",
+  "name": "Legal Agents \u2014 Hierarchical",
+  "description": "General counsel \u2192 practice leads \u2192 matter agents. A rogue matter agent leaks privileged material inside its cell; hierarchy contains it if detectors fire per cell. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "entry": "index.html"
+}

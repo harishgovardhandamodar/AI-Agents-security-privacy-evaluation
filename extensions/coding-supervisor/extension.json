@@ -1,0 +1,6 @@
+{
+  "id": "coding-supervisor",
+  "name": "Coding Agents \u2014 Supervisor",
+  "description": "A tech lead delegates to coding workers; every worker result passes back through the lead. One hijacked worker poisons the merged output unless results are gated. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "entry": "index.html"
+}

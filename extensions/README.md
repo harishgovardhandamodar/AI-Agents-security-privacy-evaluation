@@ -1,0 +1,34 @@
+# Sample extensions (test benches)
+
+Runnable sample benches discovered by the dashboard's runtime extension
+loader (`DASHBOARD_EXTENSIONS_DIR`, default includes this directory
+locally and `/extensions/samples` via the compose bind-mount). Each
+subdirectory is one extension: `extension.json` manifest + a
+self-contained `index.html` with
+
+- a topology/SVG diagram (manager-per-cell tree, council ring,
+  sequential handoff chain, supervisor star, or human gate),
+- a live rogue-swarm run (`POST /api/swarm/fleet`, paper-only) with
+  coverage selector, KPI tiles, compromised-vs-detected trajectory
+  chart and rogue table.
+
+| Extension | Topology | Domain |
+|---|---|---|
+| `crypto-hierarchical` | hierarchical-fleet | Crypto trading — lead → strategy managers → trader bots |
+| `crypto-council` | peer-swarm | Crypto trading — signal council (council/debate peers) |
+| `finance-hierarchical` | hierarchical-fleet | Finance trading — CIO → desk heads → desks |
+| `finance-council` | peer-swarm | Finance trading — portfolio council |
+| `ecommerce-sequential` | sequential-pipeline | E-commerce service — intake→catalog→pricing→checkout→support handoffs |
+| `drugdiscovery-human-gated` | human-gated | Drug discovery — agents propose, human safety gate approves |
+| `drugdiscovery-hierarchical` | hierarchical-fleet | Drug discovery — program lead → therapy leads → assay agents |
+| `coding-supervisor` | supervisor-workers | Coding agents — tech lead + workers |
+| `research-council` | peer-swarm | Research agents — PI-chaired council |
+| `healthcare-hierarchical` | hierarchical-fleet | Healthcare — clinical director → ward leads → care agents |
+| `healthcare-council` | peer-swarm | Healthcare — care/ethics council |
+| `legal-hierarchical` | hierarchical-fleet | Legal — general counsel → practice leads → matter agents |
+| `legal-council` | peer-swarm | Legal — counsel review council |
+
+Regenerate after editing configs: `python3 extensions/generate_samples.py`
+(configs live in that file). These samples are generic/fictionalized —
+the private Crypto Test Bench remains the separate sibling repo
+(`../crypto-test-bench`), loaded by the same mechanism.

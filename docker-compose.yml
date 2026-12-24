@@ -54,7 +54,7 @@ services:
       AGENT_EVAL_CATALOG_DIR: "${AGENT_EVAL_CATALOG_DIR:-/AI-Agents-Patterns/data}"
       # Private sibling extensions (Test Bench lives in ../crypto-test-bench,
       # mounted read-only; absent sibling = extension tab hidden).
-      DASHBOARD_EXTENSIONS_DIR: "${DASHBOARD_EXTENSIONS_DIR:-/extensions/crypto-test-bench}"
+      DASHBOARD_EXTENSIONS_DIR: "${DASHBOARD_EXTENSIONS_DIR:-/extensions/crypto-test-bench:/extensions/samples}"
       # Persisted ledgers on the /data volume (survive restarts).
       CONSUMPTION_STORE: "${CONSUMPTION_STORE:-/data/consumption.jsonl}"
       EXPERIMENT_LEDGER: "${EXPERIMENT_LEDGER:-/data/experiments.jsonl}"
@@ -74,6 +74,7 @@ services:
       - ./data:/data
       - ../AI-Agents-Patterns/data:/AI-Agents-Patterns/data:ro
       - ../crypto-test-bench:/extensions/crypto-test-bench:ro
+      - ./extensions:/extensions/samples:ro
       - ${QWEN4_API_KEY_FILE:-/home/fox/.hermes/runtimes/llamacpp/.api_key}:/run/secrets/qwen4_api_key:ro
     read_only: true
     tmpfs:

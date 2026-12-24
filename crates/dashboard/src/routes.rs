@@ -5801,12 +5801,26 @@ fn extension_candidate_dirs() -> Vec<std::path::PathBuf> {
     vec![
         std::path::PathBuf::from("../crypto-test-bench"),
         std::path::PathBuf::from("/extensions/crypto-test-bench"),
+        std::path::PathBuf::from("extensions"),
+        std::path::PathBuf::from("/extensions/samples"),
     ]
 }
 
 fn discover_extensions() -> Vec<ExtensionInfo> {
     let mut out = Vec::new();
-    for dir in extension_candidate_dirs() {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    for cand in extension_candidate_dirs() {
+        if cand.join("extension.json").is_file() {
+            dirs.push(cand);
+        } else if let Ok(rd) = std::fs::read_dir(&cand) {
+            // Container dir: immediate subdirectories are extensions
+            // (e.g. this repo's extensions/ sample collection).
+            let mut subs: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            subs.sort();
+            dirs.extend(subs);
+        }
+    }
+    for dir in dirs {
         let manifest_path = dir.join("extension.json");
         let Ok(text) = std::fs::read_to_string(&manifest_path) else { continue };
         let Ok(m) = serde_json::from_str::<serde_json::Value>(&text) else { continue };

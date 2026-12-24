@@ -58,16 +58,25 @@ The dashboard can load **private sibling repos as extensions** without
 their code ever entering this repo: a sibling directory containing
 `extension.json` (`{id, name, description, entry}`) is discovered at
 request time (`GET /api/extensions`, dirs from
-`DASHBOARD_EXTENSIONS_DIR` or default `../crypto-test-bench` /
-`/extensions/crypto-test-bench` in Docker via the read-only sibling
-mount in compose), served under `/extensions/{id}/…` with
+`DASHBOARD_EXTENSIONS_DIR` (colon-separated extension roots or
+containers of extensions; defaults include `../crypto-test-bench`,
+`/extensions/crypto-test-bench`, and this repo’s `extensions/`
+sample collection, mounted at `/extensions/samples` in Docker),
+served under `/extensions/{id}/…` with
 canonical-path traversal protection, and shown as a Swarms-group tab
 hosting it in an iframe. Absent sibling ⇒ tab hidden. The Crypto
 Test Bench (fictionalized trade-agent design/evaluations/reporting)
 lives in `../crypto-test-bench` (local-only, no remote) and loads
 this way; its registry remains the single source for the mapping
-test in this repo. See `docs/QUAI-RADAR-TRADE-EVAL.md` for the
-(machine-readable) mapping the extension presents.
+test in this repo. The Test Bench tab’s extension selector lists
+every discovered extension: the private crypto bench plus the
+13 sample benches under `extensions/` (crypto/finance ×
+hierarchical+council, e-commerce sequential, drug-discovery
+human-gated+hierarchical, coding supervisor, research council,
+healthcare/legal × hierarchical+council) — each with topology
+SVG, live fleet runs, trajectory chart and rogue table.
+See `docs/QUAI-RADAR-TRADE-EVAL.md` for the mapping the private
+bench presents.
 
 ## API
 

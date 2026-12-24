@@ -36,14 +36,16 @@ const TAB_GROUPS = {
 const PANE_GROUP = {};
 Object.entries(TAB_GROUPS).forEach(([g, panes]) => panes.forEach(([p]) => { PANE_GROUP[p] = g; }));
 const GROUP_LAST_PANE = {};
-let EXT_CRYPTO_OK = false;
+let EXT_ANY_OK = false;
+let EXT_LIST = [];
+let EXT_SELECTED = null;
 function showPane(pane) {
-  if (pane === "testbench" && !EXT_CRYPTO_OK) return false;
+  if (pane === "testbench" && !EXT_ANY_OK) return false;
   const group = PANE_GROUP[pane] || (TAB_GROUPS[pane] ? pane : null);
   if (!group) return false;
   if (pane === "testbench") {
     const f = $("tbext-frame");
-    if (f && !f.getAttribute("src")) f.setAttribute("src", "/extensions/crypto-test-bench/");
+    if (f && !f.getAttribute("src")) f.setAttribute("src", "/extensions/" + (EXT_SELECTED || "crypto-test-bench") + "/");
   }
   const target = TAB_GROUPS[group].some(([p]) => p === pane) ? pane : GROUP_LAST_PANE[group] || TAB_GROUPS[group][0][0];
   GROUP_LAST_PANE[group] = target;
@@ -55,7 +57,7 @@ function showPane(pane) {
   document.querySelectorAll("main .tab").forEach((sec) => sec.classList.toggle("on", sec.id === "tab-" + target));
   const sub = $("subtabs");
   if (sub) {
-    const panes = (TAB_GROUPS[group] || []).filter(([p]) => p !== "testbench" || EXT_CRYPTO_OK);
+    const panes = (TAB_GROUPS[group] || []).filter(([p]) => p !== "testbench" || EXT_ANY_OK);
     sub.hidden = panes.length < 2;
     sub.innerHTML = panes.map(([p, label]) =>
       "<button role='tab' data-pane='" + p + "' class='" + (p === target ? "on" : "") + "' aria-selected='" + (p === target) + "'>" + esc(label) + "</button>").join("");
@@ -5174,15 +5176,32 @@ function initA11y() {
   (async () => {
     try {
       const r = await api("/api/extensions");
-      const ext = (r.extensions || []).find((e) => e.id === "crypto-test-bench");
+      const exts = r.extensions || [];
+      const ext = exts.find((e) => e.id === "crypto-test-bench") || exts[0];
       if (ext) {
-        EXT_CRYPTO_OK = true;
+        EXT_ANY_OK = true;
+        EXT_LIST = exts;
+        EXT_SELECTED = ext.id;
         const rb = document.querySelector('button[data-tab="testbench"]');
         if (rb) rb.hidden = false;
+        const sel = $("tbext-select");
+        if (sel) {
+          sel.innerHTML = exts.map((e) => "<option value='" + esc(e.id) + "'" + (e.id === ext.id ? " selected" : "") + ">" + esc(e.name || e.id) + "</option>").join("");
+          sel.onchange = () => {
+            EXT_SELECTED = sel.value;
+            const e2 = EXT_LIST.find((x) => x.id === EXT_SELECTED);
+            const t2 = $("tbext-title");
+            if (t2 && e2) t2.textContent = e2.name || EXT_SELECTED;
+            const h2 = $("tbext-hint");
+            if (h2 && e2 && e2.description) h2.textContent = e2.description + " Loaded at runtime from a sibling extension repo — its code is never part of this repo.";
+            const f2 = $("tbext-frame");
+            if (f2) f2.setAttribute("src", "/extensions/" + EXT_SELECTED + "/");
+          };
+        }
         const t = $("tbext-title");
         if (t) t.textContent = ext.name || "Crypto Test Bench";
         const h = $("tbext-hint");
-        if (h && ext.description) h.textContent = ext.description + " Loaded at runtime from the private sibling repo — its code is never part of this repo.";
+        if (h && ext.description) h.textContent = ext.description + " Loaded at runtime from a sibling extension repo — its code is never part of this repo.";
         if ((location.hash || "").includes("testbench")) {
           showPane("testbench");
         } else {

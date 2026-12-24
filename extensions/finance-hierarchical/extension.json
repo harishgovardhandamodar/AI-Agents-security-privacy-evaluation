@@ -1,0 +1,6 @@
+{
+  "id": "finance-hierarchical",
+  "name": "Finance Trading Agents \u2014 Hierarchical",
+  "description": "CIO office \u2192 desk heads \u2192 trading desks. Desk-level rogues are contained per cell; a compromised desk head is the blast multiplier. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "entry": "index.html"
+}

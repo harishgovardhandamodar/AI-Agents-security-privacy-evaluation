@@ -1910,6 +1910,13 @@ async fn extension_discovery_serves_sibling_and_blocks_traversal() {
     let trav_status = trav.status().as_u16();
     let trav_body = trav.text().await.unwrap_or_default();
     std::env::remove_var("DASHBOARD_EXTENSIONS_DIR");
+    // Container-dir discovery: env points at a parent whose subdirs are
+    // extensions (the repo's extensions/ sample collection shape).
+    let (addr3, c3) = spawn_server().await;
+    std::env::set_var("DASHBOARD_EXTENSIONS_DIR", &root);
+    let list3: serde_json::Value = c3.get(format!("http://{addr3}/api/extensions")).send().await.unwrap().json().await.unwrap();
+    std::env::remove_var("DASHBOARD_EXTENSIONS_DIR");
+    assert!(list3["extensions"].as_array().unwrap().iter().any(|e| e["id"] == "crypto-test-bench"), "container scan: {list3}");
     let _ = std::fs::remove_dir_all(&root);
     assert!(body.contains("EXT-INDEX-OK"), "{body}");
     assert!(js.contains("EXT-JS-OK"), "{js}");

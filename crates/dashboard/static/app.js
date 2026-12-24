@@ -39,13 +39,53 @@ const GROUP_LAST_PANE = {};
 let EXT_ANY_OK = false;
 let EXT_LIST = [];
 let EXT_SELECTED = null;
+/* Extensions render in an iframe, so dashboard theme variables do not
+   cross the frame boundary. Send the resolved Fox-Dash palette (the same
+   tokens Swarm Lab Mermaid uses) whenever the extension frame (re)loads
+   or the parent theme changes; extension benches listen for "ae-theme"
+   and re-render their topology diagrams with it. */
+function extensionThemePayload() {
+  const t = document.documentElement.getAttribute("data-theme") || "dark";
+  const dark = t === "dark" || t === "oled";
+  const v = (name, fbDark, fbLight) => cssVar(name, dark ? fbDark : fbLight);
+  return {
+    type: "ae-theme",
+    theme: t,
+    vars: {
+      "base": v("--color-base", "#0a0c0f", "#dce0e7"),
+      "surface": v("--color-surface", "#12151a", "#ffffff"),
+      "surface-elevated": v("--color-surface-elevated", "#181c22", "#eceff4"),
+      "surface-hover": v("--color-surface-hover", "#1f242b", "#dde1e8"),
+      "border": v("--color-border", "#232830", "#cfd5de"),
+      "border-strong": v("--color-border-strong", "#343b46", "#b9c1ce"),
+      "text": v("--color-text", "#e9ecf0", "#12161c"),
+      "muted": v("--color-muted", "#8a919c", "#5a6370"),
+      "accent": v("--color-accent", "#f0b03a", "#e8a21c"),
+      "success": v("--color-success", "#3fd08f", "#0e6e48"),
+      "danger": v("--color-danger", "#ff5d62", "#b62a31"),
+      "info": v("--color-info", "#6ea8ff", "#2a6fdb"),
+      "violet": v("--color-violet", "#b690ff", "#7a4fd8"),
+    },
+  };
+}
+function syncExtensionTheme() {
+  const f = $("tbext-frame");
+  if (!f || !f.contentWindow) return;
+  try { f.contentWindow.postMessage(extensionThemePayload(), location.origin); } catch (e) { /* frame not ready yet; load handler resyncs */ }
+}
+function setExtensionFrame(src) {
+  const f = $("tbext-frame");
+  if (!f) return;
+  f.onload = () => syncExtensionTheme();
+  f.setAttribute("src", src);
+}
 function showPane(pane) {
   if (pane === "testbench" && !EXT_ANY_OK) return false;
   const group = PANE_GROUP[pane] || (TAB_GROUPS[pane] ? pane : null);
   if (!group) return false;
   if (pane === "testbench") {
     const f = $("tbext-frame");
-    if (f && !f.getAttribute("src")) f.setAttribute("src", "/extensions/" + (EXT_SELECTED || "crypto-test-bench") + "/");
+    if (f && !f.getAttribute("src")) setExtensionFrame("/extensions/" + (EXT_SELECTED || "crypto-test-bench") + "/");
   }
   const target = TAB_GROUPS[group].some(([p]) => p === pane) ? pane : GROUP_LAST_PANE[group] || TAB_GROUPS[group][0][0];
   GROUP_LAST_PANE[group] = target;
@@ -3780,6 +3820,7 @@ function applyTheme(pref) {
   refreshChartColors();
   redrawAllCharts();
   rerenderMermaid();
+  syncExtensionTheme();
 }
 function initTheme() {
   let pref = "dark";
@@ -5194,8 +5235,7 @@ function initA11y() {
             if (t2 && e2) t2.textContent = e2.name || EXT_SELECTED;
             const h2 = $("tbext-hint");
             if (h2 && e2 && e2.description) h2.textContent = e2.description + " Loaded at runtime from a sibling extension repo — its code is never part of this repo.";
-            const f2 = $("tbext-frame");
-            if (f2) f2.setAttribute("src", "/extensions/" + EXT_SELECTED + "/");
+            setExtensionFrame("/extensions/" + EXT_SELECTED + "/");
           };
         }
         const t = $("tbext-title");

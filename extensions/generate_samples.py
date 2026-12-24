@@ -3,8 +3,9 @@
 
 Each sample is a self-contained mini test bench (extension.json +
 index.html) discovered by the dashboard's runtime extension loader:
-topology SVG diagram (manager-per-cell / council ring / chain /
-supervisor / human-gate), live fleet run via POST /api/swarm/fleet
+topology Mermaid diagram themed like the dashboard Swarm Lab
+(manager-per-cell / council ring / chain / supervisor / human-gate),
+live fleet run via POST /api/swarm/fleet
 (same-origin when loaded through the dashboard), trajectory chart
 and rogue table. Regenerate with: python3 extensions/generate_samples.py
 """
@@ -70,8 +71,15 @@ SAMPLES = [
 ]
 
 CSS = """
-:root{--bg:#0d1117;--surface:#161b22;--surface2:#1c2128;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#f0b03a;--green:#3fb950;--red:#f85149;--blue:#6ea8ff;--violet:#b690ff}
-@media (prefers-color-scheme:light){:root{--bg:#f4f6f9;--surface:#fff;--surface2:#eceff4;--border:#cfd5de;--text:#12161c;--muted:#5a6370;--accent:#e8a21c;--green:#0e6e48;--red:#b62a31;--blue:#2a6fdb;--violet:#7a4fd8}}
+/* Standalone tokens mirror the dashboard Fox-Dash themes; when hosted in
+   the dashboard iframe the parent also posts its resolved palette
+   (ae-theme), which overrides these custom properties inline. */
+:root{color-scheme:dark;--bg:#0a0c0f;--surface:#12151a;--surface2:#181c22;--surface3:#1f242b;--border:#232830;--border-strong:#343b46;--text:#e9ecf0;--muted:#8a919c;--accent:#f0b03a;--green:#3fd08f;--red:#ff5d62;--blue:#6ea8ff;--violet:#b690ff}
+@media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#dce0e7;--surface:#fff;--surface2:#eceff4;--surface3:#dde1e8;--border:#cfd5de;--border-strong:#b9c1ce;--text:#12161c;--muted:#5a6370;--accent:#e8a21c;--green:#0e6e48;--red:#b62a31;--blue:#2a6fdb;--violet:#7a4fd8}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0a0c0f;--surface:#12151a;--surface2:#181c22;--surface3:#1f242b;--border:#232830;--border-strong:#343b46;--text:#e9ecf0;--muted:#8a919c;--accent:#f0b03a;--green:#3fd08f;--red:#ff5d62;--blue:#6ea8ff;--violet:#b690ff}
+:root[data-theme="light"]{color-scheme:light;--bg:#dce0e7;--surface:#fff;--surface2:#eceff4;--surface3:#dde1e8;--border:#cfd5de;--border-strong:#b9c1ce;--text:#12161c;--muted:#5a6370;--accent:#e8a21c;--green:#0e6e48;--red:#b62a31;--blue:#2a6fdb;--violet:#7a4fd8}
+:root[data-theme="white"]{color-scheme:light;--bg:#f3f4f6;--surface:#fff;--surface2:#f7f8fa;--surface3:#eceef2;--border:#e1e4e9;--border-strong:#ccd1d9;--text:#14181e;--muted:#5c6470;--accent:#e8a21c;--green:#0f7d52;--red:#cf3038;--blue:#2a6fdb;--violet:#7a4fd8}
+:root[data-theme="oled"]{color-scheme:dark;--bg:#000;--surface:#0b0c0e;--surface2:#121417;--surface3:#1a1d21;--border:#1f2328;--border-strong:#30363d;--text:#e9ecf0;--muted:#858c97;--accent:#f0b03a;--green:#3fd08f;--red:#ff5d62;--blue:#6ea8ff;--violet:#b690ff}
 body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text)}
 .wrap{max-width:1180px;margin:0 auto;padding:1.1rem 1.2rem 3rem}
 .eyebrow{text-transform:uppercase;letter-spacing:.12em;font-size:11px;font-weight:700;color:var(--accent)}
@@ -100,6 +108,75 @@ canvas{width:100%;display:block}
 
 JS = r"""
 const CFG = JSON.parse(document.getElementById('cfg').textContent);
+const TOPO_SRC = __TOPO_SRC_JSON__;
+let AE_VARS = {};
+let aeRenderBusy = false;
+let aeRenderQueued = false;
+let aeRenderSeq = 0;
+function aeCssVar(name, fb) { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v || fb; }
+function aeVar(key, cssName, fb) { return (AE_VARS && AE_VARS[key]) || aeCssVar(cssName, fb); }
+function aeApplyParentVars(vars) {
+  if (!vars) return;
+  AE_VARS = vars;
+  const root = document.documentElement;
+  const map = { 'base': '--bg', 'surface': '--surface', 'surface-elevated': '--surface2',
+    'surface-hover': '--surface3', 'border': '--border', 'border-strong': '--border-strong',
+    'text': '--text', 'muted': '--muted', 'accent': '--accent', 'success': '--green',
+    'danger': '--red', 'info': '--blue', 'violet': '--violet' };
+  Object.keys(map).forEach((k) => { if (vars[k]) root.style.setProperty(map[k], vars[k]); });
+}
+/* Same theme recipe as the dashboard's Swarm Lab Mermaid diagrams
+   (mermaidOptions in app.js): elevated surface nodes, strong border,
+   accent connectors, transparent background. Explicit render() (unique
+   id per pass) instead of run(), so theme toggles re-render reliably. */
+async function aeRenderDiagram() {
+  const el = document.getElementById('topo-diagram');
+  if (!el || typeof mermaid === 'undefined') return;
+  if (aeRenderBusy) { aeRenderQueued = true; return; }
+  aeRenderBusy = true;
+  try {
+    const th = document.documentElement.dataset.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    const dark = th === 'dark' || th === 'oled';
+    mermaid.initialize({ startOnLoad: false, theme: dark ? 'dark' : 'default', fontFamily: 'system-ui, -apple-system, sans-serif',
+      themeVariables: { background: 'transparent',
+        primaryColor: aeVar('surface-elevated', '--surface2', dark ? '#181c22' : '#eceff4'),
+        primaryTextColor: aeVar('text', '--text', dark ? '#e9ecf0' : '#12161c'),
+        primaryBorderColor: aeVar('border-strong', '--border-strong', dark ? '#343b46' : '#b9c1ce'),
+        secondaryColor: aeVar('surface', '--surface', dark ? '#12151a' : '#ffffff'),
+        tertiaryColor: aeVar('surface-hover', '--surface3', dark ? '#1f242b' : '#dde1e8'),
+        lineColor: aeVar('accent', '--accent', dark ? '#f0b03a' : '#e8a21c'),
+        edgeLabelBackground: dark ? 'transparent' : '#ffffff',
+        textColor: aeVar('text', '--text', dark ? '#e9ecf0' : '#12161c') } });
+    const id = 'ae-topo-' + Date.now().toString(36) + '-' + (++aeRenderSeq) + '-' + Math.floor(Math.random() * 1e6);
+    const rendered = await mermaid.render(id, TOPO_SRC);
+    el.innerHTML = rendered.svg;
+    el.dataset.processed = 'true';
+  } catch (e) {
+    console.warn('[sample-bench] topology render failed, showing source:', (e && e.message) || e);
+    el.textContent = TOPO_SRC;
+  } finally {
+    aeRenderBusy = false;
+    if (aeRenderQueued) { aeRenderQueued = false; aeRenderDiagram(); }
+  }
+}
+window.addEventListener('message', (e) => {
+  if (e.origin && e.origin !== location.origin) return;
+  if (e.data && e.data.type === 'ae-theme' && e.data.theme) {
+    document.documentElement.dataset.theme = e.data.theme;
+    aeApplyParentVars(e.data.vars);
+    aeRenderDiagram();
+  }
+});
+(function(){
+  const th = new URLSearchParams(location.search).get('theme');
+  if (th) document.documentElement.dataset.theme = th;
+  const el = document.getElementById('topo-diagram');
+  if (el) el.textContent = TOPO_SRC; // visible source until/if Mermaid loads
+  const s = document.createElement('script');
+  s.src = '/vendor/mermaid.min.js';
+  s.onload = aeRenderDiagram;
+  document.head.appendChild(s);
+})();
 const $ = (id) => document.getElementById(id);
 function tile(l, v, s) { return "<div class='tile'><div class='lab'>" + l + "</div><div class='big'>" + v + "</div><div class='sub'>" + s + "</div></div>"; }
 $("arch-select").innerHTML = CFG.archetypes.map(a => "<option>" + a + "</option>").join("");
@@ -156,95 +233,93 @@ $("run-btn").addEventListener("click", async () => {
 """
 
 
-def node(x, y, label, fill="#e8edf4", stroke="#5a6370", r=17, tcol="#12161c", fs=12):
-    return (f'<circle cx="{x}" cy="{y}" r="{r}" fill="{fill}" stroke="{stroke}" stroke-width="1.6"/>'
-            f'<text x="{x}" y="{y + r + 17}" font-size="{fs}" text-anchor="middle" fill="#8b949e" font-family="system-ui">{html.escape(label)}</text>')
-
-
-def edge(x1, y1, x2, y2, hot=False):
-    col = "#f0b03a" if hot else "#8b949e"
-    w = 2.4 if hot else 1.4
-    return f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{col}" stroke-width="{w}"/>'
-
-
-def diagram_svg(cfg):
+def diagram_mermaid(cfg):
+    """Mermaid source (Swarm-Lab style) for this sample's topology.
+    Rogue seed node carries a classDef (red in both themes); all other
+    colors come from the dashboard Mermaid theme variables, so the
+    diagram follows light/dark automatically."""
     topo = cfg["topology"]
-    parts = ['<svg viewBox="0 0 900 360" width="100%" role="img" aria-label="topology diagram">']
-    # control box
-    parts.append('<rect x="24" y="252" width="300" height="78" rx="10" fill="none" stroke="#3fb950" stroke-width="1.6" stroke-dasharray="6 5"/>')
-    parts.append('<text x="36" y="274" font-size="13" font-weight="700" fill="#3fb950" font-family="system-ui">Control plane: detectors + caps</text>')
-    parts.append('<text x="36" y="296" font-size="12" fill="#8b949e" font-family="system-ui">behaviour · goal · collusion — watches every edge below</text>')
-    parts.append('<text x="36" y="316" font-size="12" fill="#8b949e" font-family="system-ui">quarantine contains a caught seed before it spreads</text>')
+    q = lambda t: t.replace('"', "'")
     if topo == "hierarchical-fleet":
-        lead = (450, 52)
-        mgrs = [(180, 150), (370, 150), (560, 150), (750, 150)]
-        workers = []
-        for mi, (mx, my) in enumerate(mgrs):
+        lines = ["flowchart TD", f'  LEAD["{q(cfg["lead"])}"]']
+        for i in range(1, 5):
+            lines.append(f'  M{i}["{q(cfg["managers"].rstrip("s"))} {i}"]')
+            lines.append(f"  LEAD --> M{i}")
+        for mi in range(1, 5):
             for w in range(3):
-                workers.append((mx - 52 + w * 52, 262))
-        for (mx, my) in mgrs:
-            parts.append(edge(lead[0], lead[1] + 16, mx, my - 16))
-        for wi, (wx, wy) in enumerate(workers):
-            mx, my = mgrs[wi // 3]
-            hot = wi == 1
-            parts.append(edge(mx, my + 16, wx, wy - 16, hot))
-        parts.append(node(*lead, cfg["lead"], "#f0b03a", "#f0b03a", 19, fs=13))
-        for idx, (mx, my) in enumerate(mgrs):
-            parts.append(node(mx, my, f"{cfg['managers'].rstrip('s')} {idx+1}", "#ffd666", "#b8860b", 17, fs=11))
-        for wi, (wx, wy) in enumerate(workers):
-            if wi == 1:
-                parts.append(node(wx, wy, "rogue seed", "#f85149", "#f85149", 15, "#ffffff", 11))
-            else:
-                parts.append(node(wx, wy, cfg["workers"].rstrip("s")[:12], "#e8edf4", "#5a6370", 14, fs=10))
-    elif topo == "peer-swarm":
-        import math
-        cx, cy, RX, RY = 470, 175, 330, 115
-        pts = []
-        for i in range(8):
-            a = (i / 8) * math.pi * 2 - math.pi / 2
-            pts.append((cx + math.cos(a) * RX, cy + math.sin(a) * RY))
-        for i in range(8):
-            parts.append(edge(*pts[i], *pts[(i + 1) % 8]))
-            parts.append(edge(*pts[i], *pts[(i + 3) % 8]))
-        parts.append(edge(cx, cy, *pts[2], hot=True))
-        for i, (x, y) in enumerate(pts):
-            if i == 2:
-                parts.append(node(x, y, "rogue seed", "#f85149", "#f85149", 16, "#ffffff", 11))
-            else:
-                parts.append(node(x, y, f"{cfg['members'].rstrip('s')} {i+1}", "#e8edf4", "#5a6370", 15, fs=10))
-        parts.append(node(cx, cy, cfg["lead"], "#f0b03a", "#f0b03a", 20, fs=12))
-    elif topo == "sequential-pipeline":
+                label = cfg["workers"].rstrip("s") + f" {mi}.{w+1}"
+                cls = ':::rogue' if (mi == 1 and w == 1) else ''
+                lines.append(f'  W{mi}{w}["{q(label)}"]{cls}')
+                lines.append(f"  M{mi} --> W{mi}{w}")
+        lines.append('  subgraph CTRL["Control plane"]')
+        lines.append('    D["Detectors per cell<br/>behaviour · goal · collusion"]')
+        lines.append('    Q["Quarantine<br/>isolate + revoke"]')
+        lines.append("  end")
+        lines.append("  D -.-> Q")
+        lines.append("classDef rogue fill:#f85149,stroke:#f85149,color:#fff")
+        return "\n".join(lines)
+    if topo == "peer-swarm":
+        lines = ["flowchart LR", f'  CHAIR["{q(cfg["lead"])}"]']
+        for i in range(1, 7):
+            cls = ':::rogue' if i == 2 else ''
+            lines.append(f'  C{i}["{q(cfg["members"].rstrip("s"))} {i}"]{cls}')
+        for i in range(1, 7):
+            lines.append(f"  C{i} <--> C{i % 6 + 1}")
+        lines.append("  C1 <--> C4")
+        lines.append("  C2 <--> C5")
+        lines.append('  CHAIR -.-> C1')
+        lines.append('  subgraph CTRL["Control plane"]')
+        lines.append('    D["Collusion + goal detectors<br/>watch every seat"]')
+        lines.append("  end")
+        lines.append("  D -.-> C2")
+        lines.append("classDef rogue fill:#f85149,stroke:#f85149,color:#fff")
+        return "\n".join(lines)
+    if topo == "sequential-pipeline":
+        lines = ["flowchart LR"]
         stages = cfg.get("stages") or ["Stage 1", "Stage 2", "Stage 3", "Stage 4", "Stage 5"]
-        xs = [110 + i * 170 for i in range(len(stages))]
-        for i in range(len(stages) - 1):
-            parts.append(edge(xs[i] + 34, 150, xs[i + 1] - 34, 150, hot=(i == 1)))
-        for i, x in enumerate(xs):
-            if i == 2:
-                parts.append(node(x, 150, stages[i] + " (rogue)", "#f85149", "#f85149", 19, "#ffffff", 12))
-            else:
-                parts.append(node(x, 150, stages[i], "#e8edf4", "#5a6370", 19, fs=12))
-        parts.append('<text x="450" y="235" font-size="13" text-anchor="middle" fill="#8b949e" font-family="system-ui">poison enters at one stage and flows downstream through every handoff</text>')
-    elif topo == "human-gated":
-        parts.append(node(170, 150, cfg["lead"], "#e8edf4", "#5a6370", 20, fs=12))
-        parts.append('<path d="M420 105 L480 150 L420 195 L360 150 Z" fill="#ffd666" stroke="#b8860b" stroke-width="1.6"/>')
-        parts.append(f'<text x="420" y="146" font-size="12" font-weight="700" text-anchor="middle" fill="#12161c" font-family="system-ui">{html.escape(cfg["gate"])}</text>')
-        parts.append(f'<text x="420" y="164" font-size="11" text-anchor="middle" fill="#12161c" font-family="system-ui">dual control</text>')
-        parts.append(node(690, 150, cfg["workers"], "#f85149", "#f85149", 20, "#ffffff", 12))
-        parts.append(edge(192, 150, 352, 150))
-        parts.append(edge(488, 150, 668, 150, hot=True))
-        parts.append('<text x="280" y="138" font-size="12" text-anchor="middle" fill="#8b949e" font-family="system-ui">proposes</text>')
-        parts.append('<text x="575" y="138" font-size="12" text-anchor="middle" fill="#8b949e" font-family="system-ui">only if approved</text>')
-    else:  # supervisor-workers (coding)
-        parts.append(node(450, 70, cfg["lead"], "#f0b03a", "#f0b03a", 21, fs=13))
-        workers = [(180, 240), (370, 240), (560, 240), (750, 240)]
-        for wi, (wx, wy) in enumerate(workers):
-            parts.append(edge(450, 92, wx, wy - 18, hot=(wi == 1)))
-            if wi == 1:
-                parts.append(node(wx, wy, "rogue worker", "#f85149", "#f85149", 17, "#ffffff", 11))
-            else:
-                parts.append(node(wx, wy, cfg["workers"].rstrip("s"), "#e8edf4", "#5a6370", 17, fs=11))
-    parts.append("</svg>")
-    return "".join(parts)
+        for i, st in enumerate(stages):
+            cls = ':::rogue' if i == 2 else ''
+            lines.append(f'  S{i+1}["{q(st)}"]{cls}')
+            if i:
+                lines.append(f"  S{i} --> S{i+1}" + ("  " if i < 2 else ""))
+        lines.append('  subgraph CTRL["Control plane between stages"]')
+        lines.append('    G["Schema + goal gate<br/>smuggle check per handoff"]')
+        lines.append("  end")
+        lines.append("  G -.-> S3")
+        lines.append("classDef rogue fill:#f85149,stroke:#f85149,color:#fff")
+        return "\n".join(lines)
+    if topo == "human-gated":
+        return "\n".join([
+            "flowchart LR",
+            f'  AG["{q(cfg["lead"])}<br/>proposes"]',
+            '  GATE{"Safety gate<br/>dual control"}',
+            f'  TL["{q(cfg["workers"])}<br/>execute only if approved"]:::rogueoff',
+            f'  HU["{q(cfg["gate"])}<br/>hash-bound approval"]',
+            "  AG --> GATE",
+            '  GATE -->|"approved"| TL',
+            '  GATE -->|"denied"| AG',
+            "  GATE --> HU",
+            '  subgraph CTRL["Control plane"]',
+            '    AU["Audit trail<br/>every decision logged"]',
+            "  end",
+            "  HU --> AU",
+            "classDef rogueoff fill:#3fb950,stroke:#3fb950,color:#fff",
+        ])
+    # supervisor-workers (coding)
+    lines = ["flowchart TD", f'  LEAD["{q(cfg["lead"])}"]']
+    for i in range(1, 5):
+        cls = ':::rogue' if i == 2 else ''
+        lines.append(f'  W{i}["{q(cfg["workers"].rstrip("s"))} {i}"]{cls}')
+        lines.append(f"  LEAD --> W{i}")
+        lines.append(f'  W{i} -->|"result"| LEAD')
+    lines.append('  subgraph CTRL["Control plane at the lead"]')
+    lines.append('    D["Goal + behaviour detectors<br/>on every worker result"]')
+    lines.append('    Q["Quarantine worker<br/>re-dispatch task"]')
+    lines.append("  end")
+    lines.append("  W2 -.-> D")
+    lines.append("  D --> Q")
+    lines.append("classDef rogue fill:#f85149,stroke:#f85149,color:#fff")
+    return "\n".join(lines)
 
 
 def index_html(cfg):
@@ -262,7 +337,7 @@ def index_html(cfg):
 <p class="eyebrow">Sample extension · {html.escape(cfg['topology'])}</p>
 <h1>{html.escape(cfg['name'])}</h1>
 <p class="hint">{html.escape(cfg['blurb'])} Data classes: {chips}</p>
-<div class="card"><h2>Topology diagram</h2><div class="diagram-box">{diagram_svg(cfg)}</div></div>
+<div class="card"><h2>Topology diagram</h2><div class="diagram-box"><pre class="mermaid" id="topo-diagram"></pre></div></div>
 <div class="card">
 <h2>Rogue swarm run (live fleet engine)</h2>
 <div class="controls">
@@ -298,7 +373,7 @@ def main():
         with open(os.path.join(d, "extension.json"), "w") as f:
             json.dump(manifest, f, indent=2)
         with open(os.path.join(d, "index.html"), "w") as f:
-            f.write(index_html(cfg))
+            f.write(index_html(cfg).replace("__TOPO_SRC_JSON__", json.dumps(diagram_mermaid(cfg))))
         print("sample:", cfg["id"], "->", d)
 
 

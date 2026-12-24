@@ -6,8 +6,10 @@ locally and `/extensions/samples` via the compose bind-mount). Each
 subdirectory is one extension: `extension.json` manifest + a
 self-contained `index.html` with
 
-- a topology/SVG diagram (manager-per-cell tree, council ring,
-  sequential handoff chain, supervisor star, or human gate),
+- a topology Mermaid diagram themed like the dashboard Swarm Lab
+  (manager-per-cell tree, council ring, sequential handoff chain,
+  supervisor star, or human gate) — colors follow the parent dashboard
+  theme (dark/light/white/oled) via the `ae-theme` postMessage palette,
 - a live rogue-swarm run (`POST /api/swarm/fleet`, paper-only) with
   coverage selector, KPI tiles, compromised-vs-detected trajectory
   chart and rogue table.

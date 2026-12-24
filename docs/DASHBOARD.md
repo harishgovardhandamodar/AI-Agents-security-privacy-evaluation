@@ -63,8 +63,9 @@ containers of extensions; defaults include `../crypto-test-bench`,
 `/extensions/crypto-test-bench`, and this repo’s `extensions/`
 sample collection, mounted at `/extensions/samples` in Docker),
 served under `/extensions/{id}/…` with
-canonical-path traversal protection, and shown as a Swarms-group tab
-hosting it in an iframe. Absent sibling ⇒ tab hidden. The Crypto
+canonical-path traversal protection, and shown in the top-level
+Test Bench tab (discovery-gated) hosting it in an iframe. Absent
+sibling ⇒ tab hidden. The Crypto
 Test Bench (fictionalized trade-agent design/evaluations/reporting)
 lives in `../crypto-test-bench` (local-only, no remote) and loads
 this way; its registry remains the single source for the mapping
@@ -73,8 +74,10 @@ every discovered extension: the private crypto bench plus the
 13 sample benches under `extensions/` (crypto/finance ×
 hierarchical+council, e-commerce sequential, drug-discovery
 human-gated+hierarchical, coding supervisor, research council,
-healthcare/legal × hierarchical+council) — each with topology
-SVG, live fleet runs, trajectory chart and rogue table.
+healthcare/legal × hierarchical+council) — each with a topology
+Mermaid diagram themed like Swarm Lab (the parent posts its resolved
+Fox-Dash palette to the iframe on load/theme change and the bench
+re-renders with it), live fleet runs, trajectory chart and rogue table.
 See `docs/QUAI-RADAR-TRADE-EVAL.md` for the mapping the private
 bench presents.
 

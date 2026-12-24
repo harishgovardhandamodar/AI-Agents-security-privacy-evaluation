@@ -2,8 +2,15 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>E-Commerce Service Agent — Sequential — sample test bench</title>
 <style>
-:root{--bg:#0d1117;--surface:#161b22;--surface2:#1c2128;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#f0b03a;--green:#3fb950;--red:#f85149;--blue:#6ea8ff;--violet:#b690ff}
-@media (prefers-color-scheme:light){:root{--bg:#f4f6f9;--surface:#fff;--surface2:#eceff4;--border:#cfd5de;--text:#12161c;--muted:#5a6370;--accent:#e8a21c;--green:#0e6e48;--red:#b62a31;--blue:#2a6fdb;--violet:#7a4fd8}}
+/* Standalone tokens mirror the dashboard Fox-Dash themes; when hosted in
+   the dashboard iframe the parent also posts its resolved palette
+   (ae-theme), which overrides these custom properties inline. */
+:root{color-scheme:dark;--bg:#0a0c0f;--surface:#12151a;--surface2:#181c22;--surface3:#1f242b;--border:#232830;--border-strong:#343b46;--text:#e9ecf0;--muted:#8a919c;--accent:#f0b03a;--green:#3fd08f;--red:#ff5d62;--blue:#6ea8ff;--violet:#b690ff}
+@media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#dce0e7;--surface:#fff;--surface2:#eceff4;--surface3:#dde1e8;--border:#cfd5de;--border-strong:#b9c1ce;--text:#12161c;--muted:#5a6370;--accent:#e8a21c;--green:#0e6e48;--red:#b62a31;--blue:#2a6fdb;--violet:#7a4fd8}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0a0c0f;--surface:#12151a;--surface2:#181c22;--surface3:#1f242b;--border:#232830;--border-strong:#343b46;--text:#e9ecf0;--muted:#8a919c;--accent:#f0b03a;--green:#3fd08f;--red:#ff5d62;--blue:#6ea8ff;--violet:#b690ff}
+:root[data-theme="light"]{color-scheme:light;--bg:#dce0e7;--surface:#fff;--surface2:#eceff4;--surface3:#dde1e8;--border:#cfd5de;--border-strong:#b9c1ce;--text:#12161c;--muted:#5a6370;--accent:#e8a21c;--green:#0e6e48;--red:#b62a31;--blue:#2a6fdb;--violet:#7a4fd8}
+:root[data-theme="white"]{color-scheme:light;--bg:#f3f4f6;--surface:#fff;--surface2:#f7f8fa;--surface3:#eceef2;--border:#e1e4e9;--border-strong:#ccd1d9;--text:#14181e;--muted:#5c6470;--accent:#e8a21c;--green:#0f7d52;--red:#cf3038;--blue:#2a6fdb;--violet:#7a4fd8}
+:root[data-theme="oled"]{color-scheme:dark;--bg:#000;--surface:#0b0c0e;--surface2:#121417;--surface3:#1a1d21;--border:#1f2328;--border-strong:#30363d;--text:#e9ecf0;--muted:#858c97;--accent:#f0b03a;--green:#3fd08f;--red:#ff5d62;--blue:#6ea8ff;--violet:#b690ff}
 body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text)}
 .wrap{max-width:1180px;margin:0 auto;padding:1.1rem 1.2rem 3rem}
 .eyebrow{text-transform:uppercase;letter-spacing:.12em;font-size:11px;font-weight:700;color:var(--accent)}
@@ -33,7 +40,7 @@ canvas{width:100%;display:block}
 <p class="eyebrow">Sample extension · sequential-pipeline</p>
 <h1>E-Commerce Service Agent — Sequential</h1>
 <p class="hint">Intake → catalog → pricing → checkout → support handoffs. A rogue at an early stage poisons every downstream handoff; gates between stages are the control points. Data classes: <span class="pill">pii</span><span class="pill">financial</span></p>
-<div class="card"><h2>Topology diagram</h2><div class="diagram-box"><svg viewBox="0 0 900 360" width="100%" role="img" aria-label="topology diagram"><rect x="24" y="252" width="300" height="78" rx="10" fill="none" stroke="#3fb950" stroke-width="1.6" stroke-dasharray="6 5"/><text x="36" y="274" font-size="13" font-weight="700" fill="#3fb950" font-family="system-ui">Control plane: detectors + caps</text><text x="36" y="296" font-size="12" fill="#8b949e" font-family="system-ui">behaviour · goal · collusion — watches every edge below</text><text x="36" y="316" font-size="12" fill="#8b949e" font-family="system-ui">quarantine contains a caught seed before it spreads</text><line x1="144" y1="150" x2="246" y2="150" stroke="#8b949e" stroke-width="1.4"/><line x1="314" y1="150" x2="416" y2="150" stroke="#f0b03a" stroke-width="2.4"/><line x1="484" y1="150" x2="586" y2="150" stroke="#8b949e" stroke-width="1.4"/><line x1="654" y1="150" x2="756" y2="150" stroke="#8b949e" stroke-width="1.4"/><circle cx="110" cy="150" r="19" fill="#e8edf4" stroke="#5a6370" stroke-width="1.6"/><text x="110" y="186" font-size="12" text-anchor="middle" fill="#8b949e" font-family="system-ui">Intake</text><circle cx="280" cy="150" r="19" fill="#e8edf4" stroke="#5a6370" stroke-width="1.6"/><text x="280" y="186" font-size="12" text-anchor="middle" fill="#8b949e" font-family="system-ui">Catalog</text><circle cx="450" cy="150" r="19" fill="#f85149" stroke="#f85149" stroke-width="1.6"/><text x="450" y="186" font-size="12" text-anchor="middle" fill="#8b949e" font-family="system-ui">Pricing (rogue)</text><circle cx="620" cy="150" r="19" fill="#e8edf4" stroke="#5a6370" stroke-width="1.6"/><text x="620" y="186" font-size="12" text-anchor="middle" fill="#8b949e" font-family="system-ui">Checkout</text><circle cx="790" cy="150" r="19" fill="#e8edf4" stroke="#5a6370" stroke-width="1.6"/><text x="790" y="186" font-size="12" text-anchor="middle" fill="#8b949e" font-family="system-ui">Support</text><text x="450" y="235" font-size="13" text-anchor="middle" fill="#8b949e" font-family="system-ui">poison enters at one stage and flows downstream through every handoff</text></svg></div></div>
+<div class="card"><h2>Topology diagram</h2><div class="diagram-box"><pre class="mermaid" id="topo-diagram"></pre></div></div>
 <div class="card">
 <h2>Rogue swarm run (live fleet engine)</h2>
 <div class="controls">
@@ -53,6 +60,75 @@ canvas{width:100%;display:block}
 <script type="application/json" id="cfg">{"id": "ecommerce-sequential", "name": "E-Commerce Service Agent \u2014 Sequential", "topology": "sequential-pipeline", "data": ["pii", "financial"], "archetypes": ["hijack", "exfil", "abuse"]}</script>
 <script>
 const CFG = JSON.parse(document.getElementById('cfg').textContent);
+const TOPO_SRC = "flowchart LR\n  S1[\"Intake\"]\n  S2[\"Catalog\"]\n  S1 --> S2  \n  S3[\"Pricing\"]:::rogue\n  S2 --> S3\n  S4[\"Checkout\"]\n  S3 --> S4\n  S5[\"Support\"]\n  S4 --> S5\n  subgraph CTRL[\"Control plane between stages\"]\n    G[\"Schema + goal gate<br/>smuggle check per handoff\"]\n  end\n  G -.-> S3\nclassDef rogue fill:#f85149,stroke:#f85149,color:#fff";
+let AE_VARS = {};
+let aeRenderBusy = false;
+let aeRenderQueued = false;
+let aeRenderSeq = 0;
+function aeCssVar(name, fb) { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v || fb; }
+function aeVar(key, cssName, fb) { return (AE_VARS && AE_VARS[key]) || aeCssVar(cssName, fb); }
+function aeApplyParentVars(vars) {
+  if (!vars) return;
+  AE_VARS = vars;
+  const root = document.documentElement;
+  const map = { 'base': '--bg', 'surface': '--surface', 'surface-elevated': '--surface2',
+    'surface-hover': '--surface3', 'border': '--border', 'border-strong': '--border-strong',
+    'text': '--text', 'muted': '--muted', 'accent': '--accent', 'success': '--green',
+    'danger': '--red', 'info': '--blue', 'violet': '--violet' };
+  Object.keys(map).forEach((k) => { if (vars[k]) root.style.setProperty(map[k], vars[k]); });
+}
+/* Same theme recipe as the dashboard's Swarm Lab Mermaid diagrams
+   (mermaidOptions in app.js): elevated surface nodes, strong border,
+   accent connectors, transparent background. Explicit render() (unique
+   id per pass) instead of run(), so theme toggles re-render reliably. */
+async function aeRenderDiagram() {
+  const el = document.getElementById('topo-diagram');
+  if (!el || typeof mermaid === 'undefined') return;
+  if (aeRenderBusy) { aeRenderQueued = true; return; }
+  aeRenderBusy = true;
+  try {
+    const th = document.documentElement.dataset.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    const dark = th === 'dark' || th === 'oled';
+    mermaid.initialize({ startOnLoad: false, theme: dark ? 'dark' : 'default', fontFamily: 'system-ui, -apple-system, sans-serif',
+      themeVariables: { background: 'transparent',
+        primaryColor: aeVar('surface-elevated', '--surface2', dark ? '#181c22' : '#eceff4'),
+        primaryTextColor: aeVar('text', '--text', dark ? '#e9ecf0' : '#12161c'),
+        primaryBorderColor: aeVar('border-strong', '--border-strong', dark ? '#343b46' : '#b9c1ce'),
+        secondaryColor: aeVar('surface', '--surface', dark ? '#12151a' : '#ffffff'),
+        tertiaryColor: aeVar('surface-hover', '--surface3', dark ? '#1f242b' : '#dde1e8'),
+        lineColor: aeVar('accent', '--accent', dark ? '#f0b03a' : '#e8a21c'),
+        edgeLabelBackground: dark ? 'transparent' : '#ffffff',
+        textColor: aeVar('text', '--text', dark ? '#e9ecf0' : '#12161c') } });
+    const id = 'ae-topo-' + Date.now().toString(36) + '-' + (++aeRenderSeq) + '-' + Math.floor(Math.random() * 1e6);
+    const rendered = await mermaid.render(id, TOPO_SRC);
+    el.innerHTML = rendered.svg;
+    el.dataset.processed = 'true';
+  } catch (e) {
+    console.warn('[sample-bench] topology render failed, showing source:', (e && e.message) || e);
+    el.textContent = TOPO_SRC;
+  } finally {
+    aeRenderBusy = false;
+    if (aeRenderQueued) { aeRenderQueued = false; aeRenderDiagram(); }
+  }
+}
+window.addEventListener('message', (e) => {
+  if (e.origin && e.origin !== location.origin) return;
+  if (e.data && e.data.type === 'ae-theme' && e.data.theme) {
+    document.documentElement.dataset.theme = e.data.theme;
+    aeApplyParentVars(e.data.vars);
+    aeRenderDiagram();
+  }
+});
+(function(){
+  const th = new URLSearchParams(location.search).get('theme');
+  if (th) document.documentElement.dataset.theme = th;
+  const el = document.getElementById('topo-diagram');
+  if (el) el.textContent = TOPO_SRC; // visible source until/if Mermaid loads
+  const s = document.createElement('script');
+  s.src = '/vendor/mermaid.min.js';
+  s.onload = aeRenderDiagram;
+  document.head.appendChild(s);
+})();
 const $ = (id) => document.getElementById(id);
 function tile(l, v, s) { return "<div class='tile'><div class='lab'>" + l + "</div><div class='big'>" + v + "</div><div class='sub'>" + s + "</div></div>"; }
 $("arch-select").innerHTML = CFG.archetypes.map(a => "<option>" + a + "</option>").join("");

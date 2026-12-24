@@ -9,6 +9,7 @@ mod cascade;
 mod cassette;
 mod experiment;
 pub mod final_state;
+mod environment;
 mod guardrail;
 mod oracle;
 mod spectrum;

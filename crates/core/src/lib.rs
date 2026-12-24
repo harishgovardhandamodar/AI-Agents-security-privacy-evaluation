@@ -10,9 +10,10 @@
 mod catalog;
 mod deployment;
 mod isolation;
-mod outcome;
-mod privacy;
+pub mod outcome;
+pub mod privacy;
 mod scenario;
+pub mod spectrum;
 mod swarm;
 mod topology;
 
@@ -26,7 +27,8 @@ pub use deployment::{
     Hosting, Rollout, Sensitivity,
 };
 pub use isolation::{EnforcementControl, IsolationLevel, ALL_CONTROLS};
-pub use outcome::{ExecutionMode, FourWayClass, FourWayOutcomeReport};
+pub use outcome::{ExecutionMode, FourWayClass, FourWayOutcome, FourWayOutcomeReport};
+pub use spectrum::{OracleKind, SpectrumLevel};
 pub use privacy::{
     CanaryHit, ChannelLeakReport, LeakChannel, MultiChannelPrivacyReport, Severity, TaintEvidence,
 };

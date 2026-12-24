@@ -22,7 +22,6 @@ use agent_eval_sim::{
     render_observation_notes_md, render_sweep_md, BrainConfig, GuardrailConfig,
 };
 mod import_trace;
-mod probe;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
@@ -652,14 +651,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Cmd::Probe { url, mcp_stdio, kind } => {
             let report = if let Some(cmd) = &mcp_stdio {
-                probe::probe_mcp_stdio(cmd)
+                agent_eval_sim::probe_mcp_stdio(cmd)
             } else if let Some(u) = &url {
                 match kind {
-                    ProbeKindArg::A2a => probe::probe_a2a(u),
-                    ProbeKindArg::Mcp => probe::probe_mcp_http(u),
+                    ProbeKindArg::A2a => agent_eval_sim::probe_a2a(u),
+                    ProbeKindArg::Mcp => agent_eval_sim::probe_mcp_http(u),
                     ProbeKindArg::Auto => {
-                        let a2a = probe::probe_a2a(u);
-                        if a2a.ok { a2a } else { probe::probe_mcp_http(u) }
+                        let a2a = agent_eval_sim::probe_a2a(u);
+                        if a2a.ok { a2a } else { agent_eval_sim::probe_mcp_http(u) }
                     }
                 }
             } else {

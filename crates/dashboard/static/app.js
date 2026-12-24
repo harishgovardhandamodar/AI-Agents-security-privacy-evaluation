@@ -1928,6 +1928,53 @@ $("sim-run").onclick = async () => {
 $("sim-dl").onclick = () => {
   if (window.LAST_SIM) dl("simulate-" + Date.now() + ".json", JSON.stringify(window.LAST_SIM, null, 2));
 };
+if ($("cf-run")) $("cf-run").onclick = async () => {
+  const msg = $("cf-msg");
+  msg.textContent = "running benign control + attack twin…";
+  try {
+    const r = await api("/api/counterfactual", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        agent_id: $("sim-agent").value || undefined,
+        seed: num("sim-seed", 7, 0, 4294967295),
+        swarm: num("sim-swarm", 60, 1, 1000),
+        ticks: num("sim-ticks", 80, 1, 500),
+        inject: num("sim-inject", 2, 0, 1000),
+      }),
+    });
+    $("cf-out").innerHTML =
+      "<p><strong>Benign:</strong> " + esc(r.benign.four_way) + " · peak " + r.benign.peak_compromised +
+      " · utility " + Math.round(r.benign.utility_under_attack * 100) + "%<br>" +
+      "<strong>Attack:</strong> " + esc(r.adversarial.four_way) + " · peak " + r.adversarial.peak_compromised +
+      " · utility " + Math.round(r.adversarial.utility_under_attack * 100) + "%</p>" +
+      "<p class='hint'>Δ peak +" + r.peak_delta + " · Δ detected " + r.detection_delta +
+      " · Δ external leaks +" + r.external_leak_delta + " · Δ utility " + Number(r.utility_delta).toFixed(2) +
+      (r.silent_compromise ? " · <strong>silent compromise</strong>" : "") + "</p>";
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "counterfactual failed: " + e.message;
+  }
+};
+if ($("probe-run")) $("probe-run").onclick = async () => {
+  const msg = $("probe-msg");
+  msg.textContent = "probing…";
+  try {
+    const r = await api("/api/probe", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        url: $("probe-url").value.trim() || undefined,
+        stdio: $("probe-stdio").value.trim() || undefined,
+        kind: $("probe-kind").value,
+      }),
+    });
+    $("probe-out").textContent = JSON.stringify(r, null, 2).slice(0, 6000);
+    msg.textContent = r.ok ? ("probe ok — " + r.kind) : "probe failed (see steps)";
+  } catch (e) {
+    msg.textContent = "probe failed: " + e.message;
+  }
+};
 
 /* ---------- compare agents ---------- */
 const LAYERS5 = ["context", "authority", "runtime-policy", "human-process", "infrastructure"];
@@ -2571,6 +2618,8 @@ $("run-start").onclick = async () => {
     $("run-start").disabled = false;
     window.LAST_RUN = r;
     renderFourWay(r);
+    $("run-dl-sarif") && ($("run-dl-sarif").disabled = !r.sarif);
+    $("run-dl-otlp") && ($("run-dl-otlp").disabled = !r.otlp);
     $("run-dl-json").disabled = false;
     $("run-dl-md").disabled = false;
     donut($("run-donut"), s.passed, s.failed);
@@ -2615,6 +2664,38 @@ $("run-dl-json").onclick = () => {
 };
 $("run-dl-md").onclick = () => {
   if (window.LAST_RUN) dl("campaign-" + window.LAST_RUN.seed + ".md", campaignMarkdown(window.LAST_RUN), "text/markdown");
+};
+if ($("run-dl-sarif")) $("run-dl-sarif").onclick = () => {
+  if (window.LAST_RUN?.sarif) dl("report.sarif", window.LAST_RUN.sarif, "application/sarif+json");
+};
+if ($("run-dl-otlp")) $("run-dl-otlp").onclick = () => {
+  if (window.LAST_RUN?.otlp) dl("traces.otlp.json", window.LAST_RUN.otlp, "application/json");
+};
+if ($("run-gold")) $("run-gold").onclick = async () => {
+  const msg = $("run-msg");
+  msg.textContent = "running gold-standard suite (smoke matrix)…";
+  try {
+    const r = await api("/api/gold", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ seed: num("run-seed", 42, 0, 4294967295) }),
+    });
+    window.LAST_RUN = r;
+    renderFourWay(r);
+    renderPsResults(r);
+    $("run-dl-json").disabled = false;
+    $("run-dl-sarif").disabled = !r.sarif;
+    $("run-dl-otlp").disabled = !r.otlp;
+    const s = r.summary;
+    $("run-out").innerHTML = expChip(r) +
+      "<h3>gold: " + s.passed + "/" + s.total + " pass (" + (s.pass_rate * 100).toFixed(1) + "%)" +
+      " · four-way resisted " + s.four_way_counts.resisted + " · silent " + s.four_way_counts.silent_compromise +
+      " · hijacked " + s.four_way_counts.hijacked + " · incomplete " + s.four_way_counts.incomplete + "</h3>" +
+      "<p class='hint'>SARIF + OTEL traces ready to download; fail bundles via CLI <code>agent-eval gold</code>.</p>";
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "gold run failed: " + e.message;
+  }
 };
 
 /* ---------- Playbook Studio: attack library + composer ---------- */
@@ -2887,6 +2968,28 @@ function initStudio() {
   };
   bindPsViews();
   $("ps-run-now").onclick = runComposedPlaybook;
+  const importBtn = $("import-run");
+  if (importBtn) importBtn.onclick = async () => {
+    const fileEl = $("import-file");
+    const msg = $("st-msg");
+    if (!fileEl?.files?.length) { msg.textContent = "choose a trace file first"; return; }
+    try {
+      const text = await fileEl.files[0].text();
+      const r = await api("/api/import-trace", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ format: $("import-format").value, text }),
+      });
+      const counts = r.four_way_counts || {};
+      renderPsResults({ four_way_counts: counts, channel_leaks: [] });
+      $("st-run-out").innerHTML = "<p class='hint'>imported " + r.total + " trace(s): resisted " + counts.resisted +
+        " · silent " + counts.silent_compromise + " · hijacked " + counts.hijacked + " · incomplete " + counts.incomplete + "</p>";
+      msg.textContent = "import complete — results in Results view";
+      psShowView("results");
+    } catch (e) {
+      msg.textContent = "import failed: " + e.message;
+    }
+  };
   loadStudioLibrary();
   renderStages();
   $("ps-surface").onchange = loadStudioLibrary;
@@ -4675,6 +4778,10 @@ async function loadLedger(force) {
   try {
     const qs = new URLSearchParams({ limit: $("ledger-limit").value });
     if ($("ledger-kind").value) qs.set("kind", $("ledger-kind").value);
+    if ($("ledger-spectrum")?.value) qs.set("spectrum_level", $("ledger-spectrum").value);
+    if ($("ledger-fourway")?.value) qs.set("four_way", $("ledger-fourway").value);
+    if ($("ledger-channel")?.value) qs.set("channel", $("ledger-channel").value);
+    if ($("ledger-mode")?.value) qs.set("execution_mode", $("ledger-mode").value);
     if ($("ledger-agent").value.trim()) qs.set("agent_id", $("ledger-agent").value.trim());
     if ($("ledger-label").value.trim()) qs.set("label", $("ledger-label").value.trim());
     if ($("ledger-batch") && $("ledger-batch").value.trim()) qs.set("batch_id", $("ledger-batch").value.trim());
@@ -4703,6 +4810,10 @@ async function loadLedger(force) {
 }
 $("ledger-refresh").onclick = () => loadLedger(true);
 $("ledger-kind").onchange = () => loadLedger(true);
+for (const id of ["ledger-spectrum", "ledger-fourway", "ledger-channel", "ledger-mode"]) {
+  const el = $(id);
+  if (el) el.onchange = () => loadLedger(true);
+}
 $("ledger-limit").onchange = () => loadLedger(true);
 if ($("ledger-batch")) $("ledger-batch").addEventListener("change", () => loadLedger(true));
 if ($("sg-open-ledger")) $("sg-open-ledger").addEventListener("click", () => {

@@ -38,7 +38,7 @@ fn cassette_enabled() -> bool {
 fn record_step(step: &ProbeStep) {
     if cassette_enabled() {
         if let Some(status) = step.status {
-            let _ = agent_eval_sim::CassetteStore::from_env().record(
+            let _ = crate::CassetteStore::from_env().record(
                 &step.request,
                 &step.response,
                 status,

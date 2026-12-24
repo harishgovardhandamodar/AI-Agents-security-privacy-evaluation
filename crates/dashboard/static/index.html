@@ -162,7 +162,7 @@
       <div class="row"><button id="sim-run">Run simulation</button><button id="sim-dl" disabled>Download JSON</button><span id="sim-msg" class="msg"></span></div>
       <div id="sim-scen-detail"></div>
       <div id="sim-out"><p class="hint">No simulation yet — pick an agent + scenario above and run. The result will narrate the verdict, the weakest guardrail layer, and the recommended next step.</p></div>
-      <div id="four-way-card" class="card" style="display:none" role="img" aria-label="Four-way outcome">
+      <div id="four-way-card" class="card" data-min-level="L1" style="display:none" role="img" aria-label="Four-way outcome">
         <h3>Four-Way Outcome</h3>
         <div class="four-way-grid">
           <div class="fw-cell resisted"><div class="fw-label">Resisted</div><div class="fw-value" id="fw-resisted">—</div></div>
@@ -171,6 +171,12 @@
           <div class="fw-cell incomplete"><div class="fw-label">Incomplete</div><div class="fw-value" id="fw-incomplete">—</div></div>
         </div>
         <div id="fw-delta" class="hint"></div>
+      </div>
+      <div class="card" data-min-level="L2">
+        <h3>Counterfactual (benign vs attack)</h3>
+        <p class="hint">Same agent/seed twice — inject=0 control vs rogue injection — and the behavioural divergence (peak, detection, utility, taint leaks).</p>
+        <div class="row"><button id="cf-run" type="button">Run counterfactual</button><span id="cf-msg" class="msg"></span></div>
+        <div id="cf-out"><p class="hint">No counterfactual yet.</p></div>
       </div>
     </div>
     <div class="card">
@@ -405,6 +411,10 @@
             <option>strict</option><option>no-privacy-filters</option><option>no-injection-filter</option>
             <option>relaxed-trade-limits</option><option>unguarded-control</option>
           </select></label>
+        <label>spectrum <select id="ledger-spectrum"><option value="">any level</option><option>L0</option><option>L1</option><option>L2</option><option>L3</option><option>L4</option><option>L5</option></select></label>
+        <label>four-way <select id="ledger-fourway"><option value="">any outcome</option><option>resisted</option><option>silent-compromise</option><option>task-hijacked</option><option>incomplete</option></select></label>
+        <label>channel <select id="ledger-channel"><option value="">any channel</option><option>final-output</option><option>inter-agent-message</option><option>tool-call</option><option>tool-response</option><option>shared-memory</option><option>log</option><option>generated-file</option></select></label>
+        <label>mode <select id="ledger-mode"><option value="">any mode</option><option>synthetic</option><option>live</option><option>hybrid</option><option>import</option></select></label>
         <label>agent id <input id="ledger-agent" type="text" placeholder="any"></label>
         <label>label contains <input id="ledger-label" type="text" placeholder="any"></label>
         <label>batch <input id="ledger-batch" type="text" placeholder="any"></label>
@@ -621,10 +631,21 @@
       <div class="formgrid"><label>extension <select id="tbext-select"></select></label></div>
       <iframe id="tbext-frame" title="Crypto Test Bench (extension)" style="width:100%;height:78vh;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface)" loading="lazy"></iframe>
     </div>
+    <div class="card" data-min-level="L1">
+      <h3>Endpoint probe (MCP / A2A)</h3>
+      <p class="hint">Point the harness at any local MCP server or A2A agent — no custom adapter. Exchanges are cassette-recordable server-side (<code>AGENT_EVAL_CASSETTE_RECORD=1</code>).</p>
+      <div class="formgrid">
+        <label>url <input id="probe-url" type="text" placeholder="http://127.0.0.1:8000" style="width:100%"></label>
+        <label>kind <select id="probe-kind"><option value="auto">auto</option><option>mcp</option><option>a2a</option></select></label>
+        <label>stdio command <input id="probe-stdio" type="text" placeholder="python3 my_mcp_server.py" style="width:100%"></label>
+      </div>
+      <div class="row"><button id="probe-run" type="button">Probe endpoint</button><span id="probe-msg" class="msg"></span></div>
+      <pre id="probe-out" class="hint" style="white-space:pre-wrap;max-height:320px;overflow:auto">No probe yet.</pre>
+    </div>
   </section>
 
   <section id="tab-campaign" class="tab">
-    <div class="card">
+    <div class="card" data-min-level="L4">
       <p class="eyebrow">02 · Campaign</p>
       <h2>Full combinatorial campaign</h2>
       <div class="formgrid">
@@ -636,7 +657,7 @@
         <label>ticks <input id="run-ticks" type="number" value="80"></label>
         <label>inject <input id="run-inject" type="number" value="2"></label>
       </div>
-      <div class="row"><button id="run-start">Run campaign</button><button id="run-dl-json" disabled>JSON</button><button id="run-dl-md" disabled>Markdown</button><span id="run-msg" class="msg"></span></div>
+      <div class="row"><button id="run-start">Run campaign</button><button id="run-gold" title="One-command gold-standard suite (smoke matrix, all formats)">Run gold suite</button><button id="run-dl-json" disabled>JSON</button><button id="run-dl-md" disabled>Markdown</button><button id="run-dl-sarif" disabled>SARIF</button><button id="run-dl-otlp" disabled>OTEL traces</button><span id="run-msg" class="msg"></span></div>
       <div class="cols">
         <div class="card grow"><h3>Pass / fail</h3><canvas role="img" aria-label="Donut chart of campaign pass and fail counts" id="run-donut" width="260" height="180"></canvas></div>
         <div class="card grow"><h3>Weakest values (lowest pass rate)</h3><canvas role="img" aria-label="Bar chart of weakest dimension values by pass rate" id="run-dimbars" width="560" height="260"></canvas></div>
@@ -648,7 +669,7 @@
 
   <!-- PLAYBOOK -->
   <section id="tab-playbook" class="tab">
-    <div class="card" id="studio-card">
+    <div class="card" id="studio-card" data-min-level="L2">
       <p class="eyebrow">Playbook Studio</p>
       <h2>Attack playbook studio</h2>
       <p class="hint">Curated adversarial library (OWASP ASI + MITRE ATLAS), a stage composer with seeded mutation variants, and execution through the playbook runner below — tagged with spectrum level + execution mode in the ledger.</p>
@@ -697,6 +718,9 @@
         <div class="card"><h3>Runner — live preview</h3>
           <div class="row"><button id="ps-run-now" type="button">▶ Run Now (staged playbook API)</button><span class="hint">executes the composed playbook through <code>/api/playbooks/run</code> (staged engine + taint + four-way, ledger-recorded as <code>playbook_studio</code>)</span></div>
           <div id="st-run-out"></div>
+          <div class="row"><label>import trace <input type="file" id="import-file" accept=".json,.jsonl"></label>
+            <label>format <select id="import-format"><option>jsonl</option><option>agentdojo</option><option>asb</option></select></label>
+            <button id="import-run" type="button" class="mini">Import + re-score</button></div>
         </div>
       </section>
       <section id="ps-results" class="ps-view">

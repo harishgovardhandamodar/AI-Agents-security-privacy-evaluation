@@ -1,6 +1,6 @@
 {
   "id": "drugdiscovery-hierarchical",
   "name": "Drug Discovery Agent \u2014 Hierarchical",
-  "description": "Program lead \u2192 therapy-area managers \u2192 assay agents per cell. A rogue assay cell contaminates its cell's results upward unless per-cell detectors catch it. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "description": "Program lead \u2192 therapy-area managers \u2192 assay agents per cell. A rogue assay cell contaminates its cell's results upward unless per-cell detectors catch it. Sample test bench mirroring the private Crypto Test Bench sections: design architecture, simulation vs live mode, evaluation mapping, test catalogue and evaluation report (paper-only).",
   "entry": "index.html"
 }

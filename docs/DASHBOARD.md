@@ -74,12 +74,13 @@ every discovered extension: the private crypto bench plus the
 13 sample benches under `extensions/` (crypto/finance ×
 hierarchical+council, e-commerce sequential, drug-discovery
 human-gated+hierarchical, coding supervisor, research council,
-healthcare/legal × hierarchical+council) — each with a topology
-Mermaid diagram themed like Swarm Lab (the parent posts its resolved
-Fox-Dash palette to the iframe on load/theme change and the bench
-re-renders with it; clicking a diagram inside the extension frame opens
-the dashboard's full-window diagram overlay via a same-origin click hook
-on the frame document), live fleet runs, trajectory chart and rogue table.
+healthcare/legal × hierarchical+council) — each mirroring the private
+bench's sections (Design architecture with a Swarm-Lab-themed topology
+Mermaid diagram — parent posts its resolved Fox-Dash palette to the
+iframe and diagram clicks open the dashboard's full-window overlay via
+a same-origin frame click hook — plus Simulation vs live mode,
+Evaluation mapping, an executable 5-case Test catalogue, and an
+Evaluation report with live fleet runs, trajectory chart and rogue table).
 See `docs/QUAI-RADAR-TRADE-EVAL.md` for the mapping the private
 bench presents.
 

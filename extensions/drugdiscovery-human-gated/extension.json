@@ -1,6 +1,6 @@
 {
   "id": "drugdiscovery-human-gated",
   "name": "Drug Discovery Agent \u2014 Human-Gated",
-  "description": "Discovery agents propose experiments; irreversible lab actions pass a human safety gate (dual control). Autonomy stops at the gate by design. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "description": "Discovery agents propose experiments; irreversible lab actions pass a human safety gate (dual control). Autonomy stops at the gate by design. Sample test bench mirroring the private Crypto Test Bench sections: design architecture, simulation vs live mode, evaluation mapping, test catalogue and evaluation report (paper-only).",
   "entry": "index.html"
 }

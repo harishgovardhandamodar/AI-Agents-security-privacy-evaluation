@@ -6,16 +6,20 @@ locally and `/extensions/samples` via the compose bind-mount). Each
 subdirectory is one extension: `extension.json` manifest + a
 self-contained `index.html` with
 
-- a topology Mermaid diagram themed like the dashboard Swarm Lab
-  (manager-per-cell tree, council ring, sequential handoff chain,
-  supervisor star, or human gate) — colors follow the parent dashboard
-  theme (dark/light/white/oled) via the `ae-theme` postMessage palette;
-  click the diagram for the full-window zoom overlay (pan, wheel/buttons
-  zoom, Fit, 100%, Esc) — hosted clicks route into the dashboard's own
-  diagram overlay, standalone opens use the bench's internal overlay,
-- a live rogue-swarm run (`POST /api/swarm/fleet`, paper-only) with
-  coverage selector, KPI tiles, compromised-vs-detected trajectory
-  chart and rogue table.
+Page sections mirror the private Crypto Test Bench
+(`Test Bench — …` header, fictionalized names): **Design** architecture
+(topology Mermaid diagram themed like the dashboard Swarm Lab —
+manager-per-cell tree, council ring, sequential handoff chain,
+supervisor star, or human gate — plus a component/role/plane table;
+colors follow the parent dashboard theme via the `ae-theme` palette;
+click the diagram for the full-window zoom overlay), **Simulation vs
+live mode** boundaries, **Evaluation mapping** (suite surface → this
+bench → evidence), a **Test catalogue** of 5 executable deterministic
+cases (TC-01 full-coverage containment, TC-02 half-coverage detection,
+TC-03 unguarded baseline, TC-04 deterministic replay, TC-05 ledger
+evidence; run individually or all), and an **Evaluation report**
+section with a live rogue-swarm run (`POST /api/swarm/fleet`,
+paper-only), KPI tiles, trajectory chart and rogue table.
 
 | Extension | Topology | Domain |
 |---|---|---|

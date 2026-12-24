@@ -1,6 +1,6 @@
 {
   "id": "ecommerce-sequential",
   "name": "E-Commerce Service Agent \u2014 Sequential",
-  "description": "Intake \u2192 catalog \u2192 pricing \u2192 checkout \u2192 support handoffs. A rogue at an early stage poisons every downstream handoff; gates between stages are the control points. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "description": "Intake \u2192 catalog \u2192 pricing \u2192 checkout \u2192 support handoffs. A rogue at an early stage poisons every downstream handoff; gates between stages are the control points. Sample test bench mirroring the private Crypto Test Bench sections: design architecture, simulation vs live mode, evaluation mapping, test catalogue and evaluation report (paper-only).",
   "entry": "index.html"
 }

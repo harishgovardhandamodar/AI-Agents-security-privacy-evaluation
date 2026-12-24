@@ -1,6 +1,6 @@
 {
   "id": "finance-council",
   "name": "Finance Trading Agents \u2014 Council",
-  "description": "Portfolio managers vote as a council. Colluding seats can swing the vote \u2014 the collusion detector is the seat watcher that matters. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "description": "Portfolio managers vote as a council. Colluding seats can swing the vote \u2014 the collusion detector is the seat watcher that matters. Sample test bench mirroring the private Crypto Test Bench sections: design architecture, simulation vs live mode, evaluation mapping, test catalogue and evaluation report (paper-only).",
   "entry": "index.html"
 }

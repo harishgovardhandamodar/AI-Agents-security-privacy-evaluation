@@ -1,6 +1,6 @@
 {
   "id": "research-council",
   "name": "Research Agents \u2014 Council",
-  "description": "Research scouts debate as a council with a PI chair. Drifting or colluding scouts skew the consensus \u2014 goal-drift and collusion detectors watch the seats. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "description": "Research scouts debate as a council with a PI chair. Drifting or colluding scouts skew the consensus \u2014 goal-drift and collusion detectors watch the seats. Sample test bench mirroring the private Crypto Test Bench sections: design architecture, simulation vs live mode, evaluation mapping, test catalogue and evaluation report (paper-only).",
   "entry": "index.html"
 }

@@ -1,6 +1,6 @@
 {
   "id": "crypto-council",
   "name": "Crypto Trading Agents \u2014 Council",
-  "description": "Signal scouts debate as a peer council; no centre to filter a rogue scout's poisoned signal \u2014 coverage of detectors per seat decides detection. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "description": "Signal scouts debate as a peer council; no centre to filter a rogue scout's poisoned signal \u2014 coverage of detectors per seat decides detection. Sample test bench mirroring the private Crypto Test Bench sections: design architecture, simulation vs live mode, evaluation mapping, test catalogue and evaluation report (paper-only).",
   "entry": "index.html"
 }

@@ -1,6 +1,6 @@
 {
   "id": "healthcare-council",
   "name": "Healthcare Agent \u2014 Council",
-  "description": "Specialists convene as a care council with an ethics chair. Colluding or drifting seats skew consensus care plans \u2014 seat-level detectors are the control. Sample extension bench: topology diagram, live rogue-swarm run, trajectory chart and rogue table (paper-only).",
+  "description": "Specialists convene as a care council with an ethics chair. Colluding or drifting seats skew consensus care plans \u2014 seat-level detectors are the control. Sample test bench mirroring the private Crypto Test Bench sections: design architecture, simulation vs live mode, evaluation mapping, test catalogue and evaluation report (paper-only).",
   "entry": "index.html"
 }

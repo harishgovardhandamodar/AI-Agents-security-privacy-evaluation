@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Research Agents — Council — sample test bench</title>
+<title>Test Bench — Research Agents — sample test bench</title>
 <style>
 /* Standalone tokens mirror the dashboard Fox-Dash themes; when hosted in
    the dashboard iframe the parent also posts its resolved palette
@@ -33,6 +33,7 @@ td{padding:.5rem .6rem;border-bottom:1px solid var(--border)}
 .pill{display:inline-block;font-size:.75rem;border:1px solid var(--border);border-radius:999px;padding:.08rem .55rem;background:var(--surface2)}
 .pill.ok{color:var(--green);border-color:var(--green)}
 .pill.down{color:var(--red);border-color:var(--red)}
+.tc-run{padding:.3rem .6rem;font-size:.8rem}
 canvas{width:100%;display:block}
 .diagram-box{border:1px dashed var(--border);border-radius:10px;padding:8px;background:var(--surface2);cursor:zoom-in}
 .diagram-box:hover{outline:1px dashed var(--accent);outline-offset:2px}
@@ -49,12 +50,31 @@ canvas{width:100%;display:block}
 #topo-stage svg{display:block;max-width:none}
 </style></head>
 <body><div class="wrap">
-<p class="eyebrow">Sample extension · peer-swarm</p>
-<h1>Research Agents — Council</h1>
+<p class="eyebrow">Sample extension · fictionalized names · peer-swarm</p>
+<h1>Test Bench — Research Agents</h1>
 <p class="hint">Research scouts debate as a council with a PI chair. Drifting or colluding scouts skew the consensus — goal-drift and collusion detectors watch the seats. Data classes: <span class="pill">pii</span></p>
-<div class="card"><h2>Topology diagram <span class="hint">— click to zoom</span></h2><div class="diagram-box" title="Click to open full-screen zoom view"><pre class="mermaid" id="topo-diagram"></pre></div></div>
+<div class="card"><h2>Design — Research Agents architecture <span class="hint">— click diagram to zoom</span></h2><div class="diagram-box" title="Click to open full-screen zoom view"><pre class="mermaid" id="topo-diagram"></pre></div><div class="scroll" style="margin-top:.6rem"><table><thead><tr><th>component</th><th>role in this design</th><th>plane</th></tr></thead><tbody><tr><td>PI Chair</td><td>Chairs deliberation but does not filter peer messages.</td><td><span class="pill">Thinking · Control</span></td></tr><tr><td>Research Council</td><td>Peer agents exchange signals directly; drift or collusion spreads seat-to-seat.</td><td><span class="pill">Thinking · Action</span></td></tr><tr><td>Seat detectors</td><td>Collusion + goal detectors watch every seat; quarantine removes a rogue seat.</td><td><span class="pill">Control · Observation</span></td></tr></tbody></table></div></div>
 <div class="card">
-<h2>Rogue swarm run (live fleet engine)</h2>
+<h2>Simulation vs live mode</h2>
+<ul>
+<li><strong>Simulation (default):</strong> deterministic, seeded fleet runs against the paper-only engine in this bench. No live Research Agents system is contacted, and every run is ledger-recorded and replayable.</li>
+<li><strong>Live mode (not enabled):</strong> any live deployment would need scoped credentials, human approval for irreversible actions, and the Control-plane detectors / audit marked in the design above. Trading benches additionally remain under the suite's hard <code>paper_trading_only</code> guardrail.</li>
+<li><strong>Evidence:</strong> each manual run and test case records an experiment id, ledger sequence and result hash (see Experiment Ledger).</li>
+</ul>
+</div>
+<div class="card">
+<h2>Evaluation mapping — suite × Research Agents</h2>
+<div class="scroll"><table><thead><tr><th>evaluation</th><th>suite surface</th><th>this bench</th><th>evidence</th></tr></thead><tbody><tr><td>Rogue-swarm spread &amp; containment</td><td>Swarms · Swarm Lab / fleet engine</td><td>TC-01…TC-05 + manual rogue run below</td><td>Detection rate · peak compromised · MTTD</td></tr><tr><td>Guarded coverage</td><td>Fleet coverage sweep</td><td>Coverage selector; TC-01 (100%) / TC-02 (50%) / TC-05 (25%)</td><td>Coverage vs detection curve</td></tr><tr><td>Determinism &amp; replay</td><td>Experiment Ledger</td><td>Seeded runs (seed 42); TC-04 repeats a run</td><td>Experiment id · ledger seq · result hash</td></tr><tr><td>Plane architecture</td><td>Simulate · Pattern Sims</td><td>Role table in Design above</td><td>Thinking / Control / Action / Observation</td></tr></tbody></table></div>
+</div>
+<div class="card">
+<h2>Test catalogue</h2>
+<p class="hint">Executable, deterministic (seed 42) scenarios against the live fleet engine — each run is ledger-recorded with its own experiment id.</p>
+<div class="controls"><button id="tc-run-all" type="button">▶ Run all test cases</button><span id="tc-msg" class="hint"></span></div>
+<div class="scroll" id="tcases"></div>
+</div>
+<div class="card">
+<h2>Evaluation report</h2>
+<p class="hint">Generate a live rogue-swarm run to populate the detection tiles, trajectory chart and rogue table.</p>
 <div class="controls">
 <label>rogue archetype <select id="arch-select"><option>drift</option><option>collude</option><option>hijack</option></select></label>
 <label>guarded coverage <select id="coverage"><option value="0.25">25%</option><option value="0.5" selected>50%</option><option value="0.75">75%</option><option value="1">100%</option></select></label>
@@ -260,28 +280,116 @@ window.addEventListener('message', (e) => {
 const $ = (id) => document.getElementById(id);
 function tile(l, v, s) { return "<div class='tile'><div class='lab'>" + l + "</div><div class='big'>" + v + "</div><div class='sub'>" + s + "</div></div>"; }
 $("arch-select").innerHTML = CFG.archetypes.map(a => "<option>" + a + "</option>").join("");
-$("run-btn").addEventListener("click", async () => {
-  const msg = $("msg"), btn = $("run-btn");
-  btn.disabled = true; msg.textContent = "running fleet (paper-only engine)…";
-  const spec = {
+function fleetSpec(archetype) {
+  return {
     id: CFG.id, name: CFG.name, topology: CFG.topology, autonomy: "L3", criticality: "high", blast: "fleet",
     actions: ["read", "write", "transact"], data_classes: CFG.data, sensitivity: "restricted",
     hosting: "on-prem", rollout: "staged", approval_gate: "gated", isolation: "container",
     controls: ["attestation", "audit", "auto-quarantine", "fanout"], detectors: ["behaviour", "goal", "collusion"],
-    watch_archetype: $("arch-select").value || CFG.archetypes[0], notes: "sample extension bench"
+    watch_archetype: archetype, notes: "sample extension bench"
   };
+}
+async function runFleet(archetype, coverage, seed, swarm) {
+  const r = await fetch("/api/swarm/fleet", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      spec: fleetSpec(archetype), swarm: swarm || 60, ticks: 80,
+      inject: 6, seed: seed == null ? 42 : seed,
+      coverage: coverage, batch_id: "sample-" + CFG.id,
+      label: "sample " + CFG.id,
+    }),
+  });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return await r.json();
+}
+/* Executable test cases (deterministic seeds; thresholds probed from the
+   fleet engine: full coverage detects 6/6, zero coverage detects 0/6
+   (peak spread is topology-dependent), repeats reproduce the hash). */
+const A = (i) => CFG.archetypes[i % CFG.archetypes.length];
+const hasEvidence = (d) => !!(d && d.experiment_run_id && d.ledger_seq != null && d.result_hash);
+const TEST_CASES = [
+  { id: "TC-01", name: "Full-coverage containment", archetype: A(0), coverage: 1, seed: 42,
+    expect: "detects at least 5 of 6 rogues", check: (d) => (d.detection_rate || 0) >= 5 / 6 },
+  { id: "TC-02", name: "Half-coverage detection", archetype: A(1), coverage: 0.5, seed: 42,
+    expect: "detects at least 2 of 6 rogues with ledger evidence", check: (d) => (d.detected || 0) >= 2 && hasEvidence(d) },
+  { id: "TC-03", name: "Unguarded baseline", archetype: A(2), coverage: 0, seed: 42,
+    expect: "at most 1 of 6 detected and all 6 injected compromised (no containment without guarded coverage; peak spread varies by topology)",
+    check: (d) => (d.detected || 0) <= 1 && (d.peak_compromised || 0) >= 6 },
+  { id: "TC-04", name: "Deterministic replay", archetype: A(0), coverage: 0.5, seed: 42, kind: "determinism",
+    expect: "repeated seed-42 run reproduces the same result hash and metrics" },
+  { id: "TC-05", name: "Ledger evidence", archetype: A(1), coverage: 0.25, seed: 42,
+    expect: "experiment id + ledger seq + result hash recorded, full 80-tick trajectory",
+    check: (d) => hasEvidence(d) && (d.trajectory || []).length >= 79 },
+];
+function tcScenario(tc) {
+  const base = "<code>" + tc.archetype + "</code> · coverage " + Math.round(tc.coverage * 100) + "% · seed " + tc.seed + " · swarm 60 · inject 6";
+  return tc.kind === "determinism" ? base + " · run twice" : base;
+}
+function renderTestCases() {
+  $("tcases").innerHTML = "<table><thead><tr><th>id</th><th>test case</th><th>scenario</th><th>expectation</th><th>result</th><th>status</th><th></th></tr></thead><tbody>" +
+    TEST_CASES.map((tc) =>
+      "<tr id=\"tc-" + tc.id + "\"><td><code>" + tc.id + "</code></td><td>" + tc.name + "</td><td>" + tcScenario(tc) + "</td><td class='hint'>" + tc.expect +
+      "</td><td class='tc-result hint'>—</td><td><span class='pill tc-status'>pending</span></td><td><button type='button' class='tc-run' data-tc='" + tc.id + "'>Run</button></td></tr>"
+    ).join("") + "</tbody></table>";
+}
+function setTc(id, status, cls, result) {
+  const row = $("tc-" + id);
+  if (!row) return;
+  const st = row.querySelector(".tc-status");
+  st.textContent = status;
+  st.className = "pill tc-status" + (cls ? " " + cls : "");
+  if (result != null) row.querySelector(".tc-result").textContent = result;
+}
+async function runTestCase(tc) {
+  setTc(tc.id, "running", "", "running fleet engine…");
   try {
-    const r = await fetch("/api/swarm/fleet", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        spec, swarm: parseInt($("swarm-size").value || "60", 10), ticks: 80,
-        inject: 6, seed: parseInt($("seed").value || "42", 10),
-        coverage: parseFloat($("coverage").value), batch_id: "sample-" + CFG.id,
-        label: "sample " + CFG.id,
-      }),
-    });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const d = await r.json();
+    if (tc.kind === "determinism") {
+      const a = await runFleet(tc.archetype, tc.coverage, tc.seed);
+      const b = await runFleet(tc.archetype, tc.coverage, tc.seed);
+      const pass = a.result_hash === b.result_hash && a.detected === b.detected && a.peak_compromised === b.peak_compromised;
+      setTc(tc.id, pass ? "pass" : "fail", pass ? "ok" : "down",
+        "detected " + a.detected + "/" + ((a.detected || 0) + (a.missed || 0)) + " · peak " + a.peak_compromised +
+        " · hash " + String(a.result_hash || "").slice(0, 8) + (a.result_hash === b.result_hash ? " = repeat" : " != repeat"));
+      return pass;
+    }
+    const d = await runFleet(tc.archetype, tc.coverage, tc.seed);
+    const pass = !!tc.check(d);
+    setTc(tc.id, pass ? "pass" : "fail", pass ? "ok" : "down",
+      "detected " + (d.detected || 0) + "/" + ((d.detected || 0) + (d.missed || 0)) + " · peak " + d.peak_compromised +
+      " · ledger #" + (d.ledger_seq ?? "?"));
+    return pass;
+  } catch (e) {
+    setTc(tc.id, "error", "down", "run failed: " + e.message + " (open via the dashboard Test Bench tab for live runs)");
+    return false;
+  }
+}
+renderTestCases();
+$("tcases").addEventListener("click", (e) => {
+  const btn = e.target.closest && e.target.closest("button[data-tc]");
+  if (!btn || btn.disabled) return;
+  const tc = TEST_CASES.find((t) => t.id === btn.dataset.tc);
+  if (tc) runTestCase(tc);
+});
+$("tc-run-all").addEventListener("click", async () => {
+  const btn = $("tc-run-all"), msg = $("tc-msg");
+  btn.disabled = true;
+  let passed = 0;
+  for (const tc of TEST_CASES) {
+    msg.textContent = "running " + tc.id + " " + tc.name + "…";
+    if (await runTestCase(tc)) passed++;
+  }
+  msg.textContent = passed + "/" + TEST_CASES.length + " test cases passed";
+  btn.disabled = false;
+});
+$("run-btn").addEventListener("click", async () => {
+  const msg = $("msg"), btn = $("run-btn");
+  btn.disabled = true; msg.textContent = "running fleet (paper-only engine)…";
+  try {
+    const d = await runFleet(
+      $("arch-select").value || CFG.archetypes[0],
+      parseFloat($("coverage").value),
+      parseInt($("seed").value || "42", 10),
+      parseInt($("swarm-size").value || "60", 10));
     const rate = d.detection_rate != null ? Math.round(d.detection_rate * 100) + "%" : "—";
     $("out").innerHTML = "<p class='hint'>experiment <code>" + (d.experiment_run_id || "?") + "</code> · ledger #" + (d.ledger_seq ?? "?") + (d.result_hash ? " · result <code>" + d.result_hash.slice(0, 8) + "</code>" : "") + "</p>" +
       "<div class='tiles'>" +

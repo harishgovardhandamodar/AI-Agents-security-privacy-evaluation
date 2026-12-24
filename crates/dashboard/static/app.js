@@ -4821,6 +4821,28 @@ function outcomeBrief(r) {
   return "";
 }
 
+let LEDGER_SEQ_FROM = null;
+let LEDGER_SEQ_TO = null;
+let LEDGER_BLOCK_ACTIVE = null;
+async function loadChain() {
+  const strip = $("ledger-chain");
+  if (!strip || strip.hidden) return;
+  try {
+    const r = await api("/api/ledger/chain?block_size=25&blocks=40");
+    const blocks = [...(r.blocks || [])].reverse(); // chronological left->right, tip last
+    strip.innerHTML = blocks.map((b, i) =>
+      (i ? "<span class='chain-arrow' aria-hidden='true'>⛓</span>" : "") +
+      "<button type='button' class='chain-block" + (LEDGER_BLOCK_ACTIVE === b.from_seq ? " active" : "") + "' data-from='" + b.from_seq + "' data-to='" + b.to_seq + "' title='filter ledger to seq " + b.from_seq + "\u2013" + b.to_seq + "'>" +
+      "<div class='chain-h'>#" + b.height + "</div>" +
+      "<div class='hint'>seq " + b.from_seq + "\u2013" + b.to_seq + " \u00b7 " + b.count + " runs</div>" +
+      "<div class='chain-hash' title='hash " + esc(b.hash) + "'>\u26d3 " + esc(String(b.hash).slice(0, 10)) + "\u2026</div>" +
+      "<div class='hint'>prev " + esc(String(b.prev_hash).slice(0, 10)) + "\u2026</div>" +
+      "<div class='hint'>" + esc(Object.entries(b.kinds || {}).sort((a, b2) => b2[1] - a[1]).slice(0, 2).map(([k, n]) => k + " " + n).join(" \u00b7 ")) + "</div></button>"
+    ).join("");
+    const vm = $("chain-msg");
+    if (vm) vm.textContent = r.chain_ok === false ? "chain BROKEN — see verify" : "";
+  } catch (e) { /* chain view optional */ }
+}
 async function loadLedger(force) {
   const msg = $("ledger-msg");
   msg.textContent = "loading…";
@@ -4831,6 +4853,8 @@ async function loadLedger(force) {
     if ($("ledger-fourway")?.value) qs.set("four_way", $("ledger-fourway").value);
     if ($("ledger-channel")?.value) qs.set("channel", $("ledger-channel").value);
     if ($("ledger-mode")?.value) qs.set("execution_mode", $("ledger-mode").value);
+    if (LEDGER_SEQ_FROM != null) qs.set("seq_from", LEDGER_SEQ_FROM);
+    if (LEDGER_SEQ_TO != null) qs.set("seq_to", LEDGER_SEQ_TO);
     if ($("ledger-agent").value.trim()) qs.set("agent_id", $("ledger-agent").value.trim());
     if ($("ledger-label").value.trim()) qs.set("label", $("ledger-label").value.trim());
     if ($("ledger-batch") && $("ledger-batch").value.trim()) qs.set("batch_id", $("ledger-batch").value.trim());
@@ -4838,6 +4862,7 @@ async function loadLedger(force) {
     const r = await api("/api/experiments?" + qs.toString());
     LEDGER_LAST = r.experiments || [];
     LEDGER_LOADED = true;
+    loadChain();
     $("ledger-count").textContent = r.total_recorded + " recorded · " + (r.total_filtered ?? LEDGER_LAST.length) + " match · showing " + LEDGER_LAST.length;
     msg.textContent = "";
     const fwCount = (k) => LEDGER_LAST.filter((x) => (x.four_way || (x.outcome && x.outcome.four_way)) === k).length;
@@ -4902,6 +4927,7 @@ if ($("ledger-search")) $("ledger-search").addEventListener("input", () => {
   ledgerSearchTimer = setTimeout(() => loadLedger(true), 350);
 });
 if ($("ledger-clear")) $("ledger-clear").onclick = () => {
+  LEDGER_SEQ_FROM = null; LEDGER_SEQ_TO = null; LEDGER_BLOCK_ACTIVE = null;
   for (const id of ["ledger-kind", "ledger-spectrum", "ledger-fourway", "ledger-channel", "ledger-mode", "ledger-limit"]) {
     const el = $(id);
     if (el) el.selectedIndex = 0;
@@ -4912,6 +4938,30 @@ if ($("ledger-clear")) $("ledger-clear").onclick = () => {
   }
   loadLedger(true);
 };
+if ($("ledger-chain-toggle")) $("ledger-chain-toggle").onclick = () => {
+  const strip = $("ledger-chain");
+  strip.hidden = !strip.hidden;
+  if (!strip.hidden) loadChain();
+};
+if ($("ledger-verify")) $("ledger-verify").onclick = async () => {
+  const msg = $("chain-msg");
+  try {
+    const r = await api("/api/ledger/verify");
+    msg.textContent = r.ok ? ("chain verified \u2713 " + r.checked + " records linked") : ("chain BROKEN at seq " + r.broken_at_seq);
+  } catch (e) { msg.textContent = "verify failed: " + e.message; }
+};
+if ($("ledger-chain")) $("ledger-chain").addEventListener("click", (e) => {
+  const b = e.target.closest(".chain-block");
+  if (!b) return;
+  const from = +b.dataset.from, to = +b.dataset.to;
+  if (LEDGER_BLOCK_ACTIVE === from) {
+    LEDGER_SEQ_FROM = null; LEDGER_SEQ_TO = null; LEDGER_BLOCK_ACTIVE = null;
+  } else {
+    LEDGER_SEQ_FROM = from; LEDGER_SEQ_TO = to; LEDGER_BLOCK_ACTIVE = from;
+  }
+  loadLedger(true);
+  loadChain();
+});
 $("ledger-table").addEventListener("click", (e) => {
   const tr = e.target.closest("tr[data-run]");
   if (tr) openTrace(tr.dataset.run);

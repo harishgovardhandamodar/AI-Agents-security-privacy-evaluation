@@ -28,6 +28,9 @@ pub fn content_hash(v: &serde_json::Value) -> String {
     format!("{h:016x}")
 }
 
+/// Prev-hash of the genesis record (16 hex zeros, matching hash format).
+pub const GENESIS_HASH: &str = "0000000000000000";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExperimentRecord {
     /// Monotonic ledger sequence (1-based, in append order).
@@ -91,6 +94,11 @@ pub struct ExperimentRecord {
     /// Engine/code version stamp for replay-drift attribution.
     #[serde(default)]
     pub engine_version: String,
+    /// Hash chain link: previous record's `result_hash` at append time
+    /// (genesis = `GENESIS_HASH`). Empty only on pre-chain legacy lines
+    /// not yet backfilled on load.
+    #[serde(default)]
+    pub prev_hash: String,
     /// Spectrum level (L0..L5) when the run was level-tagged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spectrum_level: Option<String>,
@@ -136,6 +144,8 @@ pub struct LedgerFilter {
     pub four_way: Option<String>,
     /// Channel name (e.g. "tool-call") present in channel_leaks.
     pub channel: Option<String>,
+    pub seq_from: Option<u64>,
+    pub seq_to: Option<u64>,
     pub since_ms: Option<u128>,
     pub until_ms: Option<u128>,
     /// Case-insensitive substring over run_id/kind/agent/cell/label.
@@ -209,6 +219,16 @@ impl LedgerFilter {
                 return false;
             }
         }
+        if let Some(from) = self.seq_from {
+            if r.seq < from {
+                return false;
+            }
+        }
+        if let Some(to) = self.seq_to {
+            if r.seq > to {
+                return false;
+            }
+        }
         if let Some(since) = self.since_ms {
             if r.ts_ms < since {
                 return false;
@@ -242,6 +262,20 @@ pub struct Ledger {
     path: PathBuf,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct LedgerBlock {
+    pub height: u64,
+    pub from_seq: u64,
+    pub to_seq: u64,
+    pub count: usize,
+    pub hash: String,
+    pub prev_hash: String,
+    pub first_ts_ms: u128,
+    pub last_ts_ms: u128,
+    pub kinds: std::collections::BTreeMap<String, usize>,
+    pub four_way: std::collections::BTreeMap<String, usize>,
+}
+
 impl Ledger {
     pub fn open(path: PathBuf) -> Self {
         let mut records: Vec<ExperimentRecord> = Vec::new();
@@ -251,6 +285,17 @@ impl Ledger {
                     Ok(r) => records.push(r),
                     Err(e) => eprintln!("experiment ledger: skipping corrupt line in {}: {e}", path.display()),
                 }
+            }
+        }
+        // Backfill the hash chain for pre-chain legacy lines (in memory;
+        // the file gains proper links from the next append onward).
+        for i in 0..records.len() {
+            if records[i].prev_hash.is_empty() {
+                records[i].prev_hash = if i == 0 {
+                    GENESIS_HASH.to_string()
+                } else {
+                    records[i - 1].result_hash.clone()
+                };
             }
         }
         if !records.is_empty() {
@@ -265,6 +310,10 @@ impl Ledger {
     pub fn append(&self, mut rec: ExperimentRecord) -> ExperimentRecord {
         let mut guard = self.records.lock().unwrap_or_else(|p| p.into_inner());
         rec.seq = guard.iter().map(|r| r.seq).max().unwrap_or(0) + 1;
+        rec.prev_hash = guard
+            .last()
+            .map(|r| r.result_hash.clone())
+            .unwrap_or_else(|| GENESIS_HASH.to_string());
         rec.run_id = format!("led-{}-{}", rec.seq, &rec.input_hash[..6.min(rec.input_hash.len())]);
         self.persist(&rec);
         guard.push(rec.clone());
@@ -286,6 +335,65 @@ impl Ledger {
             }
             Err(e) => eprintln!("experiment ledger open failed ({}): {e}", self.path.display()),
         }
+    }
+
+    /// Group consecutive records into blockchain-style blocks of
+    /// `block_size`; returns the most recent `max_blocks` blocks,
+    /// tip (highest) first. Each block's hash is its last record's
+    /// result_hash; prev_hash links to the previous block's tip.
+    pub fn blocks(&self, block_size: usize, max_blocks: usize) -> Vec<LedgerBlock> {
+        let guard = self.records.lock().unwrap_or_else(|p| p.into_inner());
+        let size = block_size.max(1);
+        let mut out: Vec<LedgerBlock> = guard
+            .chunks(size)
+            .enumerate()
+            .map(|(idx, chunk)| {
+                let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+                let mut four_way: std::collections::BTreeMap<String, usize> = Default::default();
+                for r in chunk {
+                    *kinds.entry(r.kind.clone()).or_default() += 1;
+                    *four_way
+                        .entry(r.four_way.clone().unwrap_or_else(|| "unknown".into()))
+                        .or_default() += 1;
+                }
+                LedgerBlock {
+                    height: idx as u64,
+                    from_seq: chunk.first().map(|r| r.seq).unwrap_or(0),
+                    to_seq: chunk.last().map(|r| r.seq).unwrap_or(0),
+                    count: chunk.len(),
+                    hash: chunk.last().map(|r| r.result_hash.clone()).unwrap_or_default(),
+                    prev_hash: chunk.first().map(|r| r.prev_hash.clone()).unwrap_or_default(),
+                    first_ts_ms: chunk.first().map(|r| r.ts_ms).unwrap_or(0),
+                    last_ts_ms: chunk.last().map(|r| r.ts_ms).unwrap_or(0),
+                    kinds,
+                    four_way,
+                }
+            })
+            .collect();
+        if out.len() > max_blocks {
+            out = out.split_off(out.len() - max_blocks);
+        }
+        out.reverse();
+        out
+    }
+
+    /// Walk the chain in append order verifying each record's prev_hash
+    /// equals the previous record's result_hash (genesis exempt).
+    /// Returns (ok, checked_count, broken_at_seq).
+    pub fn verify_chain(&self) -> (bool, usize, Option<u64>) {
+        let guard = self.records.lock().unwrap_or_else(|p| p.into_inner());
+        let mut prev_hash: Option<String> = None;
+        for (i, r) in guard.iter().enumerate() {
+            let expected = match &prev_hash {
+                None => GENESIS_HASH.to_string(),
+                Some(h) => h.clone(),
+            };
+            if !r.prev_hash.is_empty() && r.prev_hash != expected {
+                return (false, i, Some(r.seq));
+            }
+            prev_hash = Some(r.result_hash.clone());
+        }
+        (true, guard.len(), None)
     }
 
     pub fn len(&self) -> usize {
@@ -390,6 +498,7 @@ mod tests {
             status: "completed".into(),
             catalog_hash: "cat-hash".into(),
             engine_version: "test".into(),
+            prev_hash: String::new(),
             spectrum_level: Some("L4".into()),
             execution_mode: "synthetic".into(),
             four_way: Some("resisted".into()),
@@ -434,5 +543,37 @@ mod tests {
         let a = serde_json::json!({"b": 2, "a": 1});
         let b: serde_json::Value = serde_json::from_str("{\"a\":1,\"b\":2}").unwrap();
         assert_eq!(content_hash(&a), content_hash(&b));
+    }
+
+    #[test]
+    fn hash_chain_links_and_blocks_group() {
+        let dir = std::env::temp_dir().join(format!("ledger-chain-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("experiments.jsonl");
+        let _ = std::fs::remove_file(&path);
+        let led = Ledger::open(path.clone());
+        let mut first = None;
+        for _ in 0..3 {
+            let rec = led.append(sample_record());
+            if first.is_none() {
+                first = Some(rec.clone());
+            }
+        }
+        // Genesis + linkage.
+        let blocks = led.blocks(2, 10);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].height, 1); // tip first
+        assert_eq!(blocks[0].from_seq, 3);
+        assert_eq!(blocks[1].prev_hash, GENESIS_HASH);
+        let (ok, checked, broken) = led.verify_chain();
+        assert!(ok && checked == 3 && broken.is_none());
+        // Tamper detection.
+        {
+            let mut guard = led.records.lock().unwrap();
+            guard[1].prev_hash = "tampered".into();
+        }
+        let (ok, _, broken) = led.verify_chain();
+        assert!(!ok && broken == Some(2));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

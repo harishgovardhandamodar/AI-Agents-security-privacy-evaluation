@@ -532,6 +532,14 @@ tbody tr { transition: background 0.12s; }
 .trace-node.current { border-left-color: var(--color-accent); background: var(--color-accent-soft); }
 .trace-node-head { font-weight: 600; display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: baseline; }
 .trace-arrow { color: var(--color-accent-text); font-weight: 700; padding-left: 1.2rem; line-height: 1; }
+.chain-strip { display: flex; gap: 0.5rem; overflow-x: auto; padding: 0.5rem 0.25rem; align-items: stretch; }
+.chain-strip[hidden] { display: none; }
+.chain-arrow { align-self: center; color: var(--color-accent-text); }
+.chain-block { min-width: 172px; text-align: left; background: var(--color-surface-elevated); color: var(--color-text); border: 1px solid var(--color-border); box-shadow: none; }
+.chain-block:hover { transform: none; border-color: var(--color-border-strong); }
+.chain-block.active { border-color: var(--color-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 45%, transparent); }
+.chain-h { font-weight: 700; color: var(--color-text-strong); font-size: 1rem; }
+.chain-hash { font-family: ui-monospace, monospace; font-size: 0.72rem; color: var(--color-accent-text); }
 .trace-banner { border: 1px solid var(--color-success); background: color-mix(in srgb, var(--color-success) 12%, transparent); color: var(--color-success); border-radius: 10px; padding: 0.6rem 0.9rem; margin-bottom: 0.8rem; font-weight: 600; }
 .pill.warn { background: color-mix(in srgb, var(--color-warning) 14%, transparent); border-color: var(--color-warning); color: var(--color-warning); }
 

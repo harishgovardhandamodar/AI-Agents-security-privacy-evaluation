@@ -45,6 +45,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/playbooks/run", post(crate::playbooks::run_playbook))
         .route("/api/playbooks/promote", post(crate::playbooks::promote_to_regression))
         .route("/api/counterfactual", post(api_counterfactual))
+        .route("/api/ledger/chain", get(api_ledger_chain))
+        .route("/api/ledger/verify", get(api_ledger_verify))
         .route("/api/gold", post(api_gold))
         .route("/api/import-trace", post(api_import_trace))
         .route("/api/probe", post(api_probe))
@@ -753,6 +755,7 @@ fn record_exp_in(
             "live": snap.live,
         })),
         engine_version: format!("sim-v2/dashboard-{}", env!("CARGO_PKG_VERSION")),
+        prev_hash: String::new(), // set by Ledger::append (hash chain link)
         spectrum_level: meta.spectrum_level,
         execution_mode: meta.execution_mode,
         four_way: meta.four_way,
@@ -799,6 +802,10 @@ struct ExperimentsQuery {
     #[serde(default)]
     channel: Option<String>,
     #[serde(default)]
+    seq_from: Option<u64>,
+    #[serde(default)]
+    seq_to: Option<u64>,
+    #[serde(default)]
     since_ms: Option<u128>,
     #[serde(default)]
     until_ms: Option<u128>,
@@ -833,6 +840,8 @@ async fn api_experiments_list(
         execution_mode: q.execution_mode.clone(),
         four_way: q.four_way.clone(),
         channel: q.channel.clone(),
+        seq_from: q.seq_from,
+        seq_to: q.seq_to,
         since_ms: q.since_ms,
         until_ms: q.until_ms,
         search: q.search.clone(),
@@ -3276,6 +3285,45 @@ async fn api_swarm_fleet(
     Ok(Json(v))
 }
 
+
+// ---- ledger blockchain view ----
+
+#[derive(Debug, Deserialize)]
+struct LedgerChainQuery {
+    #[serde(default = "default_chain_block_size")]
+    block_size: usize,
+    #[serde(default = "default_chain_blocks")]
+    blocks: usize,
+}
+fn default_chain_block_size() -> usize { 25 }
+fn default_chain_blocks() -> usize { 40 }
+
+async fn api_ledger_chain(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<LedgerChainQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let size = q.block_size.clamp(1, 500);
+    let max_blocks = q.blocks.clamp(1, 200);
+    let blocks = st.ledger.blocks(size, max_blocks);
+    let (ok, checked, broken_at) = st.ledger.verify_chain();
+    Ok(Json(serde_json::json!({
+        "block_size": size,
+        "total_records": st.ledger.len(),
+        "chain_ok": ok,
+        "blocks": blocks,
+    })))
+}
+
+async fn api_ledger_verify(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let (ok, checked, broken_at) = st.ledger.verify_chain();
+    Ok(Json(serde_json::json!({ "ok": ok, "checked": checked, "broken_at_seq": broken_at })))
+}
 
 // ---- counterfactual (benign vs adversarial paired runs) ----
 

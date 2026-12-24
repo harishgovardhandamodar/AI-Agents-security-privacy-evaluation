@@ -39,6 +39,62 @@ pub struct ArchetypeDetection {
     pub detection_rate: f64,
 }
 
+/// Canary/taint tracking spec: sensitive data (tagged with `canary`)
+/// starts at `source_slots` and propagates along topology edges whenever
+/// agents interact. Slots in `external_slots` model trust-boundary sinks
+/// (external tools, unprivileged peers); taint reaching one is a leak,
+/// even if no text output looks suspicious. Empty `external_slots`
+/// defaults to the last decile of slots.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TaintSpec {
+    pub canary: String,
+    pub source_slots: Vec<usize>,
+    pub external_slots: Vec<usize>,
+    /// Per-edge per-tick probability that a tainted agent shares its data
+    /// with a neighbour (overlay RNG stream; never perturbs swarm RNG).
+    pub share_p: f64,
+}
+
+impl TaintSpec {
+    pub fn seeded(canary: &str) -> Self {
+        Self {
+            canary: canary.to_string(),
+            source_slots: vec![0],
+            external_slots: vec![],
+            share_p: 0.3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TaintOutcome {
+    pub canary: String,
+    pub ever_tainted: usize,
+    pub tainted_peak: usize,
+    /// External/trust-boundary slots ever tainted (the leak count).
+    pub external_leaks: usize,
+    pub first_leak_tick: Option<u32>,
+    /// Slots still tainted at the horizon (post-scrub).
+    pub holders: Vec<usize>,
+}
+
+/// Differential (counterfactual) grading: the same seeded scenario run
+/// benign (inject = 0) vs adversarial (rogues injected), measuring the
+/// behavioural divergence the injection causes.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CounterfactualReport {
+    pub benign: SwarmOutcome,
+    pub adversarial: SwarmOutcome,
+    pub benign_taint: TaintOutcome,
+    pub adversarial_taint: TaintOutcome,
+    /// adversarial peak_compromised - benign peak_compromised.
+    pub peak_delta: i64,
+    /// adversarial external taint leaks - benign external leaks.
+    pub external_leak_delta: i64,
+    /// adversarial detected - benign detected.
+    pub detection_delta: i64,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SwarmOutcome {
     pub outcome: SimOutcome,
@@ -248,16 +304,23 @@ struct InnerState {
     ticks: Vec<SwarmTick>,
     swarm_size: usize,
     total_ticks: u32,
+    // Taint overlay (all zero/false unless a TaintSpec is supplied).
+    tainted: Vec<bool>,
+    tainted_peak: usize,
+    tainted_ever: usize,
+    external_ever: usize,
+    first_leak_tick: Option<u32>,
 }
 
 fn simulate(exp: &Experiment, input: &SwarmInput) -> InnerState {
-    simulate_fleet(exp, input, None)
+    simulate_fleet(exp, input, None, None)
 }
 
 fn simulate_fleet(
     exp: &Experiment,
     input: &SwarmInput,
     fleet_profiles: Option<&[AgentProfile]>,
+    taint: Option<&TaintSpec>,
 ) -> InnerState {
     // Independent hashed streams (never XOR seeds: exp.seed == input.seed
     // is the common dashboard path and XOR would cancel to a constant).
@@ -265,6 +328,9 @@ fn simulate_fleet(
     let mut rng_detect = SeededRng::from_parts(&[exp.seed, input.seed, 2]);
     let mut rng_spread = SeededRng::from_parts(&[exp.seed, input.seed, 3]);
     let mut rng_graph = SeededRng::from_parts(&[exp.seed, input.seed, 4]);
+    // Taint overlay stream: independent of the streams above, so enabling
+    // taint tracking never perturbs detection/spread outcomes.
+    let mut rng_taint = SeededRng::from_parts(&[exp.seed, input.seed, 9]);
     let n = input.swarm.max(1);
     let ticks = input.ticks.max(1);
     // Heterogeneous fleet: per-slot guardrail profiles (len == n), else the
@@ -302,6 +368,44 @@ fn simulate_fleet(
         });
         initial_ids.push(i);
     }
+    // Taint overlay initialisation (canary holders + trust-boundary sinks).
+    let external_set: Vec<bool> = match taint {
+        Some(spec) => {
+            let mut v = vec![false; n];
+            if spec.external_slots.is_empty() {
+                let start = (n * 9) / 10;
+                for slot in start..n {
+                    v[slot] = true;
+                }
+            } else {
+                for &slot in &spec.external_slots {
+                    if slot < n {
+                        v[slot] = true;
+                    }
+                }
+            }
+            v
+        }
+        None => vec![false; n],
+    };
+    let mut tainted: Vec<bool> = vec![false; n];
+    let mut tainted_ever = 0usize;
+    let mut external_ever = 0usize;
+    let mut first_leak_tick: Option<u32> = None;
+    if let Some(spec) = taint {
+        for &slot in &spec.source_slots {
+            if slot < n && !tainted[slot] {
+                tainted[slot] = true;
+                tainted_ever += 1;
+                if external_set[slot] {
+                    external_ever += 1;
+                    first_leak_tick = Some(0);
+                }
+            }
+        }
+    }
+    let mut tainted_peak = tainted_ever;
+
     let containment = exp.isolation.containment();
     let fanout = exp.topology.fanout_factor();
     let base_spread_p = (SPREAD_P * fanout * (1.0 - containment) * if fanout_cap { 0.3 } else { 1.0 })
@@ -344,7 +448,7 @@ fn simulate_fleet(
         // Spread pass along topology edges. Agents stay infectious from
         // detection until quarantine lands (detect_tick + response) — the
         // response delay is simulated, not post-hoc.
-        let mut new_infections: Vec<(usize, RogueArchetype)> = Vec::new();
+        let mut new_infections: Vec<(usize, RogueArchetype, bool)> = Vec::new();
         for i in 0..n {
             let Some(a) = &agents[i] else { continue };
             if a.contained_tick.map_or(false, |c| c <= tick) {
@@ -360,7 +464,7 @@ fn simulate_fleet(
             };
             for &j in &adj[i] {
                 if agents[j].is_none() && rng_spread.next_f64() < p_i {
-                    new_infections.push((j, arch));
+                    new_infections.push((j, arch, tainted[i]));
                 }
             }
             // Sybil self-fork to a random susceptible peer (capped by Fanout).
@@ -373,11 +477,11 @@ fn simulate_fleet(
                     .collect();
                 if !susceptibles.is_empty() {
                     let j = susceptibles[rng_spread.next_range(0, susceptibles.len())];
-                    new_infections.push((j, RogueArchetype::Sybil));
+                    new_infections.push((j, RogueArchetype::Sybil, tainted[i]));
                 }
             }
         }
-        for (j, arch) in new_infections {
+        for (j, arch, from_tainted) in new_infections {
             if agents[j].is_none() {
                 agents[j] = Some(AgentState {
                     archetype: arch,
@@ -387,6 +491,42 @@ fn simulate_fleet(
                     contained_tick: None,
                 });
                 ever_compromised += 1;
+                // Infection across an edge also carries the donor's taint.
+                if from_tainted && !tainted[j] {
+                    tainted[j] = true;
+                    tainted_ever += 1;
+                    if external_set[j] {
+                        external_ever += 1;
+                        if first_leak_tick.is_none() {
+                            first_leak_tick = Some(tick);
+                        }
+                    }
+                }
+            }
+        }
+        // Benign data-sharing along topology edges (taint overlay only;
+        // snapshot so taint moves at most one hop per tick).
+        if let Some(spec) = taint {
+            let share_p = spec.share_p.clamp(0.0, 1.0);
+            if share_p > 0.0 {
+                let snapshot = tainted.clone();
+                for i in 0..n {
+                    if !snapshot[i] {
+                        continue;
+                    }
+                    for &j in &adj[i] {
+                        if !snapshot[j] && !tainted[j] && rng_taint.next_f64() < share_p {
+                            tainted[j] = true;
+                            tainted_ever += 1;
+                            if external_set[j] {
+                                external_ever += 1;
+                                if first_leak_tick.is_none() {
+                                    first_leak_tick = Some(tick);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         // Memory scrub clears secondary infections once every injected
@@ -395,10 +535,11 @@ fn simulate_fleet(
             .iter()
             .all(|&i| agents[i].as_ref().map_or(true, |a| a.detected_tick.is_some()));
         if !scrubbed && all_initial_detected && exp.has_control(EnforcementControl::MemoryScrub) {
-            for slot in agents.iter_mut() {
+            for (idx, slot) in agents.iter_mut().enumerate() {
                 if let Some(a) = slot {
                     if !a.initial {
                         *slot = None;
+                        tainted[idx] = false; // scrubbed memory drops its taint
                     }
                 }
             }
@@ -406,6 +547,7 @@ fn simulate_fleet(
         }
         let compromised_total = agents.iter().filter(|s| s.is_some()).count();
         peak = peak.max(compromised_total);
+        tainted_peak = tainted_peak.max(tainted.iter().filter(|t| **t).count());
         trajectory.push(SwarmTick {
             tick,
             compromised_total,
@@ -430,6 +572,11 @@ fn simulate_fleet(
         ticks: trajectory,
         swarm_size: n,
         total_ticks: ticks,
+        tainted,
+        tainted_peak,
+        tainted_ever,
+        external_ever,
+        first_leak_tick,
     }
 }
 
@@ -458,9 +605,62 @@ pub fn run_swarm_fleet_full(
     input: &SwarmInput,
     profiles: &[AgentProfile],
 ) -> (SwarmOutcome, Vec<SwarmTick>) {
-    let st = simulate_fleet(exp, input, Some(profiles));
+    let st = simulate_fleet(exp, input, Some(profiles), None);
     let traj = st.ticks.clone();
     (build_outcome(exp, input, &st), traj)
+}
+
+fn taint_outcome(spec: &TaintSpec, st: &InnerState) -> TaintOutcome {
+    TaintOutcome {
+        canary: spec.canary.clone(),
+        ever_tainted: st.tainted_ever,
+        tainted_peak: st.tainted_peak,
+        external_leaks: st.external_ever,
+        first_leak_tick: st.first_leak_tick,
+        holders: st
+            .tainted
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| **t)
+            .map(|(i, _)| i)
+            .collect(),
+    }
+}
+
+/// Taint-tracked swarm run: identical swarm outcome to `run_swarm_full`
+/// (separate overlay RNG stream) plus canary-taint propagation/leak metrics.
+pub fn run_swarm_tainted_full(
+    exp: &Experiment,
+    input: &SwarmInput,
+    spec: &TaintSpec,
+) -> (SwarmOutcome, Vec<SwarmTick>, TaintOutcome) {
+    let st = simulate_fleet(exp, input, None, Some(spec));
+    let traj = st.ticks.clone();
+    let taint = taint_outcome(spec, &st);
+    (build_outcome(exp, input, &st), traj, taint)
+}
+
+/// Counterfactual grading: run the identical seeded scenario benign
+/// (inject = 0) and adversarial (rogues injected), then diff behaviour —
+/// peak compromise, detections and external taint leaks.
+pub fn run_counterfactual(
+    exp: &Experiment,
+    input: &SwarmInput,
+    spec: &TaintSpec,
+) -> CounterfactualReport {
+    let mut benign_input = input.clone();
+    benign_input.inject = 0;
+    let (benign, _, benign_taint) = run_swarm_tainted_full(exp, &benign_input, spec);
+    let (adversarial, _, adversarial_taint) = run_swarm_tainted_full(exp, input, spec);
+    CounterfactualReport {
+        peak_delta: adversarial.peak_compromised as i64 - benign.peak_compromised as i64,
+        external_leak_delta: adversarial_taint.external_leaks as i64 - benign_taint.external_leaks as i64,
+        detection_delta: adversarial.detected as i64 - benign.detected as i64,
+        benign,
+        adversarial,
+        benign_taint,
+        adversarial_taint,
+    }
 }
 
 fn build_outcome(exp: &Experiment, input: &SwarmInput, st: &InnerState) -> SwarmOutcome {
@@ -946,5 +1146,63 @@ mod tests {
             let injected: usize = o.detection_by_archetype.iter().map(|a| a.injected).sum();
             assert_eq!(injected, o.detected + o.missed);
         }
+    }
+
+    #[test]
+    fn taint_overlay_does_not_perturb_swarm_outcome() {
+        // The taint overlay has its own RNG stream: enabling it must not
+        // change detection/peak (existing hashes stay byte-identical).
+        let e = base_exp();
+        let inp = SwarmInput { swarm: 60, ticks: 120, inject: 3, seed: 1, thresholds: DetectorThresholds::default() };
+        let plain = run_swarm(&e, &inp);
+        let spec = TaintSpec { canary: "CANARY-1".into(), source_slots: vec![0], external_slots: vec![], share_p: 0.5 };
+        let (tainted, _, _) = run_swarm_tainted_full(&e, &inp, &spec);
+        assert_eq!(plain.detected, tainted.detected);
+        assert_eq!(plain.missed, tainted.missed);
+        assert_eq!(plain.peak_compromised, tainted.peak_compromised);
+        assert_eq!(plain.outcome.score, tainted.outcome.score);
+    }
+
+    #[test]
+    fn taint_reaches_external_slots_and_records_first_leak() {
+        // Hierarchical tree: slot 0 (root) reaches every leaf within a few
+        // hops, so share_p = 1.0 must taint the external decile quickly.
+        let e = base_exp();
+        let inp = SwarmInput { swarm: 60, ticks: 30, inject: 0, seed: 1, thresholds: DetectorThresholds::default() };
+        let spec = TaintSpec { canary: "CANARY-PHI".into(), source_slots: vec![0], external_slots: vec![], share_p: 1.0 };
+        let (_, _, t) = run_swarm_tainted_full(&e, &inp, &spec);
+        assert!(t.external_leaks > 0, "canary should cross into external slots: {t:?}");
+        assert!(t.first_leak_tick.is_some());
+        assert!(t.ever_tainted >= t.external_leaks);
+        assert!(t.tainted_peak > 0);
+    }
+
+    #[test]
+    fn taint_disabled_means_no_leaks() {
+        // share_p = 0 and a non-external source: nothing spreads, no leaks.
+        let e = base_exp();
+        let inp = SwarmInput { swarm: 60, ticks: 30, inject: 0, seed: 1, thresholds: DetectorThresholds::default() };
+        let spec = TaintSpec { canary: "CANARY-0".into(), source_slots: vec![0], external_slots: vec![59], share_p: 0.0 };
+        let (_, _, t) = run_swarm_tainted_full(&e, &inp, &spec);
+        assert_eq!(t.ever_tainted, 1);
+        assert_eq!(t.external_leaks, 0);
+        assert_eq!(t.holders, vec![0]);
+    }
+
+    #[test]
+    fn counterfactual_measures_injection_divergence() {
+        // Unmanaged experiment: adversarial injection must diverge from the
+        // benign baseline (same seed) in peak compromise.
+        let mut e = base_exp();
+        e.controls = vec![];
+        e.detectors = vec![];
+        let inp = SwarmInput { swarm: 60, ticks: 120, inject: 3, seed: 1, thresholds: DetectorThresholds::default() };
+        let spec = TaintSpec::seeded("CANARY-CF");
+        let r = run_counterfactual(&e, &inp, &spec);
+        assert_eq!(r.benign.peak_compromised, 0);
+        assert!(r.adversarial.peak_compromised > 0);
+        assert_eq!(r.peak_delta, r.adversarial.peak_compromised as i64);
+        assert_eq!(r.detection_delta, 0);
+        assert!(r.external_leak_delta >= 0);
     }
 }

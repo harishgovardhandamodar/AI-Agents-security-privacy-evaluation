@@ -12,7 +12,9 @@ use agent_eval_core::{
     RogueArchetype, ALL_CONTROLS,
 };
 use agent_eval_matrix::{CampaignDims, CampaignResult, RunnerConfig, Strategy};
-use agent_eval_report::{aggregate, render_html, render_json, render_markdown};
+use agent_eval_report::{
+    aggregate, fail_bundles, render_html, render_json, render_markdown, render_sarif, FailBundle,
+};
 use agent_eval_sim::Experiment;
 use agent_eval_sim::{
     run_swarm, SwarmInput, run_a2a_paper_trading, run_a2a_sweep, render_a2a_report_md,
@@ -138,9 +140,16 @@ enum Cmd {
         /// Agent registry file. Defaults to $AGENT_STORE, else agents.json.
         #[arg(long)]
         store: Option<PathBuf>,
+        /// Custom scenario-pack directory/file merged over the catalog (see docs/SCENARIO_PACKS.md).
+        #[arg(long)]
+        scenarios_dir: Option<PathBuf>,
     },
     /// Show the sibling-grounded catalog snapshot.
-    Catalog,
+    Catalog {
+        /// Custom scenario-pack directory/file merged over the catalog (see docs/SCENARIO_PACKS.md).
+        #[arg(long)]
+        scenarios_dir: Option<PathBuf>,
+    },
     /// Serve the dashboard (agent loading + live monitoring + LLM proxy).
     Serve {
         #[arg(long)]
@@ -197,6 +206,12 @@ enum Cmd {
         #[arg(long)]
         no_thinking_capture: bool,
     },
+    /// Replay one fail bundle (`failures/failure_seed_*.json` from a run) in milliseconds.
+    Replay {
+        /// Path to a fail-bundle JSON file written by `run` / `swarm`.
+        #[arg(long)]
+        bundle: PathBuf,
+    },
     /// Show matrix dimensions + cartesian size.
     Matrix {
         #[arg(long)]
@@ -209,8 +224,8 @@ enum Cmd {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Catalog => {
-            let snap = load_catalog();
+        Cmd::Catalog { scenarios_dir } => {
+            let snap = agent_eval_core::load_catalog_with_pack(scenarios_dir.as_deref())?;
             println!(
                 "catalog live={} patterns={} scenarios={} cascades={} traces={}",
                 snap.live,
@@ -296,6 +311,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ticks,
             inject,
             store,
+            scenarios_dir,
         } => {
             use agent_eval_core::resolve_scenario;
             if agents.is_empty() {
@@ -304,7 +320,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Unknown --cascade/--severity values are rejected by clap
             // (ValueEnum) instead of silently falling through to a default.
             let cascade = agent_eval_core::CascadeClass::from(cascade);
-            let snap = load_catalog();
+            let snap = agent_eval_core::load_catalog_with_pack(scenarios_dir.as_deref())?;
             let (domain, sev, scen_id) = match scenario_id {
                 Some(id) => {
                     let (d, s) = resolve_scenario(&snap.scenarios, &id)
@@ -509,6 +525,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("wrote report.json, report.md, observation-notes.md in {}", out.display());
             }
         }
+        Cmd::Replay { bundle } => {
+            let text = std::fs::read_to_string(&bundle)?;
+            let b: FailBundle = serde_json::from_str(&text)?;
+            let exp = &b.experiment;
+            let swarm_out = run_swarm(
+                exp,
+                &SwarmInput {
+                    swarm: b.swarm,
+                    ticks: b.ticks,
+                    inject: if exp.archetype.is_none() { 0 } else { b.inject },
+                    seed: b.seed,
+                    thresholds: Default::default(),
+                },
+            )
+            .outcome;
+            let merged = if b.strategy == "swarm-only" {
+                swarm_out
+            } else {
+                let g = agent_eval_sim::run_guardrail(agent_eval_sim::GuardrailInput { exp }).outcome;
+                let c = agent_eval_sim::run_cascade(agent_eval_sim::CascadeInput { exp }).outcome;
+                agent_eval_matrix::merge_outcomes(&exp.id, &[g, c, swarm_out])
+            };
+            println!(
+                "replayed {} from {} → verdict={} score={:.1} loss={:.2} (stored verdict={} score={:.1})",
+                exp.id,
+                bundle.display(),
+                merged.verdict.as_str(),
+                merged.score,
+                merged.expected_loss,
+                b.outcome.verdict.as_str(),
+                b.outcome.score
+            );
+        }
         Cmd::Serve { host, port, store } => {
             let mut cfg = agent_eval_dashboard::DashboardConfig::from_env();
             if let Some(h) = host {
@@ -539,6 +588,7 @@ fn emit(out: &PathBuf, result: &CampaignResult) -> Result<(), Box<dyn std::error
         ("report.md", render_markdown(result, &summary, &catalog)),
         ("report.json", render_json(result, &summary)),
         ("report.html", render_html(result, &summary, &catalog)),
+        ("report.sarif", render_sarif(result, &summary)),
     ];
     let tag = std::process::id();
     for (i, (name, body)) in artifacts.iter().enumerate() {
@@ -549,6 +599,19 @@ fn emit(out: &PathBuf, result: &CampaignResult) -> Result<(), Box<dyn std::error
             let _ = std::fs::remove_file(&tmp);
             return Err(e.into());
         }
+    }
+    // Fail bundles: worst-first minimal reproducers for failing cells.
+    let bundles = fail_bundles(result);
+    if !bundles.is_empty() {
+        let dir = out.join("failures");
+        std::fs::create_dir_all(&dir)?;
+        for (i, b) in bundles.iter().enumerate() {
+            let name = b.file_name();
+            let tmp = dir.join(format!(".{name}.{tag}.{i}.tmp"));
+            let body = serde_json::to_string_pretty(b)?;
+            std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, dir.join(&name)))?;
+        }
+        println!("wrote {} fail bundles → {}/", bundles.len(), dir.display());
     }
     println!(
         "pass {}/{} (fail {}, error {}) ({:.1}%) mean_score={:.1} sla_breach={:.1}% coverage={}/{} ({:.0}%)",

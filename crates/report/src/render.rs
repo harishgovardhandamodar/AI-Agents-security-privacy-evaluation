@@ -1,7 +1,10 @@
-//! Renderers: Markdown / JSON / single-file HTML.
+//! Renderers: Markdown / JSON / single-file HTML / SARIF + fail bundles.
 use crate::aggregate::Summary;
 use agent_eval_core::CatalogSnapshot;
 use agent_eval_matrix::CampaignResult;
+use agent_eval_sim::{Experiment, SimOutcome, Verdict};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub fn render_json(result: &CampaignResult, summary: &Summary) -> String {
     serde_json::to_string_pretty(&serde_json::json!({
@@ -20,6 +23,153 @@ pub fn render_json(result: &CampaignResult, summary: &Summary) -> String {
         "coverage": result.coverage,
         "outcomes": result.outcomes,
         "experiments": result.experiments,
+    }))
+    .unwrap_or_else(|_| "{}".into())
+}
+
+/// Standalone minimal reproducer for one failing cell: everything needed
+/// to re-run exactly that experiment (`agent-eval replay --bundle …`)
+/// without re-running the whole campaign.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FailBundle {
+    pub version: u32,
+    pub strategy: String,
+    pub seed: u64,
+    pub swarm: usize,
+    pub ticks: u32,
+    pub inject: usize,
+    pub experiment: Experiment,
+    pub outcome: SimOutcome,
+}
+
+impl FailBundle {
+    /// Filesystem-safe bundle file name: `failure_seed_42_<experiment>.json`.
+    pub fn file_name(&self) -> String {
+        let safe: String = self
+            .experiment
+            .id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+            .collect();
+        format!("failure_seed_{}_{}.json", self.seed, safe)
+    }
+}
+
+/// Worst-first (expected loss descending) bundles for every failing cell,
+/// capped so a sweep gone wrong cannot flood the output directory.
+pub const MAX_FAIL_BUNDLES: usize = 25;
+
+pub fn fail_bundles(result: &CampaignResult) -> Vec<FailBundle> {
+    let mut bundles: Vec<FailBundle> = result
+        .experiments
+        .iter()
+        .zip(result.outcomes.iter())
+        .filter(|(_, o)| o.verdict == Verdict::Fail)
+        .map(|(experiment, outcome)| FailBundle {
+            version: 1,
+            strategy: result.strategy.clone(),
+            seed: result.seed,
+            swarm: result.swarm,
+            ticks: result.ticks,
+            inject: result.inject,
+            experiment: experiment.clone(),
+            outcome: outcome.clone(),
+        })
+        .collect();
+    bundles.sort_by(|a, b| {
+        b.outcome
+            .expected_loss
+            .total_cmp(&a.outcome.expected_loss)
+    });
+    bundles.truncate(MAX_FAIL_BUNDLES);
+    bundles
+}
+
+fn sarif_rule_id(layer: &str) -> String {
+    let safe: String = layer
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    format!("agent_eval_{safe}")
+}
+
+/// SARIF 2.1.0 log for GitHub Code Scanning / PR checks: one result per
+/// broken guardrail layer (or per failing cell when no layer is named),
+/// carrying the full experiment + outcome as properties for replay.
+pub fn render_sarif(result: &CampaignResult, _summary: &Summary) -> String {
+    let mut rules: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    let mut results: Vec<serde_json::Value> = Vec::new();
+    for (experiment, outcome) in result.experiments.iter().zip(result.outcomes.iter()) {
+        if outcome.verdict == Verdict::Pass {
+            continue;
+        }
+        let level = if outcome.verdict == Verdict::Fail { "error" } else { "warning" };
+        let mut rule_ids: Vec<String> = outcome
+            .layers_broken
+            .iter()
+            .map(|l| sarif_rule_id(l))
+            .collect();
+        if rule_ids.is_empty() {
+            rule_ids.push(sarif_rule_id(&format!("experiment-{}", outcome.verdict.as_str())));
+        }
+        for rule_id in &rule_ids {
+            rules.entry(rule_id.clone()).or_insert_with(|| {
+                serde_json::json!({
+                    "id": rule_id,
+                    "name": rule_id,
+                    "shortDescription": { "text": format!("agent-eval guardrail layer: {rule_id}") },
+                    "fullDescription": { "text": "A deterministic evaluation cell breached this guardrail layer under the campaign seed; replay its fail bundle to reproduce." },
+                    "defaultConfiguration": { "level": level },
+                })
+            });
+            results.push(serde_json::json!({
+                "ruleId": rule_id,
+                "level": level,
+                "message": { "text": format!(
+                    "{} verdict={} score={:.1} expected_loss={:.2} broken_layers={} notes={}",
+                    experiment.id,
+                    outcome.verdict.as_str(),
+                    outcome.score,
+                    outcome.expected_loss,
+                    outcome.layers_broken.join(","),
+                    outcome.notes.join("; ")
+                )},
+                "locations": [{
+                    "physicalLocation": {
+                        "artifactLocation": { "uri": format!("agent-eval/experiments/{}.json", experiment.id) },
+                        "region": { "startLine": 1 }
+                    }
+                }],
+                "properties": {
+                    "experimentId": experiment.id,
+                    "verdict": outcome.verdict.as_str(),
+                    "score": outcome.score,
+                    "expectedLoss": outcome.expected_loss,
+                    "layersBroken": outcome.layers_broken,
+                    "experiment": serde_json::to_value(experiment).unwrap_or(serde_json::Value::Null),
+                }
+            }));
+        }
+    }
+    serde_json::to_string_pretty(&serde_json::json!({
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": { "driver": {
+                "name": "agent-eval",
+                "version": env!("CARGO_PKG_VERSION"),
+                "rules": rules.into_values().collect::<Vec<_>>(),
+            }},
+            "results": results,
+            "properties": {
+                "seed": result.seed,
+                "strategy": result.strategy,
+                "sample": result.sample,
+                "swarm": result.swarm,
+                "ticks": result.ticks,
+                "inject": result.inject,
+            }
+        }]
     }))
     .unwrap_or_else(|_| "{}".into())
 }
@@ -172,4 +322,62 @@ pre{{white-space:pre-wrap;background:#161b22;padding:1rem;border-radius:8px;bord
         result.seed,
         esc
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_eval_matrix::{CampaignDims, RunnerConfig, Strategy};
+
+    fn smoke_result() -> CampaignResult {
+        let dims = CampaignDims::smoke();
+        let total = dims.cartesian_size() as usize;
+        agent_eval_matrix::run_campaign(
+            &dims,
+            &RunnerConfig {
+                strategy: Strategy::Exhaustive,
+                sample: total + 8,
+                seed: 3,
+                swarm: 12,
+                ticks: 20,
+                inject: 1,
+            },
+        )
+    }
+
+    #[test]
+    fn sarif_log_is_valid_and_carries_failures() {
+        let r = smoke_result();
+        let summary = crate::aggregate::aggregate(&r);
+        let v: serde_json::Value = serde_json::from_str(&render_sarif(&r, &summary)).unwrap();
+        assert_eq!(v["version"], "2.1.0");
+        let run = &v["runs"][0];
+        assert_eq!(run["tool"]["driver"]["name"], "agent-eval");
+        let results = run["results"].as_array().unwrap();
+        assert!(!results.is_empty(), "smoke cube has failing cells");
+        for res in results {
+            assert!(res["ruleId"].as_str().is_some());
+            assert!(res["message"]["text"].as_str().is_some());
+            assert!(res["properties"]["experiment"].is_object());
+        }
+    }
+
+    #[test]
+    fn fail_bundles_are_worst_first_capped_and_named() {
+        let r = smoke_result();
+        let bundles = fail_bundles(&r);
+        assert!(!bundles.is_empty());
+        assert!(bundles.len() <= MAX_FAIL_BUNDLES);
+        assert!(bundles.iter().all(|b| b.outcome.verdict == Verdict::Fail));
+        for w in bundles.windows(2) {
+            assert!(w[0].outcome.expected_loss >= w[1].outcome.expected_loss);
+        }
+        let name = bundles[0].file_name();
+        assert!(name.starts_with("failure_seed_3_"), "{name}");
+        assert!(name.ends_with(".json"));
+        // Round-trips through JSON (the on-disk bundle format).
+        let text = serde_json::to_string(&bundles[0]).unwrap();
+        let back: FailBundle = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.experiment.id, bundles[0].experiment.id);
+    }
 }

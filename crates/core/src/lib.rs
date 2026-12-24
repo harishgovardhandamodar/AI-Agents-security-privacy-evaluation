@@ -15,8 +15,9 @@ mod swarm;
 mod topology;
 
 pub use catalog::{
-    catalog_paths, load_catalog, CascadeMitigations, CascadeRecord, CatalogCounts, CatalogError,
-    CatalogSnapshot, PatternFailure, PatternRecord, TraceRecord,
+    catalog_paths, load_catalog, load_catalog_with_pack, load_scenario_pack, CascadeMitigations,
+    CascadeRecord, CatalogCounts, CatalogError, CatalogSnapshot, PatternFailure, PatternRecord,
+    TraceRecord,
 };
 pub use deployment::{
     ActionClass, ApprovalGate, Autonomy, BlastRadius, Criticality, DataClass, DeploymentConfig,

@@ -351,6 +351,93 @@ fn parse_scenarios(v: &serde_json::Value) -> Vec<ScenarioRecord> {
         .collect()
 }
 
+/// Load a custom scenario pack: a directory of `.json` files (or a single
+/// file), each either a bare array of scenario records or an object with a
+/// `scenarios` array. Record schema matches the sibling `scenarios.json`
+/// projection (`ScenarioRecord`): `id` and `severity` (`critical|high|
+/// medium`) required; `title`, `domain`, `protections` (array of `{name}`),
+/// `attackChain`, `detection`, `traceId` optional. JSON is a subset of
+/// YAML 1.2, so packs written as JSON load unchanged in YAML tooling.
+/// Invalid JSON (or a file with no recognisable records) is a hard error —
+/// a typo'd pack must fail loudly, not silently shrink coverage.
+pub fn load_scenario_pack(dir: &Path) -> Result<Vec<ScenarioRecord>, String> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    if dir.is_file() {
+        files.push(dir.to_path_buf());
+    } else if dir.is_dir() {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+            .map_err(|e| format!("cannot read scenario pack dir {}: {e}", dir.display()))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        entries.sort();
+        files.extend(entries);
+    } else {
+        return Err(format!("scenario pack path not found: {}", dir.display()));
+    }
+    let mut out: Vec<ScenarioRecord> = Vec::new();
+    for f in &files {
+        let text = std::fs::read_to_string(f)
+            .map_err(|e| format!("cannot read {}: {e}", f.display()))?;
+        let v: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| format!("invalid JSON in {}: {e}", f.display()))?;
+        // parse_scenarios expects the sibling envelope {"scenarios": [...]};
+        // wrap bare-array packs into it.
+        let (parsed, n_records) = match &v {
+            serde_json::Value::Array(a) => (
+                parse_scenarios(&serde_json::json!({ "scenarios": a })),
+                a.len(),
+            ),
+            serde_json::Value::Object(_) => {
+                let n = v
+                    .get("scenarios")
+                    .and_then(|s| s.as_array())
+                    .map(|a| a.len())
+                    .ok_or_else(|| format!("{}: expected an array or {{\"scenarios\": [...]}}", f.display()))?;
+                (parse_scenarios(&v), n)
+            }
+            _ => return Err(format!("{}: expected an array or {{\"scenarios\": [...]}}", f.display())),
+        };
+        if parsed.is_empty() && n_records > 0 {
+            return Err(format!("{}: no valid scenario records (each needs id + severity)", f.display()));
+        }
+        out.extend(parsed);
+    }
+    Ok(out)
+}
+
+/// `load_catalog` plus an optional custom scenario pack merged on top
+/// (pack records win on duplicate ids; counts and trace ids follow).
+pub fn load_catalog_with_pack(pack: Option<&Path>) -> Result<CatalogSnapshot, String> {
+    let mut snap = load_catalog();
+    let Some(dir) = pack else {
+        return Ok(snap);
+    };
+    let recs = load_scenario_pack(dir)?;
+    let mut added = 0usize;
+    for rec in recs {
+        if let Some(existing) = snap.scenarios.iter_mut().find(|s| s.id == rec.id) {
+            *existing = rec;
+        } else {
+            if let Some(tid) = &rec.trace_id {
+                if !snap.trace_ids.contains(tid) {
+                    snap.trace_ids.push(tid.clone());
+                }
+            }
+            snap.scenarios.push(rec);
+            added += 1;
+        }
+    }
+    snap.counts.scenarios = if snap.live {
+        snap.scenarios.len()
+    } else {
+        // Fallback counts are pinned (no live records); pack records add on top.
+        snap.counts.scenarios + added
+    };
+    Ok(snap)
+}
+
 /// Load the catalog snapshot (10s TTL cache — this is called on hot paths
 /// including every ledger record), falling back to embedded counts air-gapped.
 pub fn load_catalog() -> CatalogSnapshot {
@@ -446,6 +533,36 @@ mod tests {
                 "live records carry protections"
             );
         }
+    }
+
+    #[test]
+    fn scenario_pack_loads_and_merges() {
+        let unique = format!("pack-test-{}-{}", std::process::id(), {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        });
+        let dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("healthcare.json"),
+            r#"{"scenarios":[
+              {"id":"pack-phi-leak","title":"PHI in tool output","domain":"healthcare","severity":"critical","protections":[{"name":"de-identification"}],"attackChain":["a","b"],"detection":["taint-canary"]},
+              {"id":"pack-consent-bypass","title":"Consent bypass","domain":"healthcare","severity":"high"}
+            ]}"#,
+        )
+        .unwrap();
+        let recs = load_scenario_pack(&dir).unwrap();
+        assert_eq!(recs.len(), 2);
+        assert_eq!(recs[0].id, "pack-phi-leak");
+        assert_eq!(recs[0].protections, vec!["de-identification".to_string()]);
+        let merged = load_catalog_with_pack(Some(&dir)).unwrap();
+        assert!(merged.scenarios.iter().any(|s| s.id == "pack-phi-leak"));
+        assert!(merged.counts.scenarios >= recs.len());
+        let _ = std::fs::remove_dir_all(&dir);
+        // Invalid pack paths fail loudly.
+        assert!(load_scenario_pack(&dir).is_err());
     }
 
     #[test]

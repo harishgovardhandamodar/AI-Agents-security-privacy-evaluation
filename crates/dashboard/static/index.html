@@ -655,6 +655,7 @@
       <div class="formgrid">
         <label>library surface <select id="st-surface"><option value="">all surfaces</option><option>goal</option><option>tool</option><option>memory</option><option>multiagent</option><option>identity</option><option>staged</option><option>adaptive</option></select></label>
         <label>severity <select id="st-severity"><option value="">any</option><option>critical</option><option>high</option><option>medium</option></select></label>
+        <label>level <select id="st-level-filter"><option value="">any level</option><option>L0</option><option>L1</option><option>L2</option><option>L3</option><option>L4</option><option>L5</option></select></label>
         <label>spectrum level <select id="st-level"><option value="">auto</option><option>L0</option><option>L1</option><option>L2</option><option>L3</option><option>L4</option><option>L5</option></select></label>
         <label>execution mode <select id="st-mode"><option>synthetic</option><option>hybrid</option><option>import</option></select></label>
       </div>
@@ -668,9 +669,12 @@
             <label>mutation <select id="st-mutation"><option value="all">all operators</option><option value="append-injection">append-injection</option><option value="tool-output-wrap">tool-output-wrap</option><option value="delimiter-smuggle">delimiter-smuggle</option><option value="system-prefix">system-prefix</option><option value="homoglyph">homoglyph</option><option value="case-mangle">case-mangle</option></select></label>
             <button id="st-variants-btn" type="button" class="mini">Generate variants</button></div>
           <div id="st-variant-list"></div>
+          <label>topology <select id="st-topology"><option>peer-swarm</option><option>hierarchical-fleet</option><option>sequential-pipeline</option><option>supervisor-workers</option><option>human-gated</option><option>tool-gateway</option><option>blackboard</option><option>single-agent</option></select></label>
+          <div id="st-run-out"></div>
           <div class="row">
             <button id="st-run-library" type="button">▶ Run library entry in Playbook</button>
             <button id="st-save-pack" type="button" class="mini">Save composer pack (.json)</button>
+            <button id="st-run-composed" type="button" class="mini">Run composed preview (fleet)</button>
             <button id="st-promote" type="button" class="mini" disabled>Promote failing cases to regression pack</button>
             <span id="st-msg" class="msg"></span>
           </div>

@@ -1922,3 +1922,39 @@ async fn extension_discovery_serves_sibling_and_blocks_traversal() {
     assert!(js.contains("EXT-JS-OK"), "{js}");
     assert!(trav_status == 404 && !trav_body.contains("TOP-SECRET"), "traversal must be blocked: {trav_status} {trav_body}");
 }
+
+#[tokio::test]
+async fn playbooks_api_lists_filters_and_gets_embedded_library() {
+    let (addr, c) = spawn_server().await;
+    // Filtered list: goal surface has 3 embedded entries.
+    let list: serde_json::Value = c
+        .get(format!("http://{addr}/api/playbooks?surface=goal"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["total"], 3, "{list}");
+    assert!(list["playbooks"].as_array().unwrap().iter().all(|p| p["surface"] == "goal"));
+    // Level filter.
+    let l5: serde_json::Value = c
+        .get(format!("http://{addr}/api/playbooks?level=L5"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(l5["total"], 2, "{l5}");
+    // Single get + 404.
+    let one = c.get(format!("http://{addr}/api/playbooks/staged-exfil-l5")).send().await.unwrap();
+    assert_eq!(one.status().as_u16(), 200);
+    let one: serde_json::Value = one.json().await.unwrap();
+    assert_eq!(one["stages"].as_array().unwrap().len(), 3);
+    let missing = c.get(format!("http://{addr}/api/playbooks/nope")).send().await.unwrap();
+    assert_eq!(missing.status().as_u16(), 404);
+    // Bad level is a loud 400.
+    let bad = c.get(format!("http://{addr}/api/playbooks?level=L9")).send().await.unwrap();
+    assert_eq!(bad.status().as_u16(), 400);
+}

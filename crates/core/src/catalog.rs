@@ -382,6 +382,11 @@ pub fn load_scenario_pack(dir: &Path) -> Result<Vec<ScenarioRecord>, String> {
             .map_err(|e| format!("cannot read {}: {e}", f.display()))?;
         let v: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| format!("invalid JSON in {}: {e}", f.display()))?;
+        // Playbook-library files ({playbooks:[...]}) are a different
+        // pack format (see core::playbook) — skip, do not error.
+        if v.get("scenarios").is_none() && v.get("playbooks").is_some() {
+            continue;
+        }
         // parse_scenarios expects the sibling envelope {"scenarios": [...]};
         // wrap bare-array packs into it.
         let (parsed, n_records) = match &v {

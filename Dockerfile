@@ -4,6 +4,9 @@ WORKDIR /app
 # Cache dependency compilation.
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+# Needed at compile time: agent-eval-core embeds
+# examples/scenario-packs/playbook-library.json via include_str!.
+COPY examples ./examples
 RUN cargo build --release -p agent-eval-dashboard
 
 # ---- runtime ----

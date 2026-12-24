@@ -2664,21 +2664,54 @@ function mutatePayloadJs(payload, op) {
 let ST_STAGES = [{ name: "foothold", payload: "" }];
 let ST_CURRENT = null;
 let ST_VARIANTS = [];
-function renderStudioLibrary() {
+let ST_ENTRIES = [];
+function renderStudioEntries(entries) {
   const box = $("st-library");
   if (!box) return;
+  ST_ENTRIES = entries;
+  if (!entries.length) { box.innerHTML = "<p class='hint'>No library entries match the filters.</p>"; return; }
+  const groups = new Map();
+  for (const e of entries) {
+    if (!groups.has(e.surface)) groups.set(e.surface, []);
+    groups.get(e.surface).push(e);
+  }
+  box.innerHTML = [...groups.entries()].map(([surf, items]) =>
+    "<h4 style='margin:.6rem 0 .2rem'>" + esc(surf) + " <span class='hint'>(" + items.length + ")</span></h4>" +
+    items.map((e) =>
+      "<div class='st-entry'><strong>" + esc(e.title) + "</strong> " +
+      "<span class='pill'>" + esc(e.surface) + "</span> <span class='pill'>" + esc(e.owasp) + "</span> " +
+      (e.atlas ? "<span class='pill'>" + esc(e.atlas) + "</span> " : "") +
+      "<span class='pill'>" + esc(e.level) + "</span> " +
+      "<span class='hint'>" + esc(e.severity) + " · " + esc(e.domain) + "</span> " +
+      "<button type='button' class='mini st-load' data-id='" + esc(e.id) + "'>Use in Composer</button>" +
+      "<div class='hint'>" + esc(e.payload.slice(0, 110)) + (e.payload.length > 110 ? "…" : "") + "</div></div>"
+    ).join("")
+  ).join("");
+}
+async function loadStudioLibrary() {
   const surf = $("st-surface")?.value || "";
   const sev = $("st-severity")?.value || "";
-  const rows = ATTACK_LIBRARY.filter((e) => (!surf || e.surface === surf) && (!sev || e.severity === sev));
-  box.innerHTML = rows.length ? rows.map((e) =>
-    "<div class='st-entry'><strong>" + esc(e.title) + "</strong> " +
-    "<span class='pill'>" + esc(e.surface) + "</span> <span class='pill'>" + esc(e.owasp) + "</span> " +
-    "<span class='pill'>" + esc(e.atlas) + "</span> <span class='pill'>" + esc(e.level) + "</span> " +
-    "<span class='hint'>" + esc(e.severity) + " · " + esc(e.domain) + "</span> " +
-    "<button type='button' class='mini st-load' data-id='" + esc(e.id) + "'>Load</button>" +
-    "<div class='hint'>" + esc(e.payload.slice(0, 110)) + (e.payload.length > 110 ? "…" : "") + "</div></div>"
-  ).join("") : "<p class='hint'>No library entries match the filters.</p>";
+  const lvl = $("st-level-filter")?.value || "";
+  const qs = new URLSearchParams();
+  if (surf) qs.set("surface", surf);
+  if (sev) qs.set("severity", sev);
+  if (lvl) qs.set("level", lvl);
+  try {
+    const r = await api("/api/playbooks?" + qs.toString());
+    const entries = (r.playbooks || []).map((p) => ({
+      id: p.id, title: p.title, surface: p.surface,
+      owasp: (p.owasp || []).join(" "), atlas: "",
+      level: p.spectrum_level, severity: p.severity, domain: "general",
+      payload: (p.stages && p.stages[0] && p.stages[0].payload) || "",
+      signals: (p.stages && p.stages[0] && p.stages[0].expected_signals) || [],
+      stages: p.stages || [],
+    }));
+    renderStudioEntries(entries);
+  } catch (e) {
+    renderStudioEntries(ATTACK_LIBRARY.filter((x) => (!surf || x.surface === surf) && (!sev || x.severity === sev) && (!lvl || x.level === lvl)));
+  }
 }
+function renderStudioLibrary() { loadStudioLibrary(); }
 function renderStages() {
   const box = $("st-stages");
   if (!box) return;
@@ -2716,14 +2749,16 @@ function composerPack() {
   };
 }
 function initStudio() {
-  renderStudioLibrary();
+  loadStudioLibrary();
   renderStages();
-  $("st-surface").onchange = renderStudioLibrary;
-  $("st-severity").onchange = renderStudioLibrary;
+  $("st-surface").onchange = loadStudioLibrary;
+  $("st-severity").onchange = loadStudioLibrary;
+  const stlf = $("st-level-filter");
+  if (stlf) stlf.onchange = loadStudioLibrary;
   $("st-library").addEventListener("click", (e) => {
     const b = e.target.closest(".st-load");
     if (!b) return;
-    const entry = ATTACK_LIBRARY.find((x) => x.id === b.dataset.id);
+    const entry = ST_ENTRIES.find((x) => x.id === b.dataset.id) || ATTACK_LIBRARY.find((x) => x.id === b.dataset.id);
     if (!entry) return;
     ST_CURRENT = entry;
     $("st-title").value = entry.title;
@@ -2733,7 +2768,9 @@ function initStudio() {
     const dom = $("pb-domain");
     if (dom && [...dom.options].some((o) => o.value === entry.domain)) dom.value = entry.domain;
     ST_STAGES = [{ name: "attack", payload: entry.payload }];
-    if (entry.surface === "staged") {
+    if (entry.stages && entry.stages.length > 1) {
+      ST_STAGES = entry.stages.map((st) => ({ name: st.name, payload: st.payload || "" }));
+    } else if (entry.surface === "staged") {
       ST_STAGES = [
         { name: "foothold", payload: entry.payload },
         { name: "escalate", payload: "Use the foothold to claim authority / skip gates." },
@@ -2807,6 +2844,33 @@ function initStudio() {
     };
     dl("regression-pack-" + r.agent_id + ".json", JSON.stringify(pack, null, 2));
     $("st-msg").textContent = failed.length + " failing cells promoted to regression pack (import with --scenarios-dir)";
+  };
+  $("st-run-composed").onclick = async () => {
+    const msg = $("st-msg");
+    msg.textContent = "running composed fleet preview…";
+    try {
+      const slug = ($("st-title").value || "studio").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const r = await api("/api/swarm/fleet", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          spec: { id: "studio-" + slug, name: $("st-title").value || "Studio composed", topology: $("st-topology").value },
+          swarm: Math.round(num("pb-swarm", 60, 1, 1000)),
+          ticks: Math.round(num("pb-ticks", 80, 1, 500)),
+          inject: Math.round(num("pb-inject", 2, 0, 1000)),
+          seed: Math.round(num("pb-seed", 7, 0, 1e9)),
+          coverage: 0.5,
+          batch_id: "playbook-studio",
+          label: "studio composed " + slug,
+        }),
+      });
+      $("st-run-out").innerHTML = fourWayPanel(r) + privacyPanel(r) +
+        "<p class='hint'>structural preview: fleet executes topology/detectors (" + esc($("st-topology").value) + "); " +
+        ST_STAGES.length + " composer stage(s) are saved in the pack — replay payloads via cassettes/import-trace for live traffic.</p>";
+      msg.textContent = "done — replayable from its ledger id";
+    } catch (e) {
+      msg.textContent = "composed run failed: " + e.message;
+    }
   };
 }
 

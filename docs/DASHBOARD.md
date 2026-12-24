@@ -89,6 +89,24 @@ Evaluation report with live fleet runs, trajectory chart and rogue table).
 See `docs/QUAI-RADAR-TRADE-EVAL.md` for the mapping the private
 bench presents.
 
+## Playbook Studio
+
+The Playbook pane hosts the Studio (Phase A): a filterable **Attack
+Library** (OWASP ASI + MITRE ATLAS, served by `GET /api/playbooks`
+from the embedded `examples/scenario-packs/playbook-library.json`,
+grouped by surface), a **Composer** (stage editor with
+add/reorder/remove, tick-range derivation, the six seeded mutation
+operators from `crates/sim` ported to JS for on-the-fly variants,
+topology selection, save-as-scenario-pack), and execution through the
+existing playbook runner with **spectrum level + execution mode**
+ledger tagging. Results show four-way counts in the heading and the
+shared Four-Way/Privacy panels feed from simulate/campaign/fleet
+runs. **Promote failing cases** downloads a regression scenario pack
+(cap 50) importable via `--scenarios-dir`. Composed fleet preview
+runs the selected topology through `/api/swarm/fleet` (stages are
+saved in the pack; payload-level live replay goes through cassettes /
+`import-trace`).
+
 ## API
 
 | Endpoint | Method | Notes |

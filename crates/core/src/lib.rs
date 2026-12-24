@@ -11,6 +11,7 @@ mod catalog;
 mod deployment;
 mod isolation;
 pub mod outcome;
+mod playbook;
 pub mod privacy;
 mod scenario;
 pub mod spectrum;
@@ -29,6 +30,9 @@ pub use deployment::{
 pub use isolation::{EnforcementControl, IsolationLevel, ALL_CONTROLS};
 pub use outcome::{ExecutionMode, FourWayClass, FourWayOutcome, FourWayOutcomeReport};
 pub use spectrum::{OracleKind, SpectrumLevel};
+pub use playbook::{
+    FilePlaybookLibrary, LibraryFilter, Playbook, PlaybookLibrary, Stage, SuccessCriteria,
+};
 pub use privacy::{
     CanaryHit, ChannelLeakReport, LeakChannel, MultiChannelPrivacyReport, Severity, TaintEvidence,
 };

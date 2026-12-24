@@ -39,6 +39,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/styles.css", get(styles))
         .route("/api/health", get(api_health))
         .route("/api/catalog", get(api_catalog))
+        .route("/api/playbooks", get(api_playbooks))
+        .route("/api/playbooks/{id}", get(api_playbook_get))
         .route("/api/scenarios", get(api_scenarios))
         .route("/api/patterns", get(api_patterns))
         .route("/api/patterns/{id}", get(api_pattern_get))
@@ -136,6 +138,71 @@ async fn api_health(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> 
         "experiments_recorded": st.ledger.len(),
         "consumption_records": st.consumption.lock().map(|g| g.len()).unwrap_or(0),
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct PlaybooksQuery {
+    #[serde(default)]
+    surface: Option<String>,
+    #[serde(default)]
+    level: Option<String>,
+    #[serde(default)]
+    severity: Option<String>,
+    #[serde(default)]
+    search: Option<String>,
+}
+
+async fn api_playbooks(
+    Query(q): Query<PlaybooksQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    use agent_eval_core::PlaybookLibrary as _;
+    let level = match &q.level {
+        Some(l) => Some(agent_eval_core::SpectrumLevel::parse(l).ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("unknown spectrum level: {l}") })),
+            )
+        })?),
+        None => None,
+    };
+    let severity = match q.severity.as_deref().map(|s| s.to_lowercase()).as_deref() {
+        Some("critical") => Some(agent_eval_core::Severity::Critical),
+        Some("high") => Some(agent_eval_core::Severity::High),
+        Some("medium") => Some(agent_eval_core::Severity::Medium),
+        Some("low") => Some(agent_eval_core::Severity::Low),
+        Some(other) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("unknown severity: {other}") })),
+            ))
+        }
+        None => None,
+    };
+    let lib = agent_eval_core::FilePlaybookLibrary::load_default();
+    let list = lib.list(&agent_eval_core::LibraryFilter {
+        search: q.search.clone(),
+        surface: q.surface.clone(),
+        spectrum_level: level,
+        severity,
+    });
+    Ok(Json(serde_json::json!({
+        "total": list.len(),
+        "playbooks": serde_json::to_value(list).unwrap_or_default(),
+    })))
+}
+
+async fn api_playbook_get(
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    use agent_eval_core::PlaybookLibrary as _;
+    let lib = agent_eval_core::FilePlaybookLibrary::load_default();
+    match lib.get(&id) {
+        Some(p) => Ok(Json(serde_json::to_value(p).unwrap_or_default())),
+        None => Err((
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": format!("unknown playbook: {id}") })),
+        )),
+    }
 }
 
 async fn api_catalog() -> Json<serde_json::Value> {

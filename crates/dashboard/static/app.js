@@ -118,6 +118,8 @@ function showPane(pane) {
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", on ? "true" : "false");
   });
+  const footDocs = $("docs-foot-btn");
+  if (footDocs) footDocs.classList.toggle("on", target === "docs");
   document.querySelectorAll("main .tab").forEach((sec) => sec.classList.toggle("on", sec.id === "tab-" + target));
   const sub = $("subtabs");
   if (sub) {

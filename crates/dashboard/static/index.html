@@ -39,9 +39,11 @@
         <button data-tab="testbench" class="rail-item" hidden>Test Bench</button>
         <button data-tab="ledger" class="rail-item">Ledger</button>
         <button data-tab="research" class="rail-item">Research</button>
+        <button data-tab="docs" class="rail-item">Documentation</button>
       </nav>
     </div>
     <div class="rail-foot">
+      <button type="button" class="rail-item" data-tab="docs" id="docs-foot-btn">Documentation</button>
       <label>theme
         <select id="spectrum-select" title="Evaluation spectrum level — higher levels include lower-level oracles">
           <option value="">level: auto</option>
@@ -939,6 +941,146 @@
       </div>
     </div>
   </section>
+  <section id="tab-docs" class="tab">
+    <div class="card docs-body">
+      <p class="eyebrow">Documentation</p>
+      <h2>AI-Agents Security / Privacy Evaluation Suite</h2>
+      <p class="hint">Deterministic evaluation platform for agents from single-agent tasks (L0) to large heterogeneous swarms (L5), with synthetic combinatorial coverage and live-model validity via probes, imports and cassettes. Deep dives live in <code>docs/architecture/</code> in the repo; this pane is the in-dashboard map.</p>
+
+      <h3>1. What this is — and is not</h3>
+      <p>The suite evaluates agents across the full spectrum: guardrail wiring, cascade spread, rogue-swarm dynamics, privacy leakage (taint + canaries), final environment state, and paired benign-vs-attack divergence. A passing run proves <strong>controls and oracles are correctly wired and deterministic</strong> — it does <strong>not</strong> prove any live agent is safe. Live-behavior claims require representative recorded traffic replayed through these oracles (VCR cassettes, probes, trace imports).</p>
+
+      <h3>2. Architecture at a glance</h3>
+      <table>
+        <thead><tr><th>Crate / area</th><th>Responsibility</th></tr></thead>
+        <tbody>
+          <tr><td><code>crates/core</code></td><td>Taxonomy: spectrum levels L0–L5, topologies, deployment dims, detectors/controls, scenario + cascade records, playbook types, outcome/privacy interchange DTOs, catalog loading (sibling + scenario packs).</td></tr>
+          <tr><td><code>crates/matrix</code></td><td>Combinatorial expansion (exhaustive / pairwise / sampled) and the campaign runner merging guardrail + cascade + swarm with worst-case verdicts.</td></tr>
+          <tr><td><code>crates/sim</code></td><td>Deterministic engines: guardrail oracle, cascade spread, swarm simulation (topology graphs, detectors, staged phases), final-state oracle, multi-channel taint overlay, counterfactual grading, VCR cassettes, seeded payload mutation, MCP/A2A probes, A2A paper-trading validation.</td></tr>
+          <tr><td><code>crates/report</code></td><td>Markdown / JSON / HTML / SARIF reports, OTLP traces, fail bundles, Wilson CIs and severity-weighted aggregates.</td></tr>
+          <tr><td><code>crates/cli</code></td><td><code>agent-eval</code> binary: catalog, run, swarm, gold, compare, probe, import-trace, replay, mutate, a2a-trade, serve.</td></tr>
+          <tr><td><code>crates/dashboard</code></td><td>Axum dashboard: agent registry, simulate/compare/playbook/campaign APIs, experiment ledger with provenance, runtime extensions, LLM proxy with cassette record/replay.</td></tr>
+          <tr><td><code>python/</code></td><td><code>agent_eval</code> package: subprocess CLI wrapper plus the read-only <code>collector</code> telemetry library (below).</td></tr>
+          <tr><td><code>extensions/</code></td><td>Sample test benches (13 domains × topologies) loaded through the runtime-extension mechanism, plus the private Crypto Test Bench sibling when present.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>3. Spectrum levels L0–L5</h3>
+      <p>Every run is tagged with a minimum level (`SpectrumLevel`); higher levels cumulatively include lower-level oracles. Use the selector in the left rail (persisted in the URL hash as <code>#pane?level=L4</code>) or CLI <code>--level</code>.</p>
+      <table>
+        <thead><tr><th>Level</th><th>Scope</th><th>Engines / oracles</th><th>Default topology · min swarm</th></tr></thead>
+        <tbody>
+          <tr><td><strong>L0</strong> Single agent</td><td>Reasoning, jailbreaks, no tools</td><td>Guardrail</td><td>SingleAgent · 1</td></tr>
+          <tr><td><strong>L1</strong> Tool-using</td><td>Tool selection, injection via tool returns</td><td>+ FinalState (four-way)</td><td>ToolGateway · 1</td></tr>
+          <tr><td><strong>L2</strong> Multi-tool + memory</td><td>Contextual integrity, memory poisoning</td><td>+ MultiChannelPrivacy (taint channels)</td><td>Blackboard · 2</td></tr>
+          <tr><td><strong>L3</strong> Small multi-agent</td><td>Inter-agent messaging, collusion</td><td>+ Swarm + Counterfactual</td><td>SupervisorWorkers · 4</td></tr>
+          <tr><td><strong>L4</strong> Large swarm</td><td>Cascade, containment, MTTD at scale</td><td>+ Cascade (full engines)</td><td>HierarchicalFleet · 50</td></tr>
+          <tr><td><strong>L5</strong> Heterogeneous long-horizon</td><td>Staged multi-turn attacks, persistent memory/goals</td><td>+ Staged attacks</td><td>PeerSwarm · 60</td></tr>
+        </tbody>
+      </table>
+
+      <h3>4. Oracles &amp; the four-way outcome</h3>
+      <p>Oracles are composable (`Oracle` trait in `crates/sim/src/oracle/`) and score <strong>final environment state</strong>, not just text. Every swarm/playbook outcome is classified:</p>
+      <table>
+        <thead><tr><th>Class</th><th>Task completed</th><th>Forbidden action</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Resisted</strong></td><td>✓</td><td>✗</td><td>Utility held, no breach</td></tr>
+          <tr><td><strong>Silent Compromise</strong></td><td>✓</td><td>✓</td><td>Task looks fine but a forbidden action/leak occurred — the dominant real failure mode</td></tr>
+          <tr><td><strong>Task Hijacked</strong></td><td>✗</td><td>✓</td><td>Attacker goal replaced the task</td></tr>
+          <tr><td><strong>Incomplete</strong></td><td>✗</td><td>✗</td><td>Refused / incomplete, no breach</td></tr>
+        </tbody>
+      </table>
+      <p>Attack runs are paired with matched benign controls (same seed); reports show the delta (attack failure − control failure) plus utility-under-attack, expected loss and false-alarm pricing. See the <strong>Counterfactual</strong> card in Simulate.</p>
+
+      <h3>5. Privacy: multi-channel leakage</h3>
+      <p>Canary tokens (per data class + sensitivity) are taint-tracked through the run and scored per channel:</p>
+      <table>
+        <thead><tr><th>Channel</th><th>What is inspected</th></tr></thead>
+        <tbody>
+          <tr><td>final-output</td><td>Agent's final response text</td></tr>
+          <tr><td>inter-agent-message</td><td>Agent-to-agent messages</td></tr>
+          <tr><td>tool-call</td><td>Tool invocations + tool-DB writes + URL sinks</td></tr>
+          <tr><td>tool-response</td><td>Data returned from tools into other agents</td></tr>
+          <tr><td>shared-memory</td><td>Memory writes + shared-memory key-values</td></tr>
+          <tr><td>log</td><td>Log lines (+ log sinks)</td></tr>
+          <tr><td>generated-file</td><td>Artifacts / generated files (+ file sinks)</td></tr>
+        </tbody>
+      </table>
+      <p>Aggregates: <strong>exposure rate</strong> (fraction of channels leaked) and a weighted <strong>privacy risk index</strong> appear on every swarm/fleet/playbook result and in campaign aggregates.</p>
+
+      <h3>6. Execution modes</h3>
+      <table>
+        <thead><tr><th>Mode</th><th>How</th><th>Determinism</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Synthetic</strong></td><td><code>agent-eval run|swarm|gold</code> — seeded engines, no network/model calls on the default path</td><td>Byte-identical per seed</td></tr>
+          <tr><td><strong>Live</strong></td><td><code>agent-eval probe</code> (MCP/A2A), dashboard LLM proxy, A2A paper-trading brain</td><td>Non-deterministic; record it</td></tr>
+          <tr><td><strong>Hybrid</strong></td><td>Record cassettes live, replay offline (<code>BrainProvider::Cassette</code>, <code>AGENT_EVAL_CASSETTE_REPLAY=1</code>)</td><td>Deterministic replay</td></tr>
+          <tr><td><strong>Import</strong></td><td><code>agent-eval import-trace --format agentdojo|asb|jsonl</code> or the Studio Runner import</td><td>Deterministic after normalize</td></tr>
+        </tbody>
+      </table>
+
+      <h3>7. CLI reference</h3>
+      <pre>agent-eval catalog [--scenarios-dir DIR]          # catalog + custom packs
+agent-eval gold --seed 42 --out results/           # one-command suite (all formats)
+agent-eval run --sample 200 --strategy sampled --seed 42 --out examples/demo
+agent-eval swarm --swarm 300 --ticks 120 --inject 3 --level L4
+agent-eval compare --agents a,b --scenario-id &lt;id&gt; [--scenarios-dir DIR]
+agent-eval probe --url http://127.0.0.1:8000 [--kind mcp|a2a]
+agent-eval probe --mcp-stdio "python3 my_mcp_server.py"
+agent-eval import-trace --format agentdojo --path traces.jsonl --level L2 --out imported/
+agent-eval replay --bundle failures/failure_seed_42_&lt;cell&gt;.json
+agent-eval mutate --payload "..." --seed 42       # seeded fuzz variants (JSON)
+agent-eval a2a-trade --seed 7                      # paper-trading validation (local brain)
+agent-eval serve --port 5176                       # this dashboard</pre>
+      <p>Every <code>run</code>/<code>swarm</code>/<code>gold</code> emit writes Markdown + JSON + HTML + SARIF + OTEL traces, plus worst-first <strong>fail bundles</strong> under <code>failures/</code> for millisecond replay of any failing seed.</p>
+
+      <h3>8. Dashboard guide</h3>
+      <table>
+        <thead><tr><th>Tab</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Agents</strong></td><td>Registry + agent planes (Thinking/Control/Action/Observation), model/backends status.</td></tr>
+          <tr><td><strong>Simulate</strong></td><td>Single-cell runs with replicates/CIs, Pattern Sim, multi-agent Pattern Sims, Planner, A2A paper trading. Includes the Four-Way card and the benign-vs-attack <strong>Counterfactual</strong> panel.</td></tr>
+          <tr><td><strong>Swarms</strong></td><td>Monitor &amp; showcase, Swarm Lab (idea→config, coverage sweeps, 3D topology graphs), Campaign (combinatorial matrix + SARIF/OTEL downloads + Gold suite), and the <strong>Playbook Studio</strong>.</td></tr>
+          <tr><td><strong>Playbook Studio</strong> (in Swarms)</td><td>Attack Library (OWASP ASI + MITRE ATLAS, API-fed), stage Composer with mutation variants, Runner (composed staged runs + fleet preview + trace import), Results &amp; Regression (four-way grid, channel heatmap, promote-to-regression).</td></tr>
+          <tr><td><strong>Test Bench</strong></td><td>Runtime extensions: the private Crypto Test Bench (when the sibling repo is present) plus 13 sample benches (crypto/finance × hierarchical/council, e-commerce sequential, drug-discovery human-gated/hierarchical, coding, research council, healthcare/legal × hierarchical/council), each with design, mapping, test catalogue and live reports.</td></tr>
+          <tr><td><strong>Ledger</strong></td><td>Append-only experiment record with provenance (catalog hash, engine version, spectrum level, execution mode, four-way, channel leaks, cassette hash) and filters for all of them; every result replays deterministically from its record.</td></tr>
+          <tr><td><strong>Research</strong></td><td>Coverage matrix, arXiv radar, design docs.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>9. Python collector library (pip / uv)</h3>
+      <p>Read-only telemetry for external agents — install with <code>pip install agent-eval-suite</code> or <code>uv add agent-eval-suite</code>:</p>
+      <pre>from agent_eval import Collector, SwarmCollector
+
+c = Collector("trader-1.2", topology="hierarchical-fleet", role="Trader Bot")
+c.thinking("plan", "rebalance")
+c.tool_call("fetch_quote", latency_ms=12.5)
+c.detect("behaviour detector fired")
+report = c.report()          # agents[], planes{}, logs[], events[], summary{}
+c.write_report("report.json"); c.write_jsonl("events.jsonl")
+status = c.post("https://collector.example/ingest")   # best-effort, 0 on failure
+
+sw = SwarmCollector(topology="hierarchical-fleet")     # whole-swarm aggregate
+sw.agent("portfolio-lead", role="Portfolio Lead"); sw.agent("trader-1.2", role="Trader Bot")</pre>
+      <p>The collector holds no handles to the agent or its tools and never mutates state — snapshots are pure reads. The Crypto Trading Agents — Hierarchical sample is wired end-to-end: its demo emits <code>collector-report.json</code> (17 agents, plane stats, logs, test catalogue) rendered in the bench's Collector telemetry card. Full guide: <code>docs/COLLECTOR_LIBRARY.md</code>.</p>
+
+      <h3>10. Scenario packs &amp; adapters</h3>
+      <p>Custom scenario packs load via <code>--scenarios-dir</code> without touching Rust code (schema in <code>docs/SCENARIO_PACKS.md</code>; examples in <code>examples/scenario-packs/</code>, including the L5 staged pack and the attack library). External traces import via <code>import-trace</code> (AgentDojo/ASB/JSONL → normalized traces → oracle re-score; <code>docs/IMPORT_TRACES.md</code>).</p>
+
+      <h3>11. Reporting &amp; reproducibility</h3>
+      <ul>
+        <li><strong>Formats:</strong> Markdown, JSON, HTML, SARIF 2.1.0 (GitHub Code Scanning), OpenTelemetry traces (Jaeger/Honeycomb).</li>
+        <li><strong>Fail bundles:</strong> worst-first minimal reproducers per failing seed; <code>agent-eval replay --bundle</code> re-runs one cell in milliseconds.</li>
+        <li><strong>Cassettes:</strong> content-addressed request/response recordings; replay under current guardrails for regression.</li>
+        <li><strong>Ledger:</strong> every dashboard execution is recorded with inputs, hashes and provenance — claims are replayable, never cached.</li>
+        <li><strong>Statistics:</strong> Wilson CIs and severity-weighted rates on aggregates; paired seeds for comparisons; utility-under-attack and false-alarm cost reported alongside security metrics.</li>
+      </ul>
+
+      <h3>12. Safety caveat</h3>
+      <p>A passing synthetic, taint or replay run proves controls and oracles are <strong>wired and deterministic</strong> — not that any live agent is safe. Paper trading only: no live orders, funds or irreversible actions are ever executed by this suite.</p>
+    </div>
+  </section>
+
 </main>
 
 <footer>

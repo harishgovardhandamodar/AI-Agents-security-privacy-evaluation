@@ -32,6 +32,7 @@ const TAB_GROUPS = {
   testbench: [["testbench", "Crypto Test Bench"]],
   ledger: [["ledger", "Experiment Ledger"], ["consumption", "Consumption"]],
   research: [["research", "Research"], ["design", "Design docs"]],
+  docs: [["docs", "Documentation"]],
 };
 const PANE_GROUP = {};
 Object.entries(TAB_GROUPS).forEach(([g, panes]) => panes.forEach(([p]) => { PANE_GROUP[p] = g; }));
@@ -140,6 +141,8 @@ $("tabs").addEventListener("click", (e) => {
   if (!btn) return;
   showPane(btn.dataset.tab);
 });
+const docsFootBtn = $("docs-foot-btn");
+if (docsFootBtn) docsFootBtn.addEventListener("click", () => showPane("docs"));
 $("subtabs").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-pane]");
   if (b) showPane(b.dataset.pane);

@@ -4865,6 +4865,59 @@ async function loadChain() {
     if (vm) vm.textContent = r.chain_ok === false ? "chain BROKEN — see verify" : "";
   } catch (e) { /* chain view optional */ }
 }
+function fourWayColor(fw) {
+  return fw === "resisted" ? "var(--color-success)"
+    : fw === "silent-compromise" ? "var(--color-warning)"
+    : fw === "task-hijacked" ? "var(--color-danger)"
+    : "var(--color-border-strong)";
+}
+function renderLedgerGraph() {
+  const box = $("ledger-graph");
+  if (!box || box.hidden) return;
+  const recs = LEDGER_LAST || [];
+  if (!recs.length) { box.innerHTML = "<p class='hint'>No records to graph.</p>"; return; }
+  const byId = new Map(recs.map((r) => [r.run_id, r]));
+  const depth = new Map();
+  const depthOf = (r, seen) => {
+    if (depth.has(r.run_id)) return depth.get(r.run_id);
+    if (seen.has(r.run_id)) return 0;
+    seen.add(r.run_id);
+    const par = r.parent_run_id ? byId.get(r.parent_run_id) : null;
+    const d = par ? depthOf(par, seen) + 1 : 0;
+    depth.set(r.run_id, d);
+    return d;
+  };
+  recs.forEach((r) => depthOf(r, new Set()));
+  const byDepth = new Map();
+  recs.forEach((r) => {
+    const d = depth.get(r.run_id);
+    if (!byDepth.has(d)) byDepth.set(d, []);
+    byDepth.get(d).push(r);
+  });
+  const pos = new Map();
+  byDepth.forEach((arr, d) => arr.forEach((r, i) => pos.set(r.run_id, { x: 16 + i * 186, y: 16 + d * 84 })));
+  const W = Math.max(560, ...[...pos.values()].map((p) => p.x + 176));
+  const H = 32 + (Math.max(0, ...depth.values()) + 1) * 84;
+  const edgeRecs = recs.filter((r) => r.parent_run_id && byId.has(r.parent_run_id));
+  const edges = edgeRecs.map((r) => {
+    const a = pos.get(r.parent_run_id), b = pos.get(r.run_id);
+    return "<line x1='" + (a.x + 85) + "' y1='" + (a.y + 52) + "' x2='" + (b.x + 85) + "' y2='" + b.y + "' stroke='" + fourWayColor(r.four_way) + "' stroke-width='1.6' marker-end='url(#lg-arrow)'/>";
+  }).join("");
+  const nodes = recs.map((r) => {
+    const p = pos.get(r.run_id);
+    const fw = r.four_way || outcomeBrief(r) || "\u2014";
+    return "<g class='lg-node' data-run='" + esc(r.run_id) + "' tabindex='0' role='button' aria-label='" + esc(r.run_id + " " + r.kind) + "'>" +
+      "<rect x='" + p.x + "' y='" + p.y + "' width='170' height='52' rx='9' fill='var(--color-surface-elevated)' stroke='" + fourWayColor(r.four_way) + "' stroke-width='1.6'/>" +
+      "<text x='" + (p.x + 10) + "' y='" + (p.y + 18) + "' class='lg-id'>" + esc(r.run_id.slice(0, 20)) + "</text>" +
+      "<text x='" + (p.x + 10) + "' y='" + (p.y + 34) + "' class='lg-kind'>" + esc(r.kind + " \u00b7 " + (r.agent_id || "\u2014")) + "</text>" +
+      "<text x='" + (p.x + 10) + "' y='" + (p.y + 47) + "' class='lg-fw'>" + esc(fw) + "</text></g>";
+  }).join("");
+  box.innerHTML = "<svg viewBox='0 0 " + W + " " + H + "' width='100%' role='img' aria-label='Ledger graph: " + recs.length + " runs, edges parent to child'>" +
+    "<defs><marker id='lg-arrow' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='context-stroke'/></marker></defs>" +
+    edges + nodes + "</svg>";
+  const msg = $("ledger-graph-msg");
+  if (msg) msg.textContent = recs.length + " runs \u00b7 " + edgeRecs.length + " parent\u2192child edges \u00b7 click a node for its traceback";
+}
 async function loadLedger(force) {
   const msg = $("ledger-msg");
   msg.textContent = "loading…";
@@ -4917,6 +4970,7 @@ async function loadLedger(force) {
       "<td>" + esc(outcomeBrief(x)) + "</td>" +
       "<td class='num'>" + x.duration_ms + "ms</td></tr>";
     }).join("");
+    renderLedgerGraph();
     $("ledger-table").innerHTML = LEDGER_LAST.length
       ? "<table class='cons-table'><thead><tr><th>when</th><th>run</th><th>kind</th><th>agent</th><th>cell / scenario</th><th>four-way</th><th>channels</th><th>engine</th><th>outcome</th><th class='num'>duration</th></tr></thead><tbody>" + rows + "</tbody></table>"
       : "<p class='hint'>No experiments recorded yet. Run anything in Simulate / Playbook / Campaign / A2A — every execution lands here with its inputs.</p>";
@@ -4965,6 +5019,15 @@ if ($("ledger-chain-toggle")) $("ledger-chain-toggle").onclick = () => {
   strip.hidden = !strip.hidden;
   if (!strip.hidden) loadChain();
 };
+if ($("ledger-graph-toggle")) $("ledger-graph-toggle").onclick = () => {
+  const g = $("ledger-graph");
+  g.hidden = !g.hidden;
+  if (!g.hidden) renderLedgerGraph();
+};
+if ($("ledger-graph")) $("ledger-graph").addEventListener("click", (e) => {
+  const n = e.target.closest(".lg-node");
+  if (n) openTrace(n.dataset.run);
+});
 if ($("ledger-verify")) $("ledger-verify").onclick = async () => {
   const msg = $("chain-msg");
   try {

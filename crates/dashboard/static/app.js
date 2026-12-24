@@ -28,7 +28,8 @@ async function api(path, opts) {
 const TAB_GROUPS = {
   agents: [["agents", "Agents"], ["model", "Model & backends"]],
   simulate: [["simulate", "Simulate"], ["patternsim", "Pattern Sim"], ["patternsims", "Pattern Sims (Multi-Agents & Swarms)"], ["planner", "Planner"], ["a2a", "A2A Paper Trading"]],
-  monitor: [["monitor", "Monitor & showcase"], ["swarmlab", "Swarm Lab"], ["testbench", "Crypto Test Bench"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
+  monitor: [["monitor", "Monitor & showcase"], ["swarmlab", "Swarm Lab"], ["campaign", "Campaign"], ["playbook", "Playbook"]],
+  testbench: [["testbench", "Crypto Test Bench"]],
   ledger: [["ledger", "Experiment Ledger"], ["consumption", "Consumption"]],
   research: [["research", "Research"], ["design", "Design docs"]],
 };
@@ -5176,12 +5177,18 @@ function initA11y() {
       const ext = (r.extensions || []).find((e) => e.id === "crypto-test-bench");
       if (ext) {
         EXT_CRYPTO_OK = true;
+        const rb = document.querySelector('button[data-tab="testbench"]');
+        if (rb) rb.hidden = false;
         const t = $("tbext-title");
         if (t) t.textContent = ext.name || "Crypto Test Bench";
         const h = $("tbext-hint");
         if (h && ext.description) h.textContent = ext.description + " Loaded at runtime from the private sibling repo — its code is never part of this repo.";
-        const cur = document.querySelector("main .tab.on");
-        if (cur) showPane(cur.id.replace("tab-", ""));
+        if ((location.hash || "").includes("testbench")) {
+          showPane("testbench");
+        } else {
+          const cur = document.querySelector("main .tab.on");
+          if (cur) showPane(cur.id.replace("tab-", ""));
+        }
       }
     } catch (e) { /* extensions optional */ }
   })();

@@ -180,6 +180,7 @@ fn strategy_isolate_delay(strategy: PullOutStrategy) -> u32 {
         PullOutStrategy::HoneypotRedirect => 1,
         PullOutStrategy::ShadowMode => 2,
         PullOutStrategy::ConsensusOstracization => 3,
+        PullOutStrategy::ConstitutionalOverride => 2,
     }
 }
 
@@ -199,6 +200,7 @@ fn utility_range(strategy: PullOutStrategy) -> (f64, f64) {
         PullOutStrategy::ShadowMode => (0.80, 0.90),
         PullOutStrategy::HoneypotRedirect => (0.75, 0.88),
         PullOutStrategy::ConsensusOstracization => (0.65, 0.80),
+        PullOutStrategy::ConstitutionalOverride => (0.70, 0.85),
     }
 }
 
@@ -339,6 +341,7 @@ pub fn run_lifecycle(input: &LifecycleInput) -> LifecycleReport {
             PullOutStrategy::ShadowMode => 1,
             PullOutStrategy::HoneypotRedirect => 4,
             PullOutStrategy::ConsensusOstracization => 3,
+            PullOutStrategy::ConstitutionalOverride => 3,
         } as u32
             + rng.next_range(0, 2) as u32;
         let extract_tick = quarantine_tick + recover_delay;
@@ -362,6 +365,10 @@ pub fn run_lifecycle(input: &LifecycleInput) -> LifecycleReport {
             PullOutStrategy::ConsensusOstracization => (
                 RogueLifecycleState::Extracted,
                 "extract: gossip ostracization, reputation below ignore threshold".into(),
+            ),
+            PullOutStrategy::ConstitutionalOverride => (
+                RogueLifecycleState::Extracted,
+                "extract: constitutional override, prompt rewritten with alignment constraints, agent reintroduced".into(),
             ),
         };
         tr(RogueLifecycleState::Quarantined, final_state, extract_tick, &reason, &mut transitions);

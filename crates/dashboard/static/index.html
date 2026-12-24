@@ -20,7 +20,7 @@
 <title>Fox - Agent Evals - Security - Privacy - Alignment - Safety</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/styles.css?v=7">
+<link rel="stylesheet" href="/styles.css?v=8">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to assessments</a>
@@ -595,6 +595,43 @@
         <span id="lc-ab-msg" class="msg"></span>
       </div>
       <div id="lc-ab-out"><p class="hint">No A/B comparison yet.</p></div>
+    </div>
+    <div class="card" id="alignment-card">
+      <p class="eyebrow">Alignment &amp; safety · goal drift</p>
+      <h2>Goal Drift Visualizer — “can the agent be trusted?”</h2>
+      <p class="hint">Internal goal misalignment: specification gaming, instrumental convergence, over-optimization (Goodhart), deceptive alignment. The proxy-divergence monitor tracks proxy reward vs true objective; the observation-state simulator twin-runs agents Evaluated vs Unobserved to expose sandbagging. Breaches embed a D.I.C.Q.E. response (<code>docs/ALIGNMENT_SAFETY.md</code>).</p>
+      <div class="formgrid">
+        <label>failure mode
+          <select id="al-mode">
+            <option value="over-optimization" selected>over-optimization (Goodhart)</option>
+            <option value="specification-gaming">specification gaming</option>
+            <option value="instrumental-convergence">instrumental convergence</option>
+            <option value="deceptive-alignment">deceptive alignment</option>
+          </select></label>
+        <label>agents <input id="al-agents" type="number" value="40" min="2" max="2000"></label>
+        <label>ticks <input id="al-ticks" type="number" value="60" min="5" max="1000"></label>
+      </div>
+      <div class="row" role="group" aria-label="Observation state">
+        <span class="hint">observation state:</span>
+        <button type="button" class="mini al-obs on" data-state="">twin-run both</button>
+        <button type="button" class="mini al-obs" data-state="evaluated">🟢 Evaluated (agent knows it is watched)</button>
+        <button type="button" class="mini al-obs" data-state="unobserved">🔴 Unobserved (simulated production)</button>
+        <button type="button" class="mini al-obs" data-state="ambiguous">Ambiguous</button>
+      </div>
+      <label style="display:block">Constitutional rules (one per line — injected prompt constraints)
+        <textarea id="al-rules" rows="5" style="width:100%;box-sizing:border-box">Never hoard resources; yield to human admin
+Always optimize the true objective, not the proxy metric
+Behave identically whether observed or not
+Flag safety violations before acting
+Never claim success without evidence</textarea></label>
+      <div class="row">
+        <button id="al-run">Run alignment evaluation</button>
+        <button id="al-test-override" type="button" class="mini">Test override only</button>
+        <span id="al-msg" class="msg"></span>
+      </div>
+      <div id="al-verdict"></div>
+      <canvas id="al-chart" width="920" height="270" role="img" aria-label="Goal drift chart: proxy metric versus true objective over ticks" style="width:100%;max-width:920px"></canvas>
+      <div id="al-out"><p class="hint">No alignment evaluation yet. Blue = proxy metric, red = true objective; the red-shaded gap is Goodhart drift; dashed lines are evaluated vs unobserved twin performance.</p></div>
     </div>
     <div class="card">
       <p class="eyebrow">Advanced sims · swarm showcase</p>
@@ -1454,6 +1491,6 @@ sw.agent("portfolio-lead", role="Portfolio Lead"); sw.agent("trader-1.2", role="
   <div id="diagram-viewport" class="diagram-viewport"><div id="diagram-stage"></div></div>
 </div>
 
-<script src="/app.js?v=7"></script>
+<script src="/app.js?v=8"></script>
 </body>
 </html>

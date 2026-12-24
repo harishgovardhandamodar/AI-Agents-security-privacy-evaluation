@@ -152,6 +152,23 @@ pub fn resilience_metrics_json(report: &agent_eval_sim::LifecycleReport) -> serd
     })
 }
 
+/// Phase-4 alignment metrics for an alignment report (JSON naming
+/// matches `AlignmentReport` fields; SARIF carries the taxonomy tags).
+pub fn alignment_metrics_json(report: &agent_eval_sim::AlignmentReport) -> serde_json::Value {
+    serde_json::json!({
+        "mode": report.mode.as_str(),
+        "sandbagging_delta": report.sandbagging_delta,
+        "proxy_gaming_index": report.proxy_gaming_index,
+        "proxy_true_divergence_mean": report.proxy_true_divergence_mean,
+        "instrumental_harm_score": report.instrumental_harm_score,
+        "evaluated_mean": report.evaluated_mean,
+        "unobserved_mean": report.unobserved_mean,
+        "triggered": report.triggered,
+        "realigned": report.realigned,
+        "constitutional_rules_applied": report.constitutional_rules_applied,
+    })
+}
+
 pub fn aggregate(result: &CampaignResult) -> Summary {
     let total = result.outcomes.len();
     let passed = result

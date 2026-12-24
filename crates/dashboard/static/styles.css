@@ -573,7 +573,7 @@ html[data-rail="iconic"] .rail-toggle { font-size: 0.85rem; padding: 0.45rem 0; 
 html[data-rail="iconic"] .ux-mode button { font-size: 0.55rem; letter-spacing: -0.02em; padding: 0.35rem 0; }
 html[data-rail="iconic"] .ux-mode button { font-size: 0.6rem; padding: 0.3rem 0.1rem; }
 
-.lc-threat.on { border-color: var(--color-accent); color: var(--color-accent-text); }
+.lc-threat.on, .al-obs.on { border-color: var(--color-accent); color: var(--color-accent-text); }
 .lc-node { cursor: pointer; }
 .lc-node:hover circle, .lc-node:focus circle { stroke-width: 2.4px; }
 .lc-taint-edge { animation: lc-dash 1.1s linear infinite; }

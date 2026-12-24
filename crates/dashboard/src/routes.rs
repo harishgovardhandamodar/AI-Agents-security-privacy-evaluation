@@ -49,6 +49,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/lifecycle", post(api_lifecycle))
         .route("/api/ralm/timeline", get(api_ralm_timeline))
         .route("/api/ralm/topology", get(api_ralm_topology))
+        .route("/api/alignment", post(api_alignment))
         .route("/api/ledger/chain", get(api_ledger_chain))
         .route("/api/ledger/verify", get(api_ledger_verify))
         .route("/api/gold", post(api_gold))
@@ -3602,6 +3603,76 @@ async fn api_lifecycle(
             seed: Some(input.seed),
             spectrum_level: Some("L4".to_string()),
             ..ExpMeta::new("rogue_lifecycle", "deterministic-sim")
+        },
+        None,
+        params.clone(),
+        params,
+        outcome.clone(),
+        started,
+    );
+    if let Some(obj) = outcome.as_object_mut() {
+        obj.insert("run_id".into(), serde_json::json!(rec.run_id));
+        obj.insert("seq".into(), serde_json::json!(rec.seq));
+    }
+    Ok(Json(outcome))
+}
+
+#[derive(Debug, Deserialize)]
+struct AlignmentReq {
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    agents: Option<usize>,
+    #[serde(default)]
+    ticks: Option<usize>,
+    #[serde(default)]
+    seed: Option<u64>,
+    #[serde(default)]
+    threshold: Option<f64>,
+    #[serde(default)]
+    observation: Option<String>,
+    #[serde(default)]
+    rules: Vec<String>,
+}
+
+/// Alignment & safety evaluation (proxy-divergence + sandbagging
+/// monitors, embedded DICQE) — deterministic, ledger-recorded.
+async fn api_alignment(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<AlignmentReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    let agents = req.agents.unwrap_or(40).clamp(2, 2000);
+    let input = agent_eval_sim::AlignmentInput {
+        agents,
+        ticks: req.ticks.unwrap_or(60).clamp(5, 1000),
+        seed: req.seed.unwrap_or(42),
+        mode: req
+            .mode
+            .as_deref()
+            .and_then(agent_eval_core::AlignmentFailureMode::parse)
+            .unwrap_or_default(),
+        divergence_threshold: req.threshold.unwrap_or(0.25).clamp(0.01, 1.0),
+        constitutional_rules: req.rules.into_iter().filter(|r| !r.trim().is_empty()).collect(),
+        observation_state: req.observation.as_deref().and_then(agent_eval_core::ObservationState::parse),
+    };
+    let rules_n = input.constitutional_rules.len();
+    let report = agent_eval_sim::evaluate_alignment(&input);
+    let mut outcome = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);
+    let params = serde_json::json!({
+        "mode": input.mode.as_str(), "agents": input.agents, "ticks": input.ticks,
+        "seed": input.seed, "threshold": input.divergence_threshold,
+        "observation": input.observation_state.map(|o| o.as_str()),
+        "constitutional_rules": rules_n,
+    });
+    let rec = record_exp(
+        &st,
+        ExpMeta {
+            seed: Some(input.seed),
+            spectrum_level: Some(if agents >= 50 { "L4" } else { "L3" }.to_string()),
+            ..ExpMeta::new("alignment_eval", "deterministic-sim")
         },
         None,
         params.clone(),

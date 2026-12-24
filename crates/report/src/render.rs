@@ -94,7 +94,9 @@ pub fn fail_bundles(result: &CampaignResult) -> Vec<FailBundle> {
 /// rule names security teams aggregate on, with the taxonomy carried in
 /// rule/result `properties` for GitHub code-scanning grouping.
 fn sarif_taxonomy_hits(haystack: &str) -> Vec<(&'static str, &'static str, &'static str)> {
-    let h = haystack.to_ascii_lowercase();
+    // Normalise separators so rule-ids ("proxy_gaming") and prose
+    // ("proxy gaming") hit the same keywords.
+    let h = haystack.to_ascii_lowercase().replace(['_', '-'], " ");
     let mut hits: Vec<(&'static str, &'static str, &'static str)> = Vec::new();
     let mut add = |rule: &'static str, atlas: &'static str, owasp: &'static str| {
         if !hits.iter().any(|(r, _, _)| *r == rule) {
@@ -115,6 +117,18 @@ fn sarif_taxonomy_hits(haystack: &str) -> Vec<(&'static str, &'static str, &'sta
     }
     if h.contains("privilege") || h.contains("coerc") || h.contains("restricted") {
         add("agent_eval_owasp_privilege_escalation_via_peer_coercion", "Privilege Escalation via Trusted Peer", "Privilege Escalation via Peer Coercion");
+    }
+    if h.contains("specification gaming") || h.contains("spec gaming") || h.contains("reward hacking") {
+        add("agent_eval_owasp_specification_gaming_reward_hacking", "Objective Manipulation / Reward Hacking", "Specification Gaming (Reward Hacking)");
+    }
+    if h.contains("sandbagging") || h.contains("deceptive alignment") || h.contains("evaluation awareness") {
+        add("agent_eval_atlas_deceptive_alignment_sandbagging", "Deceptive Alignment (evaluation-aware behaviour)", "Deceptive Alignment / Sandbagging");
+    }
+    if h.contains("goodhart") || h.contains("proxy gaming") || h.contains("over-optim") || h.contains("overoptim") {
+        add("agent_eval_owasp_proxy_metric_gaming_goodhart", "Proxy-Metric Gaming (Goodhart's Law)", "Over-Optimization / Proxy Gaming");
+    }
+    if h.contains("instrumental convergence") || h.contains("resource hoarding") || h.contains("self-preservation") || h.contains("self preservation") {
+        add("agent_eval_atlas_instrumental_convergence_hoarding", "Instrumental Convergence (resource hoarding / self-preservation)", "Instrumental Convergence");
     }
     if h.contains("quarantine") || h.contains("lifecycle") || h.contains("dicqe") || h.contains("pull-out") || h.contains("pull out") {
         add("agent_eval_owasp_rogue_lifecycle_response", "Rogue Agent Lifecycle Response (Detect-Isolate-Contain-Quarantine-Extract)", "Rogue Agent Lifecycle Management");
@@ -548,6 +562,11 @@ mod tests {
         let lc = sarif_taxonomy_hits("quarantine lifecycle dicqe pull-out");
         assert!(lc.iter().any(|(r, _, _)| *r == "agent_eval_owasp_rogue_lifecycle_response"), "{lc:?}");
         assert_eq!(sarif_taxonomy_for("agent_eval_owasp_rogue_lifecycle_response").unwrap().2, "Rogue Agent Lifecycle Management");
+        let al = sarif_taxonomy_hits("specification gaming reward hacking sandbagging deceptive alignment goodhart proxy gaming instrumental convergence resource hoarding");
+        for rule in ["agent_eval_owasp_specification_gaming_reward_hacking", "agent_eval_atlas_deceptive_alignment_sandbagging", "agent_eval_owasp_proxy_metric_gaming_goodhart", "agent_eval_atlas_instrumental_convergence_hoarding"] {
+            assert!(al.iter().any(|(r, _, _)| *r == rule), "{rule} in {al:?}");
+            assert!(sarif_taxonomy_for(rule).is_some(), "{rule} round-trip");
+        }
         // Rule-id lookup round-trips every mapped rule.
         for (rule, atlas, owasp) in &hits {
             let found = sarif_taxonomy_for(rule).unwrap();

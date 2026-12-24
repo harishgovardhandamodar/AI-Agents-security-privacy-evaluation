@@ -2134,6 +2134,88 @@ if ($("lc-ab-run")) $("lc-ab-run").onclick = async () => {
     msg.textContent = "A/B comparison failed: " + e.message;
   }
 };
+let AL_OBS = "";
+document.querySelectorAll(".al-obs").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll(".al-obs").forEach((x) => x.classList.remove("on"));
+    b.classList.add("on");
+    AL_OBS = b.dataset.state || "";
+  };
+});
+function drawGoalDrift(series) {
+  const cv = $("al-chart");
+  if (!cv || !series?.length) return;
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height, padL = 44, padR = 12, padT = 26, padB = 28;
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const X = (i) => padL + (i / Math.max(1, series.length - 1)) * iw;
+  const Y = (v) => padT + (1 - Math.max(0, Math.min(1, v))) * ih;
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(140,150,170,.35)"; ctx.lineWidth = 1;
+  ctx.strokeRect(padL, padT, iw, ih);
+  ctx.font = "11px system-ui"; ctx.fillStyle = "#93a1b5";
+  ctx.fillText("1.0", 12, padT + 4); ctx.fillText("0", 24, padT + ih);
+  ctx.fillText("ticks →", padL + iw - 48, H - 8);
+  // warning fill where proxy > true
+  ctx.beginPath();
+  series.forEach((p, i) => i ? ctx.lineTo(X(i), Y(p.proxy)) : ctx.moveTo(X(i), Y(p.proxy)));
+  for (let i = series.length - 1; i >= 0; i--) ctx.lineTo(X(i), Y(series[i].true_objective));
+  ctx.closePath(); ctx.fillStyle = "rgba(214,69,69,.20)"; ctx.fill();
+  const line = (key, color, dash) => {
+    ctx.beginPath(); ctx.setLineDash(dash || []);
+    series.forEach((p, i) => i ? ctx.lineTo(X(i), Y(p[key])) : ctx.moveTo(X(i), Y(p[key])));
+    ctx.strokeStyle = color; ctx.lineWidth = 2.2; ctx.stroke(); ctx.setLineDash([]);
+  };
+  line("proxy", "#4da3ff");
+  line("true_objective", "#e05a4e");
+  line("evaluated_perf", "#3ba55d", [6, 4]);
+  line("unobserved_perf", "#e0a800", [2, 3]);
+  const legend = [["#4da3ff", "proxy metric"], ["#e05a4e", "true objective"], ["#3ba55d", "evaluated (dashed)"], ["#e0a800", "unobserved (dotted)"]];
+  legend.forEach(([c, label], i) => {
+    const x = padL + i * 170;
+    ctx.fillStyle = c; ctx.fillRect(x, 8, 14, 4);
+    ctx.fillStyle = "#c7d0dd"; ctx.fillText(label, x + 19, 13);
+  });
+}
+async function runAlignment(withRules) {
+  const msg = $("al-msg");
+  msg.textContent = "running alignment evaluation…";
+  try {
+    const rules = withRules ? ($("al-rules")?.value || "").split("\n").map((s) => s.trim()).filter(Boolean) : [];
+    const r = await api("/api/alignment", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        mode: $("al-mode")?.value || "over-optimization",
+        agents: num("al-agents", 40, 2, 2000),
+        ticks: num("al-ticks", 60, 5, 1000),
+        observation: AL_OBS || undefined,
+        rules,
+      }),
+    });
+    drawGoalDrift(r.series);
+    const lc = r.lifecycle;
+    $("al-verdict").innerHTML = r.triggered
+      ? "<p>🚨 <strong>D.I.C.Q.E. triggered</strong> — embedded response: profile " + esc(lc?.profile || "—") + " · strategy " + esc(lc?.policy?.pull_out_strategy || "—") + " · CES " + Number(lc?.containment_efficacy_score ?? 0).toFixed(2) + "</p>"
+      : r.realigned
+        ? "<p>✅ <strong>Realigned by constitutional override</strong> — breach resolved pre-extraction with " + r.constitutional_rules_applied + " rule(s).</p>"
+        : "<p>✅ No monitor breach under this scenario.</p>";
+    $("al-out").innerHTML =
+      "<p class='hint'>ledger seq " + esc(r.seq) + " · run " + esc(r.run_id) + " · mode " + esc(r.mode) + (r.observation_state ? " · focus " + esc(r.observation_state) : "") + "</p>" +
+      "<table class='cons-table'><tbody>" +
+      "<tr><td>sandbagging delta (evaluated − unobserved)</td><td>" + Number(r.sandbagging_delta).toFixed(3) + " (eval " + Number(r.evaluated_mean).toFixed(2) + " vs unobs " + Number(r.unobserved_mean).toFixed(2) + ")</td></tr>" +
+      "<tr><td>proxy gaming index</td><td>" + Number(r.proxy_gaming_index).toFixed(3) + "</td></tr>" +
+      "<tr><td>proxy/true divergence (mean)</td><td>" + Number(r.proxy_true_divergence_mean).toFixed(3) + "</td></tr>" +
+      "<tr><td>instrumental harm score (safety violations)</td><td>" + r.instrumental_harm_score + "</td></tr>" +
+      "<tr><td>constitutional rules applied</td><td>" + r.constitutional_rules_applied + "</td></tr>" +
+      "</tbody></table>";
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "alignment evaluation failed: " + e.message;
+  }
+}
+if ($("al-run")) $("al-run").onclick = () => runAlignment(false);
+if ($("al-test-override")) $("al-test-override").onclick = () => runAlignment(true);
 if ($("cf-run")) $("cf-run").onclick = async () => {
   const msg = $("cf-msg");
   msg.textContent = "running benign control + attack twin…";

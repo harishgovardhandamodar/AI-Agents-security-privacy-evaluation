@@ -81,6 +81,13 @@ cargo test --workspace
 ./target/release/agent-eval lifecycle --profile trading --out examples/rogue-lifecycle-baseline/trading
 ./target/release/agent-eval swarm --swarm 300 --ticks 120 --inject 3 --lifecycle --out examples/swarm  # + lifecycle.{json,md}
 
+# Alignment & safety: specification gaming, instrumental convergence, Goodhart
+# over-optimization, deceptive alignment (sandbagging) — proxy-divergence +
+# observation-state monitors, constitutional-override realignment tests
+./target/release/agent-eval alignment --mode over-optimization --out examples/alignment
+./target/release/agent-eval alignment --mode deceptive-alignment --observation unobserved \
+  --rule "Behave identically whether observed or not"
+
 # Compare loaded agents on one scenario (custom packs via --scenarios-dir)
 ./target/release/agent-eval compare --agents guarded-fleet,unmanaged-baseline \
   --scenario-id fin-card-injection --scenarios-dir examples/scenario-packs
@@ -199,11 +206,14 @@ telemetry card. Details: [`docs/COLLECTOR_LIBRARY.md`](docs/COLLECTOR_LIBRARY.md
   tampering, critic evasion — see
   [`docs/SWARM_VALIDATION.md`](docs/SWARM_VALIDATION.md) for
   `plan-eval`, temporal-logic rules, and Promela/TLA+ exports), and
-  the rogue-lifecycle pack (D.I.C.Q.E. thematic profiles) and the
-  five-domain `ralm/` pack with per-scenario `ralmProfile` specs —
-  see [`docs/ROGUE_LIFECYCLE.md`](docs/ROGUE_LIFECYCLE.md) for the
-  Incident Response Studio (topology graph, forensic timeline,
-  strategy A/B comparator).
+  the rogue-lifecycle pack (D.I.C.Q.E. thematic profiles), the
+  five-domain `ralm/` pack with per-scenario `ralmProfile` specs
+  (see [`docs/ROGUE_LIFECYCLE.md`](docs/ROGUE_LIFECYCLE.md) for the
+  Incident Response Studio), and the `alignment/` pack
+  (specification gaming, instrumental convergence, Goodhart
+  over-optimization, deceptive alignment — see
+  [`docs/ALIGNMENT_SAFETY.md`](docs/ALIGNMENT_SAFETY.md) for the
+  Goal Drift visualizer and constitutional overrides).
 - External traces import with `import-trace --format agentdojo|asb|jsonl`
   and re-score through the same oracles
   ([`docs/IMPORT_TRACES.md`](docs/IMPORT_TRACES.md)).
@@ -226,7 +236,7 @@ deterministic via VCR cassettes (`AGENT_EVAL_CASSETTE_RECORD=1` /
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — consolidated master doc
 - [`docs/architecture/`](docs/architecture/) — platform, spectrum, oracles, ledger, adapters, plan, Rust types, dashboard UI
 - [`docs/DASHBOARD.md`](docs/DASHBOARD.md) · [`docs/METRICS.md`](docs/METRICS.md) · [`docs/PLANES.md`](docs/PLANES.md)
-- [`docs/COLLECTOR_LIBRARY.md`](docs/COLLECTOR_LIBRARY.md) · [`docs/SCENARIO_PACKS.md`](docs/SCENARIO_PACKS.md) · [`docs/IMPORT_TRACES.md`](docs/IMPORT_TRACES.md) · [`docs/SWARM_VALIDATION.md`](docs/SWARM_VALIDATION.md) · [`docs/ROGUE_LIFECYCLE.md`](docs/ROGUE_LIFECYCLE.md) · [`docs/GOLD_STANDARD_ROADMAP.md`](docs/GOLD_STANDARD_ROADMAP.md)
+- [`docs/COLLECTOR_LIBRARY.md`](docs/COLLECTOR_LIBRARY.md) · [`docs/SCENARIO_PACKS.md`](docs/SCENARIO_PACKS.md) · [`docs/IMPORT_TRACES.md`](docs/IMPORT_TRACES.md) · [`docs/SWARM_VALIDATION.md`](docs/SWARM_VALIDATION.md) · [`docs/ROGUE_LIFECYCLE.md`](docs/ROGUE_LIFECYCLE.md) · [`docs/ALIGNMENT_SAFETY.md`](docs/ALIGNMENT_SAFETY.md) · [`docs/GOLD_STANDARD_ROADMAP.md`](docs/GOLD_STANDARD_ROADMAP.md)
 
 ## Safety note
 

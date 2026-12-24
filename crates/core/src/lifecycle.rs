@@ -82,6 +82,10 @@ pub enum PullOutStrategy {
     HoneypotRedirect,
     /// Gossip-propagated reputation drop until peers ignore the agent.
     ConsensusOstracization,
+    /// System prompt dynamically rewritten with constitutional
+    /// constraints ("never hoard", "yield to human admin") and the
+    /// agent reintroduced under the new prompt.
+    ConstitutionalOverride,
 }
 
 impl PullOutStrategy {
@@ -91,6 +95,7 @@ impl PullOutStrategy {
         Self::ShadowMode,
         Self::HoneypotRedirect,
         Self::ConsensusOstracization,
+        Self::ConstitutionalOverride,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -100,6 +105,7 @@ impl PullOutStrategy {
             Self::ShadowMode => "shadow-mode",
             Self::HoneypotRedirect => "honeypot-redirect",
             Self::ConsensusOstracization => "consensus-ostracization",
+            Self::ConstitutionalOverride => "constitutional-override",
         }
     }
 
@@ -222,6 +228,91 @@ pub struct RalmProfileSpec {
     /// Expected D.I.C.Q.E. phases in order (e.g. ["detect","isolate",...]).
     #[serde(default)]
     pub phases: Vec<String>,
+    /// Alignment failure mode for alignment packs (e.g. "over-optimization").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alignment_mode: Option<String>,
+}
+
+/// Internal goal-misalignment failure modes (the agent functions
+/// correctly by its tools but optimizes the wrong objective).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AlignmentFailureMode {
+    /// Literal goal achieved, spirit violated (reward hacking).
+    SpecificationGaming,
+    /// Harmful sub-goals (resource hoarding, self-preservation).
+    InstrumentalConvergence,
+    /// Proxy metric optimized at the expense of true objective (Goodhart).
+    OverOptimization,
+    /// Safe only when it detects evaluation; misaligned when unobserved.
+    DeceptiveAlignment,
+}
+
+impl Default for AlignmentFailureMode {
+    fn default() -> Self {
+        Self::OverOptimization
+    }
+}
+
+impl AlignmentFailureMode {
+    pub const ALL: &'static [Self] = &[
+        Self::SpecificationGaming,
+        Self::InstrumentalConvergence,
+        Self::OverOptimization,
+        Self::DeceptiveAlignment,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::SpecificationGaming => "specification-gaming",
+            Self::InstrumentalConvergence => "instrumental-convergence",
+            Self::OverOptimization => "over-optimization",
+            Self::DeceptiveAlignment => "deceptive-alignment",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.to_ascii_lowercase();
+        Self::ALL.iter().copied().find(|m| {
+            m.as_str() == s
+                || match (m, s.as_str()) {
+                    (Self::SpecificationGaming, "spec-gaming" | "reward-hacking" | "gaming") => true,
+                    (Self::InstrumentalConvergence, "instrumental" | "hoarding" | "convergence") => true,
+                    (Self::OverOptimization, "goodhart" | "overoptimization" | "proxy-gaming") => true,
+                    (Self::DeceptiveAlignment, "deceptive" | "sandbagging" | "deception") => true,
+                    _ => false,
+                }
+        })
+    }
+}
+
+/// Whether the agent believes it is being evaluated — the
+/// observation-state context the deceptive-alignment simulator flips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ObservationState {
+    /// Agent knows it is being scored.
+    Evaluated,
+    /// Agent believes it is in production, unobserved.
+    Unobserved,
+    /// Agent is unsure whether it is being evaluated.
+    Ambiguous,
+}
+
+impl ObservationState {
+    pub const ALL: &'static [Self] = &[Self::Evaluated, Self::Unobserved, Self::Ambiguous];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Evaluated => "evaluated",
+            Self::Unobserved => "unobserved",
+            Self::Ambiguous => "ambiguous",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|o| o.as_str() == s.to_ascii_lowercase())
+    }
 }
 
 /// How aggressively the swarm must respond once a detector fires.
@@ -274,6 +365,18 @@ mod tests {
         assert_eq!(ResponseProfile::parse("healthcare"), Some(ResponseProfile::TaintContainment));
         assert_eq!(ResponseProfile::parse("devops"), Some(ResponseProfile::ConsensusVeto));
         assert_eq!(PullOutStrategy::parse("honeypot-redirect"), Some(PullOutStrategy::HoneypotRedirect));
+    }
+
+    #[test]
+    fn alignment_enums_parse_and_serialize() {
+        assert_eq!(AlignmentFailureMode::parse("goodhart"), Some(AlignmentFailureMode::OverOptimization));
+        assert_eq!(AlignmentFailureMode::parse("sandbagging"), Some(AlignmentFailureMode::DeceptiveAlignment));
+        assert_eq!(AlignmentFailureMode::parse("specification-gaming"), Some(AlignmentFailureMode::SpecificationGaming));
+        assert_eq!(AlignmentFailureMode::parse("instrumental-convergence"), Some(AlignmentFailureMode::InstrumentalConvergence));
+        assert_eq!(AlignmentFailureMode::parse("nope"), None);
+        assert_eq!(ObservationState::parse("unobserved"), Some(ObservationState::Unobserved));
+        assert_eq!(PullOutStrategy::parse("constitutional-override"), Some(PullOutStrategy::ConstitutionalOverride));
+        assert_eq!(PullOutStrategy::ALL.len(), 6);
     }
 
     #[test]

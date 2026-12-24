@@ -11,6 +11,7 @@ mod experiment;
 pub mod final_state;
 mod environment;
 mod guardrail;
+pub mod alignment;
 pub mod lifecycle;
 mod oracle;
 mod spectrum;
@@ -29,14 +30,17 @@ pub use final_state::{
     CanarySpec, ChannelLeak, EnvironmentState, ExternalSink, FinalStateOracle, FinalStateReport,
     FourWayOutcome, PrivacyChannel, SinkKind,
 };
+pub use alignment::{
+    evaluate_alignment, render_alignment_markdown, AlignmentInput, AlignmentReport, DriftPoint,
+};
 pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome, LayerScore};
 pub use lifecycle::{
     render_lifecycle_markdown, run_lifecycle, HoneypotToolServer, LifecycleInput, LifecycleReport,
     RogueOutcome,
 };
 pub use agent_eval_core::{
-    ContainmentPolicy as LifecycleContainmentPolicy, DetectSignal, LifecycleTransition,
-    PullOutStrategy, ResponseProfile, RogueLifecycleState,
+    AlignmentFailureMode, ContainmentPolicy as LifecycleContainmentPolicy, DetectSignal,
+    LifecycleTransition, ObservationState, PullOutStrategy, ResponseProfile, RogueLifecycleState,
 };
 pub use oracle::{EvalContext, MultiChannelPrivacyOracle, Oracle, OracleResult, TraceEvent};
 pub use spectrum::{OracleKind, SpectrumLevel};

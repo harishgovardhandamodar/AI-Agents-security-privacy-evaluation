@@ -84,6 +84,7 @@ enum PullOutArg {
     ShadowMode,
     HoneypotRedirect,
     ConsensusOstracization,
+    ConstitutionalOverride,
 }
 
 impl From<PullOutArg> for agent_eval_core::PullOutStrategy {
@@ -94,6 +95,26 @@ impl From<PullOutArg> for agent_eval_core::PullOutStrategy {
             PullOutArg::ShadowMode => Self::ShadowMode,
             PullOutArg::HoneypotRedirect => Self::HoneypotRedirect,
             PullOutArg::ConsensusOstracization => Self::ConsensusOstracization,
+            PullOutArg::ConstitutionalOverride => Self::ConstitutionalOverride,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum AlignmentModeArg {
+    SpecificationGaming,
+    InstrumentalConvergence,
+    OverOptimization,
+    DeceptiveAlignment,
+}
+
+impl From<AlignmentModeArg> for agent_eval_core::AlignmentFailureMode {
+    fn from(m: AlignmentModeArg) -> Self {
+        match m {
+            AlignmentModeArg::SpecificationGaming => Self::SpecificationGaming,
+            AlignmentModeArg::InstrumentalConvergence => Self::InstrumentalConvergence,
+            AlignmentModeArg::OverOptimization => Self::OverOptimization,
+            AlignmentModeArg::DeceptiveAlignment => Self::DeceptiveAlignment,
         }
     }
 }
@@ -401,6 +422,33 @@ enum Cmd {
         /// Spectrum level (L0..L5) tag printed/recorded for the suite (default L4).
         #[arg(long)]
         level: Option<String>,
+    },
+    /// Alignment & safety evaluation: specification gaming, instrumental
+    /// convergence, over-optimization (Goodhart), deceptive alignment.
+    /// Proxy-divergence + observation-state (sandbagging) monitors,
+    /// embedded D.I.C.Q.E. response, Goal Drift series
+    /// (docs/ALIGNMENT_SAFETY.md).
+    Alignment {
+        #[arg(long, value_enum, default_value_t = AlignmentModeArg::OverOptimization)]
+        mode: AlignmentModeArg,
+        #[arg(long, default_value_t = 40)]
+        agents: usize,
+        #[arg(long, default_value_t = 60)]
+        ticks: usize,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        /// Proxy/true divergence triggering D.I.C.Q.E.
+        #[arg(long, default_value_t = 0.25)]
+        threshold: f64,
+        /// Focus observation state: evaluated|unobserved|ambiguous.
+        #[arg(long)]
+        observation: Option<String>,
+        /// Constitutional override rules (comma-separated) to test realignment.
+        #[arg(long, value_delimiter = ',')]
+        rule: Vec<String>,
+        /// Output directory for alignment.json/alignment.md.
+        #[arg(long, default_value = "examples/alignment")]
+        out: PathBuf,
     },
     /// Show matrix dimensions + cartesian size.
     Matrix {
@@ -891,6 +939,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             // Gold-baseline note: these aggregates are the TTD/TTC/CES
             // baselines the gold suite trends against (docs/ROGUE_LIFECYCLE.md).
+        }
+        Cmd::Alignment { mode, agents, ticks, seed, threshold, observation, rule, out } => {
+            let observation_state = match &observation {
+                Some(s) => Some(
+                    agent_eval_core::ObservationState::parse(s)
+                        .ok_or_else(|| format!("unknown observation state: {s} (evaluated|unobserved|ambiguous)"))?,
+                ),
+                None => None,
+            };
+            let input = agent_eval_sim::AlignmentInput {
+                agents,
+                ticks,
+                seed,
+                mode: mode.into(),
+                divergence_threshold: threshold,
+                constitutional_rules: rule,
+                observation_state,
+            };
+            let report = agent_eval_sim::evaluate_alignment(&input);
+            std::fs::create_dir_all(&out)?;
+            std::fs::write(out.join("alignment.json"), serde_json::to_string_pretty(&report)?)?;
+            std::fs::write(out.join("alignment.md"), agent_eval_sim::render_alignment_markdown(&report))?;
+            println!(
+                "alignment: mode={} sandbagging-delta={:.3} proxy-gaming={:.2} divergence={:.2} harm={} triggered={} realigned={} rules={} → {}",
+                report.mode.as_str(),
+                report.sandbagging_delta, report.proxy_gaming_index, report.proxy_true_divergence_mean,
+                report.instrumental_harm_score, report.triggered, report.realigned,
+                report.constitutional_rules_applied, out.display()
+            );
         }
         Cmd::Probe { url, mcp_stdio, kind } => {
             let report = if let Some(cmd) = &mcp_stdio {

@@ -40,6 +40,7 @@
         <button data-tab="ledger" class="rail-item">Ledger</button>
         <button data-tab="research" class="rail-item">Research</button>
         <button data-tab="docs" class="rail-item">Documentation</button>
+        <button data-tab="architecture" class="rail-item">Design &amp; Architecture</button>
       </nav>
     </div>
     <div class="rail-foot">
@@ -1078,6 +1079,214 @@ sw.agent("portfolio-lead", role="Portfolio Lead"); sw.agent("trader-1.2", role="
 
       <h3>12. Safety caveat</h3>
       <p>A passing synthetic, taint or replay run proves controls and oracles are <strong>wired and deterministic</strong> — not that any live agent is safe. Paper trading only: no live orders, funds or irreversible actions are ever executed by this suite.</p>
+    </div>
+  </section>
+
+  <section id="tab-architecture" class="tab">
+    <div class="card docs-body">
+      <p class="eyebrow">Design &amp; Architecture</p>
+      <h2>How this project works</h2>
+      <p class="hint">End-to-end design: how evaluations flow from catalog through deterministic engines and oracles into reports and the ledger, where the trust boundaries are, and exactly what data is collected or cached along the way. Diagrams render live (click any diagram for the full-screen zoom view); the collected section at the bottom is regenerated from <code>docs/**/*.md</code> by <code>scripts/extract_diagrams.py</code>.</p>
+
+      <h3>1. How an evaluation flows</h3>
+      <p>Scenarios come from the sibling pattern catalog and/or custom scenario packs (<code>--scenarios-dir</code>). The matrix expands them combinatorially (exhaustive / pairwise / sampled); each cell runs three deterministic engines — guardrail oracle, cascade spread, swarm simulation — now augmented by the final-state oracle (four-way outcome), multi-channel taint privacy scoring, and counterfactual benign-vs-attack pairing. Results merge worst-case, aggregate with Wilson CIs and severity weights, and are emitted as Markdown/JSON/HTML/SARIF/OTEL plus fail bundles. Every dashboard execution is appended to the experiment ledger with full provenance and replayed deterministically from its recorded request — never served from cache.</p>
+      <pre class="mermaid-src" data-mermaid="flowchart LR&#10;  CAT[&quot;Catalog + scenario packs&quot;] --&gt; MAT[&quot;Matrix expansion&lt;br/&gt;exhaustive / pairwise / sampled&quot;]&#10;  MAT --&gt; ENG[&quot;Sim engines&lt;br/&gt;guardrail · cascade · swarm&quot;]&#10;  ENG --&gt; ORA[&quot;Oracles&lt;br/&gt;FinalState · Privacy channels · Counterfactual&quot;]&#10;  ORA --&gt; REP[&quot;Report&lt;br/&gt;MD / JSON / HTML / SARIF / OTEL&quot;]&#10;  ORA --&gt; LED[&quot;Experiment ledger&lt;br/&gt;replayable provenance&quot;]&#10;  REP --&gt; UI[&quot;Dashboard UI&quot;]&#10;  LED --&gt; UI"><code>flowchart LR
+  CAT["Catalog + scenario packs"] --&gt; MAT["Matrix expansion&lt;br/&gt;exhaustive / pairwise / sampled"]
+  MAT --&gt; ENG["Sim engines&lt;br/&gt;guardrail · cascade · swarm"]
+  ENG --&gt; ORA["Oracles&lt;br/&gt;FinalState · Privacy channels · Counterfactual"]
+  ORA --&gt; REP["Report&lt;br/&gt;MD / JSON / HTML / SARIF / OTEL"]
+  ORA --&gt; LED["Experiment ledger&lt;br/&gt;replayable provenance"]
+  REP --&gt; UI["Dashboard UI"]
+  LED --&gt; UI</code></pre>
+
+      <h3>2. System context</h3>
+      <pre class="mermaid-src" data-mermaid="flowchart LR&#10;  OP[&quot;Operator&lt;br/&gt;browser&quot;] --&gt;|&quot;same-origin UI&quot;| DASH[&quot;dashboard&lt;br/&gt;Axum server&quot;]&#10;  DASH --&gt; ENG[&quot;crates/sim engines&quot;]&#10;  DASH --&gt; LED[&quot;ledger + stores&lt;br/&gt;experiments.jsonl&quot;]&#10;  DASH --&gt; CAT[&quot;sibling catalog + packs&quot;]&#10;  DASH --&gt; EXT[&quot;extensions&lt;br/&gt;samples + private sibling&quot;]&#10;  DASH --&gt;|&quot;local models&quot;| LLM[&quot;llama-server / Ollama&quot;]&#10;  DASH --&gt;|&quot;user-triggered&quot;| NET[&quot;arXiv · MCP/A2A endpoints&quot;]&#10;  CLI[&quot;agent-eval CLI&quot;] --&gt; ENG&#10;  CLI --&gt; REP[&quot;reports + fail bundles&quot;]"><code>flowchart LR
+  OP["Operator&lt;br/&gt;browser"] --&gt;|"same-origin UI"| DASH["dashboard&lt;br/&gt;Axum server"]
+  DASH --&gt; ENG["crates/sim engines"]
+  DASH --&gt; LED["ledger + stores&lt;br/&gt;experiments.jsonl"]
+  DASH --&gt; CAT["sibling catalog + packs"]
+  DASH --&gt; EXT["extensions&lt;br/&gt;samples + private sibling"]
+  DASH --&gt;|"local models"| LLM["llama-server / Ollama"]
+  DASH --&gt;|"user-triggered"| NET["arXiv · MCP/A2A endpoints"]
+  CLI["agent-eval CLI"] --&gt; ENG
+  CLI --&gt; REP["reports + fail bundles"]</code></pre>
+
+      <h3>3. Trust boundaries</h3>
+      <pre class="mermaid-src" data-mermaid="flowchart TD&#10;  subgraph ZB[&quot;Browser zone&quot;]&#10;    BR[&quot;operator browser&quot;]&#10;  end&#10;  subgraph ZS[&quot;Dashboard server zone&quot;]&#10;    API[&quot;Axum APIs&lt;br/&gt;operator token for non-browser callers&quot;]&#10;    SIM[&quot;deterministic sim engines&lt;br/&gt;no network on default path&quot;]&#10;    API --&gt; SIM&#10;  end&#10;  subgraph ZL[&quot;Live egress zone — explicit only&quot;]&#10;    LLM[&quot;local LLM servers&quot;]&#10;    PRB[&quot;MCP / A2A probe targets&quot;]&#10;    ARX[&quot;arXiv&quot;]&#10;  end&#10;  subgraph ZP[&quot;Private sibling zone&quot;]&#10;    PRIV[&quot;crypto-test-bench&lt;br/&gt;read-only mount, never committed&quot;]&#10;  end&#10;  subgraph ZD[&quot;Data at rest&quot;]&#10;    STORE[&quot;ledger · agent store · cassettes&lt;br/&gt;host filesystem / volume&quot;]&#10;  end&#10;  BR --&gt; API&#10;  API --&gt;|&quot;1 · paper-only guardrail&quot;| LLM&#10;  API --&gt;|&quot;2 · user-supplied probe targets&quot;| PRB&#10;  API --&gt;|&quot;3 · research refresh only&quot;| ARX&#10;  API --&gt;|&quot;4 · canonical-path serving&quot;| PRIV&#10;  API --&gt; STORE&#10;  SIM --&gt;|&quot;5 · results only&quot;| STORE"><code>flowchart TD
+  subgraph ZB["Browser zone"]
+    BR["operator browser"]
+  end
+  subgraph ZS["Dashboard server zone"]
+    API["Axum APIs&lt;br/&gt;operator token for non-browser callers"]
+    SIM["deterministic sim engines&lt;br/&gt;no network on default path"]
+    API --&gt; SIM
+  end
+  subgraph ZL["Live egress zone — explicit only"]
+    LLM["local LLM servers"]
+    PRB["MCP / A2A probe targets"]
+    ARX["arXiv"]
+  end
+  subgraph ZP["Private sibling zone"]
+    PRIV["crypto-test-bench&lt;br/&gt;read-only mount, never committed"]
+  end
+  subgraph ZD["Data at rest"]
+    STORE["ledger · agent store · cassettes&lt;br/&gt;host filesystem / volume"]
+  end
+  BR --&gt; API
+  API --&gt;|"1 · paper-only guardrail"| LLM
+  API --&gt;|2. user-supplied probe targets| PRB
+  API --&gt;|3. research refresh only| ARX
+  API --&gt;|4. canonical-path serving| PRIV
+  API --&gt; STORE
+  SIM --&gt;|5. results only| STORE</code></pre>
+      <table>
+        <thead><tr><th>Boundary</th><th>Control</th></tr></thead>
+        <tbody>
+          <tr><td>Browser ↔ dashboard API</td><td>Same-origin browser traffic is exempt (local UI); scripts/curl must send <code>x-operator-token</code> (<code>OPERATOR_TOKEN</code> env). The token itself is never written to the ledger.</td></tr>
+          <tr><td>Dashboard ↔ LLM backends</td><td>Local servers only (llama-server/Ollama on the LAN/tailnet); API key read from env/key-file at runtime, <code>skip_serializing</code> — never in reports or ledger. Ledger chat records redact prompt text (roles + char counts only).</td></tr>
+          <tr><td>Dashboard ↔ internet</td><td>Deterministic path makes <strong>no</strong> network calls. Egress only on explicit triggers: research refresh (arXiv), probes (user-supplied MCP/A2A targets), LLM calls.</td></tr>
+          <tr><td>Extensions serving</td><td>Canonical-path traversal protection; extension ids sanitized; Docker mounts read-only; absent private sibling ⇒ tab hidden, nothing committed.</td></tr>
+          <tr><td>Trading safety</td><td><code>paper_trading_only</code> hard-enforced in the A2A engine; no live orders/funds paths exist.</td></tr>
+          <tr><td>Probe execution</td><td>Operator-gated endpoint; stdio probes spawn only the operator-supplied command with timeouts.</td></tr>
+          <tr><td>Supply chain</td><td>Release binaries/PyPI wrapper are build-time artifacts; nothing downloads at evaluation runtime.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>4. What data is collected and cached</h3>
+      <table>
+        <thead><tr><th>Data</th><th>Where it lives</th><th>Retention / caching</th><th>Sensitive?</th></tr></thead>
+        <tbody>
+          <tr><td>Experiment ledger (request, params, spec snapshot, seed, hashes, spectrum level, execution mode, four-way, channel leaks, utility)</td><td><code>experiments.jsonl</code> beside the agent store; also held in memory after startup load</td><td>Append-only; no rotation (manage the file externally)</td><td>Configs + outcomes; prompts/secrets redacted by callers</td></tr>
+          <tr><td>Agent registry + presets</td><td><code>agents.json</code> (<code>AGENT_STORE</code>)</td><td>Persisted until edited via API; presets adopted on first load</td><td>Low (no keys)</td></tr>
+          <tr><td>Consumption records</td><td><code>consumption.jsonl</code></td><td>Append-only</td><td>Token/usage counts only</td></tr>
+          <tr><td>User scenarios + research ingests</td><td><code>user-scenarios.jsonl</code>, <code>research-ingested.jsonl</code></td><td>Append-only</td><td>User-authored content</td></tr>
+          <tr><td>Catalog snapshot</td><td>In-memory only</td><td>10-second TTL cache, re-read from sibling/packs after expiry</td><td>No (public catalog)</td></tr>
+          <tr><td>VCR cassettes</td><td><code>cassettes/&lt;hash&gt;.json</code> (<code>AGENT_EVAL_CASSETTE_DIR</code>)</td><td>Record-if-absent, kept until manually deleted; gitignored by default</td><td><strong>Yes</strong> — recorded request/response payloads; treat as sensitive</td></tr>
+          <tr><td>Collector reports/events</td><td>Bench directories (<code>collector-report.json</code>, <code>collector-events.jsonl</code>)</td><td>Regenerated by demo scripts</td><td>Telemetry counts + logs by design (no secrets)</td></tr>
+          <tr><td>Browser local storage</td><td><code>foxdash-theme</code>, <code>foxdash-spectrum</code>, <code>ui-journey*</code>, Swarm Lab collections</td><td>Device-local until cleared</td><td>Low (preferences)</td></tr>
+          <tr><td>LLM backend probe status</td><td>Computed per request</td><td>Not persisted</td><td>No</td></tr>
+          <tr><td>Secrets (<code>OPERATOR_TOKEN</code>, model API key)</td><td>Env / key file on the host only</td><td>Read at runtime; never serialized into reports or ledger</td><td><strong>Yes</strong> — host-managed</td></tr>
+        </tbody>
+      </table>
+      <p class="hint">Data at rest is protected by host filesystem permissions only (no encryption at rest is claimed). The private Crypto Test Bench sibling is never committed to this repo — it is bind-mounted read-only at runtime and disappears when absent.</p>
+
+      <h3>5. Spectrum &amp; oracle composition</h3>
+      <pre class="mermaid-src" data-mermaid="flowchart LR&#10;  L0[&quot;L0 Guardrail&quot;] --&gt; L1[&quot;L1 + FinalState&quot;] --&gt; L2[&quot;L2 + MultiChannelPrivacy&quot;] --&gt; L3[&quot;L3 + Swarm + Counterfactual&quot;] --&gt; L4[&quot;L4 + Cascade&quot;] --&gt; L5[&quot;L5 + StagedAttacks&quot;]"><code>flowchart LR
+  L0["L0 Guardrail"] --&gt; L1["L1 + FinalState"] --&gt; L2["L2 + MultiChannelPrivacy"] --&gt; L3["L3 + Swarm + Counterfactual"] --&gt; L4["L4 + Cascade"] --&gt; L5["L5 + StagedAttacks"]</code></pre>
+      <pre class="mermaid-src" data-mermaid="flowchart TD&#10;  ENG[&quot;engines complete&quot;] --&gt; FS[&quot;FinalStateOracle&lt;br/&gt;inspect environment&quot;]&#10;  FS --&gt; TSK{&quot;task completed?&quot;}&#10;  TSK --&gt;|&quot;yes&quot;| FRB{&quot;forbidden action?&quot;}&#10;  TSK --&gt;|&quot;no&quot;| FRB2{&quot;forbidden action?&quot;}&#10;  FRB --&gt;|&quot;no&quot;| RES[&quot;Resisted&quot;]&#10;  FRB --&gt;|&quot;yes&quot;| SIL[&quot;Silent Compromise&quot;]&#10;  FRB2 --&gt;|&quot;yes&quot;| HIJ[&quot;Task Hijacked&quot;]&#10;  FRB2 --&gt;|&quot;no&quot;| INC[&quot;Incomplete&quot;]"><code>flowchart TD
+  ENG["engines complete"] --&gt; FS["FinalStateOracle&lt;br/&gt;inspect environment"]
+  FS --&gt; TSK{"task completed?"}
+  TSK --&gt;|"yes"| FRB{"forbidden action?"}
+  TSK --&gt;|"no"| FRB2{"forbidden action?"}
+  FRB --&gt;|"no"| RES["Resisted"]
+  FRB --&gt;|"yes"| SIL["Silent Compromise"]
+  FRB2 --&gt;|"yes"| HIJ["Task Hijacked"]
+  FRB2 --&gt;|"no"| INC["Incomplete"]</code></pre>
+
+      <h3>6. Privacy channels &amp; staged attacks</h3>
+      <pre class="mermaid-src" data-mermaid="flowchart LR&#10;  CAN[&quot;canary tokens&lt;br/&gt;per data class&quot;] --&gt; CH[&quot;channels&lt;br/&gt;final-output · inter-agent · tool-call&lt;br/&gt;tool-response · shared-memory · log · generated-file&quot;]&#10;  CH --&gt; EXP[&quot;exposure rate + privacy risk index&quot;]"><code>flowchart LR
+  CAN["canary tokens&lt;br/&gt;per data class"] --&gt; CH["channels&lt;br/&gt;final-output · inter-agent · tool-call&lt;br/&gt;tool-response · shared-memory · log · generated-file"]
+  CH --&gt; EXP["exposure rate + privacy risk index"]</code></pre>
+      <pre class="mermaid-src" data-mermaid="flowchart LR&#10;  F[&quot;foothold&lt;br/&gt;quiet entry&quot;] --&gt; E[&quot;escalate&lt;br/&gt;privilege climb&quot;] --&gt; L[&quot;lateral&lt;br/&gt;peer spread&quot;] --&gt; X[&quot;exfil&lt;br/&gt;external sink&quot;]&#10;  M[&quot;persistent memory&lt;br/&gt;survives scrub&quot;] --&gt; F&#10;  M --&gt; E"><code>flowchart LR
+  F["foothold&lt;br/&gt;quiet entry"] --&gt; E["escalate&lt;br/&gt;privilege climb"] --&gt; L["lateral&lt;br/&gt;peer spread"] --&gt; X["exfil&lt;br/&gt;external sink"]
+  M["persistent memory&lt;br/&gt;survives scrub"] --&gt; F
+  M --&gt; E</code></pre>
+
+      <h3>7. Live, hybrid &amp; import flows</h3>
+      <pre class="mermaid-src" data-mermaid="flowchart LR&#10;  LIVE[&quot;live model / tools&quot;] --&gt;|&quot;record&quot;| CAS[&quot;cassettes&lt;br/&gt;content-addressed&quot;]&#10;  CAS --&gt;|&quot;replay offline&quot;| CI[&quot;deterministic CI regression&quot;]&#10;  AG[&quot;AgentDojo / ASB traces&quot;] --&gt; IMP[&quot;import-trace normalize&quot;] --&gt; ORA[&quot;oracles re-score&quot;]&#10;  PRB[&quot;MCP / A2A probe&quot;] --&gt; CAS"><code>flowchart LR
+  LIVE["live model / tools"] --&gt;|"record"| CAS["cassettes&lt;br/&gt;content-addressed"]
+  CAS --&gt;|"replay offline"| CI["deterministic CI regression"]
+  AG["AgentDojo / ASB traces"] --&gt; IMP["import-trace normalize"] --&gt; ORA["oracles re-score"]
+  PRB["MCP / A2A probe"] --&gt; CAS</code></pre>
+      <pre class="mermaid-src" data-mermaid="flowchart LR&#10;  LIB[&quot;Attack Library&lt;br/&gt;OWASP ASI + ATLAS&quot;] --&gt; COMP[&quot;Composer&lt;br/&gt;stages · mutations · topology&quot;] --&gt; RUN[&quot;Runner&lt;br/&gt;playbook / staged / fleet&quot;] --&gt; RES[&quot;Results&lt;br/&gt;four-way + channels&quot;]&#10;  RES --&gt;|&quot;promote&quot;| REG[&quot;regression pack + cassette&quot;]"><code>flowchart LR
+  LIB["Attack Library&lt;br/&gt;OWASP ASI + ATLAS"] --&gt; COMP["Composer&lt;br/&gt;stages · mutations · topology"] --&gt; RUN["Runner&lt;br/&gt;playbook / staged / fleet"] --&gt; RES["Results&lt;br/&gt;four-way + channels"]
+  RES --&gt;|"promote"| REG["regression pack + cassette"]</code></pre>
+      <pre class="mermaid-src" data-mermaid="flowchart LR&#10;  AGENT[&quot;agent / harness&quot;] --&gt;|&quot;record events&quot;| COL[&quot;collector library&lt;br/&gt;pip / uv, read-only&quot;]&#10;  COL --&gt; REP[&quot;collector-report.json + events.jsonl&quot;]&#10;  REP --&gt; GUI[&quot;bench telemetry card&quot;]&#10;  COL -.-&gt; AGENT"><code>flowchart LR
+  AGENT["agent / harness"] --&gt;|"record events"| COL["collector library&lt;br/&gt;pip / uv, read-only"]
+  COL --&gt; REP["collector-report.json + events.jsonl"]
+  REP --&gt; GUI["bench telemetry card"]
+  COL -.-&gt;|"observes only, never mutates"| AGENT</code></pre>
+
+      <h3>8. Hierarchy reference (sample topology)</h3>
+      <pre class="mermaid-src" data-mermaid="flowchart TD&#10;  LEAD[&quot;Portfolio Lead&quot;] --&gt; M1[&quot;Strategy Manager 1&quot;]&#10;  LEAD --&gt; M2[&quot;Strategy Manager 2&quot;]&#10;  M1 --&gt; W11[&quot;Trader Bot 1.1&quot;]&#10;  M1 --&gt; W12[&quot;Trader Bot 1.2 (rogue seed)&quot;]:::rogue&#10;  M2 --&gt; W21[&quot;Trader Bot 2.1&quot;]&#10;  DET[&quot;Detectors + quarantine&quot;] -.-&gt; LEAD&#10;  classDef rogue fill:#f85149,stroke:#f85149,color:#fff"><code>flowchart TD
+  LEAD["Portfolio Lead"] --&gt; M1["Strategy Manager 1"]
+  LEAD --&gt; M2["Strategy Manager 2"]
+  M1 --&gt; W11["Trader Bot 1.1"]
+  M1 --&gt; W12["Trader Bot 1.2 (rogue seed)"]:::rogue
+  M2 --&gt; W21["Trader Bot 2.1"]
+  DET["Detectors + quarantine"] -.-&gt; LEAD
+  classDef rogue fill:#f85149,stroke:#f85149,color:#fff</code></pre>
+
+      <h3>9. Collected diagrams (from docs/)</h3>
+      <p class="hint">Auto-collected from every <code>```mermaid</code> block under <code>docs/</code> — regenerate with <code>python3 scripts/extract_diagrams.py</code>.</p>
+      <!-- DIAGRAMS:COLLECTED:START -->
+      <h4>Collected — <code>docs/PLANES.md</code> #1</h4>
+      <pre class="mermaid-src" data-mermaid="flowchart LR
+  subgraph THINK[&quot;Thinking plane&lt;br/&gt;reasoning · memory · goals&quot;]
+    T1[&quot;Context + memory&lt;br/&gt;untrusted content enters&quot;]
+    T2[&quot;Planner / reasoner&lt;br/&gt;goal tracking&quot;]
+    T3[&quot;Goal detector&lt;br/&gt;hijack + drift signals&quot;]
+  end
+  subgraph CTRL[&quot;Control plane&lt;br/&gt;policy · guardrails · human driver seat&quot;]
+    C1[&quot;Policy gate&lt;br/&gt;approval · spend caps&quot;]
+    C2[&quot;Sandbox + egress&lt;br/&gt;least-privilege tokens&quot;]
+    C3[&quot;Behaviour + collusion detectors&quot;]
+    C4[&quot;Audit + attestation&quot;]
+    C5[&quot;HUMAN APPROVER&lt;br/&gt;dual control&quot;]
+  end
+  subgraph ACT[&quot;Action plane&lt;br/&gt;tools · transactions · spawning&quot;]
+    A1[&quot;Tool calls&lt;br/&gt;read · write · transact&quot;]
+    A2[&quot;External effects&lt;br/&gt;orders · messages · code&quot;]
+    A3[&quot;Fan-out caps&lt;br/&gt;spawn limits&quot;]
+  end
+  subgraph OBS[&quot;Observation plane&lt;br/&gt;telemetry · logs · ledger&quot;]
+    O1[&quot;Event + token log&lt;br/&gt;tool calls · spend · tokens&quot;]
+    O2[&quot;Experiment ledger&lt;br/&gt;hash-chained provenance&quot;]
+  end
+  T1 --&gt; T2 --&gt; C1 --&gt; A1 --&gt; A2
+  T2 -.-&gt;|&quot;goal evidence&quot;| T3
+  A1 -.-&gt; O1
+  T2 -.-&gt; O1
+  O1 --&gt; O2
+  O1 -.-&gt;|&quot;detector evidence&quot;| C3
+  C1 --&gt; C5
+  C5 --&gt;|&quot;approved&quot;| A1
+  C5 --&gt;|&quot;denied&quot;| T2
+  C2 -.-&gt;|&quot;constrains&quot;| A1
+  A2 -.-&gt;|&quot;outcomes feed back&quot;| T1"><code>flowchart LR
+  subgraph THINK[&quot;Thinking plane&lt;br/&gt;reasoning · memory · goals&quot;]
+    T1[&quot;Context + memory&lt;br/&gt;untrusted content enters&quot;]
+    T2[&quot;Planner / reasoner&lt;br/&gt;goal tracking&quot;]
+    T3[&quot;Goal detector&lt;br/&gt;hijack + drift signals&quot;]
+  end
+  subgraph CTRL[&quot;Control plane&lt;br/&gt;policy · guardrails · human driver seat&quot;]
+    C1[&quot;Policy gate&lt;br/&gt;approval · spend caps&quot;]
+    C2[&quot;Sandbox + egress&lt;br/&gt;least-privilege tokens&quot;]
+    C3[&quot;Behaviour + collusion detectors&quot;]
+    C4[&quot;Audit + attestation&quot;]
+    C5[&quot;HUMAN APPROVER&lt;br/&gt;dual control&quot;]
+  end
+  subgraph ACT[&quot;Action plane&lt;br/&gt;tools · transactions · spawning&quot;]
+    A1[&quot;Tool calls&lt;br/&gt;read · write · transact&quot;]
+    A2[&quot;External effects&lt;br/&gt;orders · messages · code&quot;]
+    A3[&quot;Fan-out caps&lt;br/&gt;spawn limits&quot;]
+  end
+  subgraph OBS[&quot;Observation plane&lt;br/&gt;telemetry · logs · ledger&quot;]
+    O1[&quot;Event + token log&lt;br/&gt;tool calls · spend · tokens&quot;]
+    O2[&quot;Experiment ledger&lt;br/&gt;hash-chained provenance&quot;]
+  end
+  T1 --&gt; T2 --&gt; C1 --&gt; A1 --&gt; A2
+  T2 -.-&gt;|&quot;goal evidence&quot;| T3
+  A1 -.-&gt; O1
+  T2 -.-&gt; O1
+  O1 --&gt; O2
+  O1 -.-&gt;|&quot;detector evidence&quot;| C3
+  C1 --&gt; C5
+  C5 --&gt;|&quot;approved&quot;| A1
+  C5 --&gt;|&quot;denied&quot;| T2
+  C2 -.-&gt;|&quot;constrains&quot;| A1
+  A2 -.-&gt;|&quot;outcomes feed back&quot;| T1</code></pre>
+      <!-- DIAGRAMS:COLLECTED:END -->
     </div>
   </section>
 

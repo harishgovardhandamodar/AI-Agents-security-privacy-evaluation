@@ -33,6 +33,7 @@ const TAB_GROUPS = {
   ledger: [["ledger", "Experiment Ledger"], ["consumption", "Consumption"]],
   research: [["research", "Research"], ["design", "Design docs"]],
   docs: [["docs", "Documentation"]],
+  architecture: [["architecture", "Design & Architecture"]],
 };
 const PANE_GROUP = {};
 Object.entries(TAB_GROUPS).forEach(([g, panes]) => panes.forEach(([p]) => { PANE_GROUP[p] = g; }));
@@ -127,6 +128,7 @@ function showPane(pane) {
   }
   const lvl0 = document.documentElement.dataset.spectrumLevel;
   try { history.replaceState(null, "", "#" + target + (lvl0 && lvl0 !== "auto" ? "?level=" + lvl0 : "")); } catch (err) { /* hash is best-effort */ }
+  if (target === "architecture") activateMermaid("#tab-architecture").catch(() => {});
   if (target === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
   if (target === "ledger") { loadLedger(false); markJourney("verify"); }
   if (target === "research") loadResearchCoverage(false);

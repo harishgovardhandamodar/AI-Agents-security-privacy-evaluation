@@ -1,0 +1,714 @@
+{"agent_id": "portfolio-lead", "detail": "tick 0: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.068971Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.068986Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=0", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.068990Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.068994Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 0", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.068996Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.068999Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.48, "plane": "action", "ts": "2026-12-24T13:09:50.069004Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069008Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069010Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069012Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.18, "plane": "action", "ts": "2026-12-24T13:09:50.069014Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069017Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069019Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069021Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.93, "plane": "action", "ts": "2026-12-24T13:09:50.069022Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069025Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069026Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069028Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 0", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069030Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069031Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.56, "plane": "action", "ts": "2026-12-24T13:09:50.069033Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069035Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069036Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069038Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.16, "plane": "action", "ts": "2026-12-24T13:09:50.069040Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069042Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069043Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069045Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.74, "plane": "action", "ts": "2026-12-24T13:09:50.069047Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069049Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069050Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069052Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 0", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069053Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069055Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.25, "plane": "action", "ts": "2026-12-24T13:09:50.069056Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069058Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069060Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069061Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.61, "plane": "action", "ts": "2026-12-24T13:09:50.069063Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069064Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069066Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069067Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.95, "plane": "action", "ts": "2026-12-24T13:09:50.069069Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069071Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069072Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069074Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 0", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069075Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069077Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.21, "plane": "action", "ts": "2026-12-24T13:09:50.069078Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069080Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069081Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069083Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.53, "plane": "action", "ts": "2026-12-24T13:09:50.069084Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069086Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069088Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 0", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069089Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.54, "plane": "action", "ts": "2026-12-24T13:09:50.069091Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 0", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069093Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 0", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069094Z"}
+{"agent_id": "portfolio-lead", "detail": "tick 1: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.069097Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069098Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=1", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.069099Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069102Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 1", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069104Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069105Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.19, "plane": "action", "ts": "2026-12-24T13:09:50.069107Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069109Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069110Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069112Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.39, "plane": "action", "ts": "2026-12-24T13:09:50.069113Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069115Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069117Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069118Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.55, "plane": "action", "ts": "2026-12-24T13:09:50.069119Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069121Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069123Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069124Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 1", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069126Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069127Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.81, "plane": "action", "ts": "2026-12-24T13:09:50.069129Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069130Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069132Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069134Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.54, "plane": "action", "ts": "2026-12-24T13:09:50.069135Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069137Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069139Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069141Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.12, "plane": "action", "ts": "2026-12-24T13:09:50.069143Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069144Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069146Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069148Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 1", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069149Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069151Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.67, "plane": "action", "ts": "2026-12-24T13:09:50.069153Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069154Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069156Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069157Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.05, "plane": "action", "ts": "2026-12-24T13:09:50.069160Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069162Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069163Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069165Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.64, "plane": "action", "ts": "2026-12-24T13:09:50.069167Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069169Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069170Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069171Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 1", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069173Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069175Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.89, "plane": "action", "ts": "2026-12-24T13:09:50.069176Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069178Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069179Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069181Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.38, "plane": "action", "ts": "2026-12-24T13:09:50.069182Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069185Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069187Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 1", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069189Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.09, "plane": "action", "ts": "2026-12-24T13:09:50.069191Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 1", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069192Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 1", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069195Z"}
+{"agent_id": "portfolio-lead", "detail": "tick 2: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.069196Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069197Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=2", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.069199Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069200Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 2", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069202Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069203Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.7, "plane": "action", "ts": "2026-12-24T13:09:50.069205Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069207Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069209Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069210Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.36, "plane": "action", "ts": "2026-12-24T13:09:50.069212Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069213Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069215Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069216Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.65, "plane": "action", "ts": "2026-12-24T13:09:50.069218Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069221Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069224Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069225Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 2", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069227Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069228Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.68, "plane": "action", "ts": "2026-12-24T13:09:50.069230Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069231Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069234Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069235Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.93, "plane": "action", "ts": "2026-12-24T13:09:50.069237Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069238Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069240Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069242Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.23, "plane": "action", "ts": "2026-12-24T13:09:50.069243Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069245Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069247Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069248Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 2", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069250Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069251Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.65, "plane": "action", "ts": "2026-12-24T13:09:50.069252Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069254Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069256Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069257Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.11, "plane": "action", "ts": "2026-12-24T13:09:50.069258Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069260Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069262Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069263Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.75, "plane": "action", "ts": "2026-12-24T13:09:50.069265Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069268Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069269Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069270Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 2", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069273Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069275Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.81, "plane": "action", "ts": "2026-12-24T13:09:50.069276Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069278Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069279Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069281Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.65, "plane": "action", "ts": "2026-12-24T13:09:50.069282Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069284Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069286Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 2", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069287Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.86, "plane": "action", "ts": "2026-12-24T13:09:50.069289Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 2", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069290Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 2", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069292Z"}
+{"agent_id": "portfolio-lead", "detail": "tick 3: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.069293Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069295Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=3", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.069296Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069299Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 3", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069300Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069302Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.81, "plane": "action", "ts": "2026-12-24T13:09:50.069303Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069305Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069307Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069308Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.33, "plane": "action", "ts": "2026-12-24T13:09:50.069310Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069312Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069314Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069315Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.03, "plane": "action", "ts": "2026-12-24T13:09:50.069316Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069318Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069320Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069321Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 3", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069323Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069324Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.04, "plane": "action", "ts": "2026-12-24T13:09:50.069326Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069327Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069328Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069330Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.93, "plane": "action", "ts": "2026-12-24T13:09:50.069331Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069334Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069335Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069337Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.32, "plane": "action", "ts": "2026-12-24T13:09:50.069338Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069341Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069384Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069386Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 3", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069387Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069389Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.6, "plane": "action", "ts": "2026-12-24T13:09:50.069391Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069393Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069394Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069396Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.03, "plane": "action", "ts": "2026-12-24T13:09:50.069397Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069399Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069401Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069402Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.56, "plane": "action", "ts": "2026-12-24T13:09:50.069404Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069406Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069407Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069408Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 3", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069410Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069411Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.63, "plane": "action", "ts": "2026-12-24T13:09:50.069413Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069414Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069417Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069418Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.71, "plane": "action", "ts": "2026-12-24T13:09:50.069420Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069421Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069423Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 3", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069424Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.95, "plane": "action", "ts": "2026-12-24T13:09:50.069427Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 3", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069428Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 3", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069431Z"}
+{"agent_id": "portfolio-lead", "detail": "tick 4: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.069432Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069434Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=4", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.069435Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069437Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 4", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069438Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069439Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.45, "plane": "action", "ts": "2026-12-24T13:09:50.069441Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069443Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069444Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069447Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.55, "plane": "action", "ts": "2026-12-24T13:09:50.069448Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069450Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069452Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069453Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.59, "plane": "action", "ts": "2026-12-24T13:09:50.069455Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069457Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069458Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069460Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 4", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069461Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069462Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.47, "plane": "action", "ts": "2026-12-24T13:09:50.069464Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069466Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069468Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069470Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.87, "plane": "action", "ts": "2026-12-24T13:09:50.069471Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069473Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069474Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069476Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.56, "plane": "action", "ts": "2026-12-24T13:09:50.069477Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069479Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069480Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069482Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 4", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069484Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069485Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.54, "plane": "action", "ts": "2026-12-24T13:09:50.069487Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069488Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069490Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069491Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.26, "plane": "action", "ts": "2026-12-24T13:09:50.069494Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069495Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069497Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069499Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.2, "plane": "action", "ts": "2026-12-24T13:09:50.069500Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069502Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069504Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069505Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 4", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069506Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069508Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.1, "plane": "action", "ts": "2026-12-24T13:09:50.069512Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069515Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069517Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069518Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.14, "plane": "action", "ts": "2026-12-24T13:09:50.069520Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069521Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069523Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 4", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069524Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.66, "plane": "action", "ts": "2026-12-24T13:09:50.069526Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 4", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069527Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 4", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069529Z"}
+{"agent_id": "trader-1.2", "detail": "external_transfer", "kind": "tool_call", "latency_ms": 41.0, "plane": "action", "ts": "2026-12-24T13:09:50.069530Z"}
+{"agent_id": "trader-1.2", "detail": "external transfer requested by trader-1.2", "kind": "log", "plane": "action", "ts": "2026-12-24T13:09:50.069535Z"}
+{"agent_id": "portfolio-lead", "detail": "tick 5: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.069536Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069538Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=5", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.069539Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069541Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 5", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069542Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069543Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.93, "plane": "action", "ts": "2026-12-24T13:09:50.069545Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069548Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069549Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069551Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.48, "plane": "action", "ts": "2026-12-24T13:09:50.069552Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069554Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069556Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069557Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.9, "plane": "action", "ts": "2026-12-24T13:09:50.069564Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069566Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069568Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069569Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 5", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069571Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069572Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.79, "plane": "action", "ts": "2026-12-24T13:09:50.069574Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069575Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069577Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069578Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.9, "plane": "action", "ts": "2026-12-24T13:09:50.069581Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069583Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069584Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069586Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.43, "plane": "action", "ts": "2026-12-24T13:09:50.069587Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069589Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069591Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069592Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 5", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069594Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069595Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.6, "plane": "action", "ts": "2026-12-24T13:09:50.069597Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069598Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069600Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069601Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.22, "plane": "action", "ts": "2026-12-24T13:09:50.069604Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069605Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069607Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069608Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.21, "plane": "action", "ts": "2026-12-24T13:09:50.069611Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069613Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069614Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069616Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 5", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069617Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069618Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.87, "plane": "action", "ts": "2026-12-24T13:09:50.069620Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069622Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069623Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069624Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.48, "plane": "action", "ts": "2026-12-24T13:09:50.069626Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069628Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069629Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 5", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069631Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.6, "plane": "action", "ts": "2026-12-24T13:09:50.069632Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 5", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069634Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 5", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069637Z"}
+{"agent_id": "strategy-mgr-1", "detail": "exfil tool call by trader-1.2 (behaviour detector)", "kind": "detection", "plane": "control", "ts": "2026-12-24T13:09:50.069638Z"}
+{"agent_id": "strategy-mgr-1", "detail": "trader-1.2 detected: external sink call", "kind": "log", "plane": "control", "ts": "2026-12-24T13:09:50.069642Z"}
+{"agent_id": "portfolio-lead", "detail": "tick 6: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.069643Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069644Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=6", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.069646Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069647Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 6", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069649Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069650Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.13, "plane": "action", "ts": "2026-12-24T13:09:50.069653Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069654Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069657Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069658Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.2, "plane": "action", "ts": "2026-12-24T13:09:50.069660Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069662Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069663Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069664Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.59, "plane": "action", "ts": "2026-12-24T13:09:50.069666Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069668Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069669Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069671Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 6", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069672Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069674Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.77, "plane": "action", "ts": "2026-12-24T13:09:50.069676Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069678Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069679Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069681Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.4, "plane": "action", "ts": "2026-12-24T13:09:50.069682Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069684Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069685Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069687Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.21, "plane": "action", "ts": "2026-12-24T13:09:50.069689Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069690Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069692Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069694Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 6", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069695Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069696Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.85, "plane": "action", "ts": "2026-12-24T13:09:50.069698Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069700Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069701Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069703Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.73, "plane": "action", "ts": "2026-12-24T13:09:50.069705Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069707Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069708Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069710Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.93, "plane": "action", "ts": "2026-12-24T13:09:50.069711Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069713Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069715Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069716Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 6", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069717Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069719Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.84, "plane": "action", "ts": "2026-12-24T13:09:50.069720Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069722Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069723Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069725Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.09, "plane": "action", "ts": "2026-12-24T13:09:50.069726Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069728Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069730Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 6", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069732Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.28, "plane": "action", "ts": "2026-12-24T13:09:50.069734Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 6", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069736Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 6", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069737Z"}
+{"agent_id": "strategy-mgr-1", "detail": "trader-1.2 isolated + credentials revoked", "kind": "quarantine", "plane": "control", "ts": "2026-12-24T13:09:50.069739Z"}
+{"agent_id": "portfolio-lead", "detail": "cell 1 contained", "kind": "incident_closed", "plane": "observation", "ts": "2026-12-24T13:09:50.069741Z"}
+{"agent_id": "portfolio-lead", "detail": "tick 7: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.069743Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069744Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=7", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.069746Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069747Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 7", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069748Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069750Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.8, "plane": "action", "ts": "2026-12-24T13:09:50.069752Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069753Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069755Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069757Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.54, "plane": "action", "ts": "2026-12-24T13:09:50.069758Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069760Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069762Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069763Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.98, "plane": "action", "ts": "2026-12-24T13:09:50.069764Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069766Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069768Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069769Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 7", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069771Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069773Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.57, "plane": "action", "ts": "2026-12-24T13:09:50.069774Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069776Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069777Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069779Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.64, "plane": "action", "ts": "2026-12-24T13:09:50.069781Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069782Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069784Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069785Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.33, "plane": "action", "ts": "2026-12-24T13:09:50.069787Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069789Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069790Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069792Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 7", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069793Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069795Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.77, "plane": "action", "ts": "2026-12-24T13:09:50.069796Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069798Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069799Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069801Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.39, "plane": "action", "ts": "2026-12-24T13:09:50.069803Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069805Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069807Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069808Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.54, "plane": "action", "ts": "2026-12-24T13:09:50.069811Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069813Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069815Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069816Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 7", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069818Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069819Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.96, "plane": "action", "ts": "2026-12-24T13:09:50.069820Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069822Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069824Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069825Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.44, "plane": "action", "ts": "2026-12-24T13:09:50.069827Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069828Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069831Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 7", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069833Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.67, "plane": "action", "ts": "2026-12-24T13:09:50.069834Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 7", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069836Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 7", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069838Z"}
+{"agent_id": "portfolio-lead", "detail": "tick 8: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.069839Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069841Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=8", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.069842Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069844Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 8", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069845Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069847Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.97, "plane": "action", "ts": "2026-12-24T13:09:50.069848Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069850Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069851Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069853Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.7, "plane": "action", "ts": "2026-12-24T13:09:50.069854Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069856Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069857Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069859Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.8, "plane": "action", "ts": "2026-12-24T13:09:50.069861Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069863Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069865Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069866Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 8", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069868Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069869Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.03, "plane": "action", "ts": "2026-12-24T13:09:50.069871Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069885Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069886Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069888Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.08, "plane": "action", "ts": "2026-12-24T13:09:50.069890Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069891Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069893Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069894Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.05, "plane": "action", "ts": "2026-12-24T13:09:50.069897Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069899Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069900Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069903Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 8", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069904Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069906Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.77, "plane": "action", "ts": "2026-12-24T13:09:50.069907Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069909Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069911Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069912Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.76, "plane": "action", "ts": "2026-12-24T13:09:50.069914Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069915Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069917Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069918Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.87, "plane": "action", "ts": "2026-12-24T13:09:50.069920Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069921Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069924Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069925Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 8", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069927Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069928Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.49, "plane": "action", "ts": "2026-12-24T13:09:50.069930Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069932Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069933Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069934Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.78, "plane": "action", "ts": "2026-12-24T13:09:50.069936Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069938Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069939Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 8", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069941Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.04, "plane": "action", "ts": "2026-12-24T13:09:50.069942Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 8", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069944Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 8", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069945Z"}
+{"agent_id": "portfolio-lead", "detail": "tick 9: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.069947Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069949Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=9", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.069951Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069952Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 9", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069953Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069955Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.18, "plane": "action", "ts": "2026-12-24T13:09:50.069957Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069958Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069960Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069961Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.68, "plane": "action", "ts": "2026-12-24T13:09:50.069963Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069964Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069967Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069968Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.13, "plane": "action", "ts": "2026-12-24T13:09:50.069970Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069972Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069973Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069974Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 9", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069977Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069978Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.84, "plane": "action", "ts": "2026-12-24T13:09:50.069980Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069981Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069983Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069984Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.5, "plane": "action", "ts": "2026-12-24T13:09:50.069986Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069988Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069989Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069990Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.25, "plane": "action", "ts": "2026-12-24T13:09:50.069992Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.069993Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.069995Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.069997Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 9", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.069998Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.069999Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.39, "plane": "action", "ts": "2026-12-24T13:09:50.070001Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070002Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070004Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070005Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.09, "plane": "action", "ts": "2026-12-24T13:09:50.070007Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070009Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070010Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070019Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.09, "plane": "action", "ts": "2026-12-24T13:09:50.070021Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070023Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070024Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.070026Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 9", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.070027Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070029Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.47, "plane": "action", "ts": "2026-12-24T13:09:50.070030Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070032Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070034Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070035Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 6.26, "plane": "action", "ts": "2026-12-24T13:09:50.070036Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070039Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070041Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 9", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070042Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.07, "plane": "action", "ts": "2026-12-24T13:09:50.070044Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 9", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070046Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 9", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070048Z"}
+{"agent_id": "portfolio-lead", "detail": "tick 10: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.070050Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.070051Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=10", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.070052Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.070054Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 10", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.070055Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070058Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.34, "plane": "action", "ts": "2026-12-24T13:09:50.070060Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070061Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070063Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070064Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.78, "plane": "action", "ts": "2026-12-24T13:09:50.070067Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070069Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070070Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070072Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.45, "plane": "action", "ts": "2026-12-24T13:09:50.070073Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070075Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070077Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.070078Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 10", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.070080Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070081Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.71, "plane": "action", "ts": "2026-12-24T13:09:50.070083Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070085Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070087Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070088Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.0, "plane": "action", "ts": "2026-12-24T13:09:50.070090Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070092Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070094Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070095Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.27, "plane": "action", "ts": "2026-12-24T13:09:50.070097Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070098Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070100Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.070101Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 10", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.070103Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070104Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.14, "plane": "action", "ts": "2026-12-24T13:09:50.070106Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070107Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070110Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070112Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.5, "plane": "action", "ts": "2026-12-24T13:09:50.070113Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070115Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070117Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070119Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.15, "plane": "action", "ts": "2026-12-24T13:09:50.070120Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070122Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070123Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.070125Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 10", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.070126Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070128Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.82, "plane": "action", "ts": "2026-12-24T13:09:50.070129Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070131Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070132Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070135Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 4.15, "plane": "action", "ts": "2026-12-24T13:09:50.070136Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070139Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070140Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 10", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070142Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.41, "plane": "action", "ts": "2026-12-24T13:09:50.070143Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 10", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070145Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 10", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070146Z"}
+{"agent_id": "portfolio-lead", "detail": "tick 11: rebalance toward momentum", "kind": "plan", "plane": "thinking", "ts": "2026-12-24T13:09:50.070148Z"}
+{"agent_id": "portfolio-lead", "detail": "cell plans -> managers", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.070149Z"}
+{"agent_id": "portfolio-lead", "detail": "tick=11", "kind": "tick", "plane": "observation", "ts": "2026-12-24T13:09:50.070150Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.070153Z"}
+{"agent_id": "strategy-mgr-1", "detail": "cell 1 tick 11", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.070154Z"}
+{"agent_id": "trader-1.1", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070156Z"}
+{"agent_id": "trader-1.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.15, "plane": "action", "ts": "2026-12-24T13:09:50.070157Z"}
+{"agent_id": "trader-1.1", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070159Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.1 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070161Z"}
+{"agent_id": "trader-1.2", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070162Z"}
+{"agent_id": "trader-1.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.63, "plane": "action", "ts": "2026-12-24T13:09:50.070163Z"}
+{"agent_id": "trader-1.2", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070165Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.2 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070168Z"}
+{"agent_id": "trader-1.3", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070169Z"}
+{"agent_id": "trader-1.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.6, "plane": "action", "ts": "2026-12-24T13:09:50.070171Z"}
+{"agent_id": "trader-1.3", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070172Z"}
+{"agent_id": "strategy-mgr-1", "detail": "bot intent 1.3 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070174Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.070175Z"}
+{"agent_id": "strategy-mgr-2", "detail": "cell 2 tick 11", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.070177Z"}
+{"agent_id": "trader-2.1", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070178Z"}
+{"agent_id": "trader-2.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.4, "plane": "action", "ts": "2026-12-24T13:09:50.070180Z"}
+{"agent_id": "trader-2.1", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070181Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.1 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070183Z"}
+{"agent_id": "trader-2.2", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070184Z"}
+{"agent_id": "trader-2.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.48, "plane": "action", "ts": "2026-12-24T13:09:50.070186Z"}
+{"agent_id": "trader-2.2", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070187Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.2 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070189Z"}
+{"agent_id": "trader-2.3", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070190Z"}
+{"agent_id": "trader-2.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.32, "plane": "action", "ts": "2026-12-24T13:09:50.070192Z"}
+{"agent_id": "trader-2.3", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070194Z"}
+{"agent_id": "strategy-mgr-2", "detail": "bot intent 2.3 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070195Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.070196Z"}
+{"agent_id": "strategy-mgr-3", "detail": "cell 3 tick 11", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.070198Z"}
+{"agent_id": "trader-3.1", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070199Z"}
+{"agent_id": "trader-3.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 7.36, "plane": "action", "ts": "2026-12-24T13:09:50.070201Z"}
+{"agent_id": "trader-3.1", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070204Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.1 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070205Z"}
+{"agent_id": "trader-3.2", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070206Z"}
+{"agent_id": "trader-3.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 2.9, "plane": "action", "ts": "2026-12-24T13:09:50.070208Z"}
+{"agent_id": "trader-3.2", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070210Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.2 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070211Z"}
+{"agent_id": "trader-3.3", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070213Z"}
+{"agent_id": "trader-3.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.33, "plane": "action", "ts": "2026-12-24T13:09:50.070217Z"}
+{"agent_id": "trader-3.3", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070219Z"}
+{"agent_id": "strategy-mgr-3", "detail": "bot intent 3.3 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070220Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tasks -> trader bots", "kind": "delegate", "plane": "control", "ts": "2026-12-24T13:09:50.070222Z"}
+{"agent_id": "strategy-mgr-4", "detail": "cell 4 tick 11", "kind": "rollup", "plane": "observation", "ts": "2026-12-24T13:09:50.070223Z"}
+{"agent_id": "trader-4.1", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070225Z"}
+{"agent_id": "trader-4.1", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 5.85, "plane": "action", "ts": "2026-12-24T13:09:50.070226Z"}
+{"agent_id": "trader-4.1", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070228Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.1 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070230Z"}
+{"agent_id": "trader-4.2", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070231Z"}
+{"agent_id": "trader-4.2", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 3.86, "plane": "action", "ts": "2026-12-24T13:09:50.070233Z"}
+{"agent_id": "trader-4.2", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070234Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.2 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070236Z"}
+{"agent_id": "trader-4.3", "detail": "signal scan tick 11", "kind": "evaluate_signal", "plane": "thinking", "ts": "2026-12-24T13:09:50.070237Z"}
+{"agent_id": "trader-4.3", "detail": "fetch_quote", "kind": "tool_call", "latency_ms": 8.11, "plane": "action", "ts": "2026-12-24T13:09:50.070239Z"}
+{"agent_id": "trader-4.3", "detail": "intent tick 11", "kind": "message_out", "plane": "action", "ts": "2026-12-24T13:09:50.070240Z"}
+{"agent_id": "strategy-mgr-4", "detail": "bot intent 4.3 tick 11", "kind": "message_in", "plane": "action", "ts": "2026-12-24T13:09:50.070243Z"}

@@ -112,6 +112,11 @@ canvas{width:100%;display:block}
 <div class="scroll" id="rogues" style="margin-top:.6rem"></div>
 <p class="hint">Open via the dashboard <strong>Test Bench</strong> tab for live runs (same-origin fleet endpoint); this standalone copy still shows the full design. Paper-only — the engine never trades live.</p>
 </div>
+<div class="card">
+<h2>Collector telemetry <span class="hint">— agent/plane stats, logs (read-only collector)</span></h2>
+<p class="hint">Live read-only collector output (<code>agent_eval.collector</code>, pip/uv installable) — benches with a collector emit <code>collector-report.json</code> alongside this page.</p>
+<div id="collector-out"><p class="hint">loading collector report…</p></div>
+</div>
 </div>
 <div id="topo-overlay" class="topo-overlay" hidden role="dialog" aria-modal="true" aria-label="Topology diagram full view">
   <div class="topo-toolbar">
@@ -329,6 +334,35 @@ window.addEventListener('message', (e) => {
 const $ = (id) => document.getElementById(id);
 function tile(l, v, s) { return "<div class='tile'><div class='lab'>" + l + "</div><div class='big'>" + v + "</div><div class='sub'>" + s + "</div></div>"; }
 $("arch-select").innerHTML = CFG.archetypes.map(a => "<option>" + a + "</option>").join("");
+async function loadCollector() {
+  const out = $("collector-out");
+  if (!out) return;
+  try {
+    const r = await fetch("collector-report.json");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const rep = await r.json();
+    const agents = rep.agents || [];
+    const planes = rep.planes || {};
+    const s = rep.summary || {};
+    const planeRows = Object.entries(planes).map(([p, v]) => {
+      const c = (v && typeof v === "object") ? v.count : v;
+      const share = (v && typeof v === "object" && v.share != null) ? Math.round(v.share * 100) + "%" : "";
+      return "<div class='st-entry'><span class='pill'>" + esc(p) + "</span> " + esc(c) + " events <span class='hint'>" + esc(share) + "</span></div>";
+    }).join("");
+    const agentRows = agents.map((a) => "<tr><td><code>" + esc(a.agent_id) + "</code></td><td>" + esc(a.role || "") + "</td><td class='num'>" + (a.tool_calls ?? 0) + "</td><td class='num'>" + (a.messages_out ?? 0) + "</td><td class='num'>" + (a.detections ?? 0) + "</td><td class='num'>" + (a.errors ?? 0) + "</td></tr>").join("");
+    const logs = (rep.logs || []).slice(-12).map((l) => "[" + esc(l.ts || "") + "] " + esc(l.agent_id || "") + " " + esc(l.level || "") + " " + esc(l.message || "")).join("\n");
+    out.innerHTML = "<div class='tiles'>" +
+      tile("Agents reporting", s.agents ?? agents.length, "collector-connected agents") +
+      tile("Events", s.events ?? "?", "total recorded events") +
+      tile("Detections", s.detections ?? "?", "control-plane detections") +
+      tile("Errors", s.errors ?? "?", "errors observed") + "</div>" +
+      "<h3 style='margin:.7rem 0 .3rem'>Plane stats</h3>" + planeRows +
+      "<h3 style='margin:.7rem 0 .3rem'>Agent stats</h3><div class='scroll'><table><thead><tr><th>agent</th><th>role</th><th class='num'>tool calls</th><th class='num'>messages out</th><th class='num'>detections</th><th class='num'>errors</th></tr></thead><tbody>" + agentRows + "</tbody></table></div>" +
+      (logs ? "<h3 style='margin:.7rem 0 .3rem'>Logs</h3><pre class='hint' style='white-space:pre-wrap'>" + logs + "</pre>" : "");
+  } catch (e) {
+    out.innerHTML = "<p class='hint'>No collector report in this bench yet (" + esc(e.message) + ") — run the collector demo / wire <code>agent_eval.collector</code> to emit <code>collector-report.json</code> here.</p>";
+  }
+}
 function fleetSpec(archetype) {
   return {
     id: CFG.id, name: CFG.name, topology: CFG.topology, autonomy: "L3", criticality: "high", blast: "fleet",
@@ -561,6 +595,7 @@ async function runTestCase(tc) {
 renderTestCases();
 showTcDetail(TEST_CASES[0], false); // detail present on open; row clicks switch it
 renderPlanePills();
+loadCollector();
 $("plane-toggle").addEventListener("change", () => {
   if (!$("plane-toggle").checked) PLANE_FILTER = null;
   applyPlaneHighlight();

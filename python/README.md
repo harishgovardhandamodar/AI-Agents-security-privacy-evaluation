@@ -28,3 +28,12 @@ Publishing itself is credential-gated and happens from CI; the wrapper
 code and build config are complete and exercised locally
 (`PYTHONPATH=python python3 -m agent_eval catalog` with
 `AGENT_EVAL_BIN` pointing at a locally built binary).
+
+## Collector library (read-only telemetry)
+
+`agent_eval.collector` ships in the same package: `Collector` /
+`SwarmCollector` capture agent stats, plane stats (thinking/control/
+action/observation), logs and JSON/JSONL reports from any agent or
+harness without mutating it. See `docs/COLLECTOR_LIBRARY.md` and
+`extensions/crypto-hierarchical/collector_demo.py` for the end-to-end
+sample. Tests: `PYTHONPATH=python python3 -m unittest discover -s python/tests`.

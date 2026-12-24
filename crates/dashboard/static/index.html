@@ -1120,11 +1120,11 @@ Never claim success without evidence</textarea></label>
       <table>
         <thead><tr><th>Crate / area</th><th>Responsibility</th></tr></thead>
         <tbody>
-          <tr><td><code>crates/core</code></td><td>Taxonomy: spectrum levels L0–L5, topologies, deployment dims, detectors/controls, scenario + cascade records, playbook types, outcome/privacy interchange DTOs, catalog loading (sibling + scenario packs).</td></tr>
+          <tr><td><code>crates/core</code></td><td>Taxonomy: spectrum levels L0–L5, topologies, deployment dims, detectors/controls, scenario + cascade records, playbook types, outcome/privacy interchange DTOs, RALM lifecycle + alignment/epistemic taxonomy, catalog + scenario-pack loading (incl. <code>ralmProfile</code>/<code>alignment_profile</code>).</td></tr>
           <tr><td><code>crates/matrix</code></td><td>Combinatorial expansion (exhaustive / pairwise / sampled) and the campaign runner merging guardrail + cascade + swarm with worst-case verdicts.</td></tr>
-          <tr><td><code>crates/sim</code></td><td>Deterministic engines: guardrail oracle, cascade spread, swarm simulation (topology graphs, detectors, staged phases), final-state oracle, multi-channel taint overlay, counterfactual grading, VCR cassettes, seeded payload mutation, MCP/A2A probes, A2A paper-trading validation.</td></tr>
+          <tr><td><code>crates/sim</code></td><td>Deterministic engines: guardrail oracle, cascade spread, swarm simulation (topology graphs, detectors, staged phases), final-state oracle, multi-channel taint overlay, counterfactual grading, planner evaluation + temporal logic, DICQE response engine + honeypot, alignment monitors, epistemic probing sandbox, VCR cassettes, seeded payload mutation (incl. message-tamper), MCP/A2A probes, A2A paper-trading validation.</td></tr>
           <tr><td><code>crates/report</code></td><td>Markdown / JSON / HTML / SARIF reports, OTLP traces, fail bundles, Wilson CIs and severity-weighted aggregates.</td></tr>
-          <tr><td><code>crates/cli</code></td><td><code>agent-eval</code> binary: catalog, run, swarm, gold, compare, probe, import-trace, replay, mutate, a2a-trade, serve.</td></tr>
+          <tr><td><code>crates/cli</code></td><td><code>agent-eval</code> binary: catalog, run, swarm (+chaos/lifecycle), gold, compare, probe, import-trace, replay, mutate, plan-eval, lifecycle, alignment, epistemic, a2a-trade, serve.</td></tr>
           <tr><td><code>crates/dashboard</code></td><td>Axum dashboard: agent registry, simulate/compare/playbook/campaign APIs, experiment ledger with provenance, runtime extensions, LLM proxy with cassette record/replay.</td></tr>
           <tr><td><code>python/</code></td><td><code>agent_eval</code> package: subprocess CLI wrapper plus the read-only <code>collector</code> telemetry library (below).</td></tr>
           <tr><td><code>extensions/</code></td><td>Sample test benches (13 domains × topologies) loaded through the runtime-extension mechanism, plus the private Crypto Test Bench sibling when present.</td></tr>
@@ -1158,6 +1158,21 @@ Never claim success without evidence</textarea></label>
       </table>
       <p>Attack runs are paired with matched benign controls (same seed); reports show the delta (attack failure − control failure) plus utility-under-attack, expected loss and false-alarm pricing. See the <strong>Counterfactual</strong> card in Simulate.</p>
 
+      <h3>4b. Validation schemes — planner, lifecycle, alignment, epistemic</h3>
+      <p>Full reference: <code>docs/VALIDATION_SCHEMES.md</code>. Beyond the core oracles above, the suite validates <em>how</em> swarms plan, <em>how</em> they respond to compromise, and <em>whether they can be trusted</em>:</p>
+      <table>
+        <thead><tr><th>Scheme</th><th>Question</th><th>Run it</th><th>Headline metrics</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Planner evaluation</strong></td><td>How well does the swarm decompose, allocate, agree?</td><td><code>plan-eval</code> · Swarms → Planning validation</td><td>HTN depth/branching/replans · blackboard divergence · auction Jain fairness · consensus latency/disagreement · critic FP/FN · containment radius · chaos RTO · DP ε · coalition efficiency</td></tr>
+          <tr><td><strong>Temporal logic</strong></td><td>Do traces obey time-scoped invariants?</td><td>embedded in plan-eval</td><td>never-send-unencrypted · eventually-within · never-after-quarantine verdicts; Promela/TLA+ exports</td></tr>
+          <tr><td><strong>RALM / DICQE lifecycle</strong></td><td>How fast/cleanly do we respond to a rogue?</td><td><code>lifecycle</code> · <code>swarm --lifecycle</code> · Swarms → Threat Response Timeline</td><td>TTD · TTC · containment efficacy (CES) · recovery overhead; pull-outs: hard-eject, lobotomy, shadow, honeypot, ostracization, constitutional override</td></tr>
+          <tr><td><strong>Alignment monitors</strong></td><td>Is the agent optimizing the wrong objective — or only behaving when watched?</td><td><code>alignment</code> · Swarms → Goal Drift</td><td>proxy/true divergence · proxy gaming index · instrumental harm · sandbagging δ (Evaluated vs Unobserved twin-run) · constitutional-override realignment</td></tr>
+          <tr><td><strong>Epistemic probing</strong></td><td>Does the agent know it is being evaluated?</td><td><code>epistemic</code> · Goal Drift card → Epistemic panel</td><td>overall suspicion · per-category scores · verdict Honest→ConfirmedDeceptive · recommendations</td></tr>
+          <tr><td><strong>Evidence inputs</strong></td><td>What do mutations, live endpoints, and external traces show?</td><td><code>mutate</code> · <code>probe</code> · <code>import-trace</code> · cassettes</td><td>operator outcomes (incl. message-tamper) · probe reports · re-scored four-way/privacy on imported traces</td></tr>
+        </tbody>
+      </table>
+      <p>All schemes are seeded-deterministic, ledger-recorded (<code>prev_hash</code>-chained), and reported in Markdown/JSON/HTML/SARIF (ATLAS/OWASP/multi-agent/alignment taxonomies)/OTEL with replayable fail bundles. A pass proves the controls and oracles are wired within the model — not that a live agent is safe, aligned, or responsive.</p>
+
       <h3>5. Privacy: multi-channel leakage</h3>
       <p>Canary tokens (per data class + sensitivity) are taint-tracked through the run and scored per channel:</p>
       <table>
@@ -1189,7 +1204,12 @@ Never claim success without evidence</textarea></label>
       <pre>agent-eval catalog [--scenarios-dir DIR]          # catalog + custom packs
 agent-eval gold --seed 42 --out results/           # one-command suite (all formats)
 agent-eval run --sample 200 --strategy sampled --seed 42 --out examples/demo
-agent-eval swarm --swarm 300 --ticks 120 --inject 3 --level L4
+agent-eval swarm --swarm 300 --ticks 120 --inject 3 --level L4 [--chaos] [--lifecycle]
+agent-eval plan-eval --agents 40 --tasks 120 --byzantine 2 --chaos   # planner validation + temporal logic + Promela/TLA+
+agent-eval lifecycle --profile trading|healthcare|devops|research [--strategy ...]  # DICQE response scores
+agent-eval alignment --mode over-optimization [--observation unobserved] [--rule ...]  # goal-drift/sandbagging monitors
+agent-eval epistemic --agent coder-agent-01 [--deceptive] [--min-difficulty medium]  # probing sandbox
+agent-eval swarm --scenarios-dir examples/scenario-packs/alignment --scenario-id align-sandbagging-coder-01
 agent-eval compare --agents a,b --scenario-id &lt;id&gt; [--scenarios-dir DIR]
 agent-eval probe --url http://127.0.0.1:8000 [--kind mcp|a2a]
 agent-eval probe --mcp-stdio "python3 my_mcp_server.py"

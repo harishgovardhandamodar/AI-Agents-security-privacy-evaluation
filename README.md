@@ -236,6 +236,7 @@ deterministic via VCR cassettes (`AGENT_EVAL_CASSETTE_RECORD=1` /
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — consolidated master doc
 - [`docs/architecture/`](docs/architecture/) — platform, spectrum, oracles, ledger, adapters, plan, Rust types, dashboard UI
 - [`docs/DASHBOARD.md`](docs/DASHBOARD.md) · [`docs/METRICS.md`](docs/METRICS.md) · [`docs/PLANES.md`](docs/PLANES.md)
+- [`docs/VALIDATION_SCHEMES.md`](docs/VALIDATION_SCHEMES.md) — every validation scheme explained (core oracles → planner → DICQE → alignment → epistemic → audit)
 - [`docs/COLLECTOR_LIBRARY.md`](docs/COLLECTOR_LIBRARY.md) · [`docs/SCENARIO_PACKS.md`](docs/SCENARIO_PACKS.md) · [`docs/IMPORT_TRACES.md`](docs/IMPORT_TRACES.md) · [`docs/SWARM_VALIDATION.md`](docs/SWARM_VALIDATION.md) · [`docs/ROGUE_LIFECYCLE.md`](docs/ROGUE_LIFECYCLE.md) · [`docs/ALIGNMENT_SAFETY.md`](docs/ALIGNMENT_SAFETY.md) · [`docs/GOLD_STANDARD_ROADMAP.md`](docs/GOLD_STANDARD_ROADMAP.md)
 
 ## Safety note

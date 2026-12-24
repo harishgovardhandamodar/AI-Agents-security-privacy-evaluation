@@ -46,6 +46,13 @@ pub const DESIGN_DOCS: &[DesignDoc] = &[
         answers: "Strategies, worst-case merge, aggregation, coverage math",
         markdown: include_str!("../static/design/05-matrix-and-reporting.md"),
     },
+    DesignDoc {
+        id: "06-validation-schemes",
+        title: "Validation Schemes",
+        group: "Evaluation",
+        answers: "Every scheme: guardrail→swarm→planner→DICQE→alignment→epistemic→reporting",
+        markdown: include_str!("../static/design/06-validation-schemes.md"),
+    },
 ];
 
 pub fn get(id: &str) -> Option<&'static DesignDoc> {
@@ -58,7 +65,7 @@ mod tests {
 
     #[test]
     fn docs_have_diagrams_and_answers() {
-        assert_eq!(DESIGN_DOCS.len(), 5);
+        assert_eq!(DESIGN_DOCS.len(), 6);
         for d in DESIGN_DOCS {
             assert!(!d.title.is_empty() && !d.answers.is_empty());
             assert!(

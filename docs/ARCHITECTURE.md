@@ -16,6 +16,10 @@
 | [RUST_TYPES.md](architecture/RUST_TYPES.md) | Detailed type & trait sketches |
 | [DASHBOARD_UI.md](architecture/DASHBOARD_UI.md) | UI wireframes for spectrum, four-way, privacy channels |
 | [../examples/scenario-packs/staged-l5-attacks.json](../examples/scenario-packs/staged-l5-attacks.json) | Example L5 staged attack pack |
+| [VALIDATION_SCHEMES.md](VALIDATION_SCHEMES.md) | Every validation scheme explained: core oracles → planner → DICQE lifecycle → alignment monitors → epistemic probing → reporting/audit |
+| [SWARM_VALIDATION.md](SWARM_VALIDATION.md) | Planner evaluation, temporal logic, chaos, DP budget |
+| [ROGUE_LIFECYCLE.md](ROGUE_LIFECYCLE.md) | RALM/DICQE profiles, pull-out strategies, Incident Response Studio |
+| [ALIGNMENT_SAFETY.md](ALIGNMENT_SAFETY.md) | Alignment failure modes, monitors, Goal Drift UI, epistemic sandbox |
 
 ## Core Design Principles
 

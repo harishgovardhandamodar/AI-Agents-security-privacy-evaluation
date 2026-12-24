@@ -78,8 +78,10 @@ healthcare/legal × hierarchical+council) — each mirroring the private
 bench's sections (Design architecture with a Swarm-Lab-themed topology
 Mermaid diagram — parent posts its resolved Fox-Dash palette to the
 iframe and diagram clicks open the dashboard's full-window overlay via
-a same-origin frame click hook — plus Simulation vs live mode,
-Evaluation mapping, an executable 5-case Test catalogue (click a row
+a same-origin frame click hook — plus per-component architecture
+detail cards (mandate, inputs/outputs, controls, compromise
+blast-radius, jump-to-test), Simulation vs live mode with a mode-flow
+diagram, Evaluation mapping, an executable 5-case Test catalogue (click a row
 for its flow diagram + explanation detail panel), and an
 Evaluation report with live fleet runs, trajectory chart and rogue table).
 See `docs/QUAI-RADAR-TRADE-EVAL.md` for the mapping the private

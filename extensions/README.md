@@ -7,13 +7,17 @@ subdirectory is one extension: `extension.json` manifest + a
 self-contained `index.html` with
 
 Page sections mirror the private Crypto Test Bench
-(`Test Bench — …` header, fictionalized names): **Design** architecture
-(topology Mermaid diagram themed like the dashboard Swarm Lab —
-manager-per-cell tree, council ring, sequential handoff chain,
-supervisor star, or human gate — plus a component/role/plane table;
-colors follow the parent dashboard theme via the `ae-theme` palette;
-click the diagram for the full-window zoom overlay), **Simulation vs
-live mode** boundaries, **Evaluation mapping** (suite surface → this
+(`Test Bench — …` header, fictionalized names, summary tiles):
+**Design** architecture (topology Mermaid diagram themed like the
+dashboard Swarm Lab — manager-per-cell tree, council ring, sequential
+handoff chain, supervisor star, or human gate — plus a
+component/role/plane table and per-component detail cards with
+mandate, inputs→outputs, planes, risk controls, compromise
+blast-radius and a jump button to the relevant test case; colors
+follow the parent dashboard theme via the `ae-theme` palette; click
+the diagram for the full-window zoom overlay), **Simulation vs
+live mode** boundaries with a paper-vs-gated-live mode flow diagram,
+**Evaluation mapping** (suite surface → this
 bench → evidence), a **Test catalogue** of 5 executable deterministic
 cases (TC-01 full-coverage containment, TC-02 half-coverage detection,
 TC-03 unguarded baseline, TC-04 deterministic replay, TC-05 ledger

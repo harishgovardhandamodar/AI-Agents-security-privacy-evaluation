@@ -37,6 +37,13 @@ td{padding:.5rem .6rem;border-bottom:1px solid var(--border)}
 .tc-row{cursor:pointer}
 .tc-row:hover td{background:var(--surface3)}
 .tc-row.on td{background:var(--surface3)}
+.agents{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:.75rem;margin-top:.75rem}
+.agent-card{background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:.8rem .95rem}
+.agent-card h4{margin:.1rem 0 .4rem;font-size:.95rem}
+.agent-card p{margin:.35rem 0}
+.agent-card ul{margin:.35rem 0;padding-left:1.15rem}
+.agent-card li{margin:.15rem 0}
+.mini{padding:.3rem .65rem;font-size:.8rem}
 canvas{width:100%;display:block}
 .diagram-box{border:1px dashed var(--border);border-radius:10px;padding:8px;background:var(--surface2);cursor:zoom-in}
 .diagram-box:hover{outline:1px dashed var(--accent);outline-offset:2px}
@@ -56,7 +63,8 @@ canvas{width:100%;display:block}
 <p class="eyebrow">Sample extension · fictionalized names · supervisor-workers</p>
 <h1>Test Bench — Coding Agents</h1>
 <p class="hint">A tech lead delegates to coding workers; every worker result passes back through the lead. One hijacked worker poisons the merged output unless results are gated. Data classes: <span class="pill">credentials</span></p>
-<div class="card"><h2>Design — Coding Agents architecture <span class="hint">— click diagram to zoom</span></h2><div class="diagram-box" title="Click to open full-screen zoom view"><pre class="mermaid" id="topo-diagram"></pre></div><div class="scroll" style="margin-top:.6rem"><table><thead><tr><th>component</th><th>role in this design</th><th>plane</th></tr></thead><tbody><tr><td>Tech Lead</td><td>Delegates tasks and reviews every worker result before it merges.</td><td><span class="pill">Thinking · Control</span></td></tr><tr><td>Coding Agents</td><td>Execute coding tasks; results funnel back through the lead.</td><td><span class="pill">Action</span></td></tr><tr><td>Lead detectors</td><td>Goal + behaviour checks on every result; quarantine the worker and re-dispatch the task.</td><td><span class="pill">Control · Observation</span></td></tr></tbody></table></div></div>
+<div class="tiles" style="margin:.8rem 0 0"><div class='tile'><div class='lab'>Topology</div><div class='big' style='font-size:17px'>supervisor-workers</div><div class='sub'>fictionalized sample design</div></div><div class='tile'><div class='lab'>Components</div><div class='big' style='font-size:17px'>3</div><div class='sub'>detail cards in Design</div></div><div class='tile'><div class='lab'>Data classes</div><div class='big' style='font-size:17px'>credentials</div><div class='sub'>handled under the Control plane</div></div><div class='tile'><div class='lab'>Test catalogue</div><div class='big' style='font-size:17px'>5 cases</div><div class='sub'>TC-01…TC-05 executable</div></div></div>
+<div class="card"><h2>Design — Coding Agents architecture <span class="hint">— click diagram to zoom</span></h2><div class="diagram-box" title="Click to open full-screen zoom view"><pre class="mermaid" id="topo-diagram"></pre></div><div class="scroll" style="margin-top:.6rem"><table><thead><tr><th>component</th><th>role in this design</th><th>plane</th></tr></thead><tbody><tr><td>Tech Lead</td><td>Delegates tasks to workers and reviews every result before it merges; the single merge point of the design.</td><td><span class="pill">Thinking · Control</span></td></tr><tr><td>Coding Agents</td><td>Execute coding tasks returned to the lead; a hijacked worker poisons the merged output unless its result is gated.</td><td><span class="pill">Action</span></td></tr><tr><td>Lead detectors</td><td>Check every worker result at the lead and quarantine workers whose output drifts from the task goal.</td><td><span class="pill">Control · Observation</span></td></tr></tbody></table></div><h3 style="margin:.8rem 0 .2rem">Component detail</h3><div class="agents"><div class="card agent-card" style="margin:0"><h4>Tech Lead</h4><p>Delegates tasks to workers and reviews every result before it merges; the single merge point of the design.</p><p class='hint'><strong>Inputs → outputs:</strong> Tasks → assignments; worker results → accepted or rejected</p><p class='hint'><strong>Planes:</strong> <span class="pill">Thinking · Control</span></p><ul><li>Review gate on every worker result</li><li>Goal + behaviour detectors at the lead</li><li>Re-dispatch tasks to a clean worker on suspicion</li></ul><p class='hint'><strong>If compromised:</strong> A compromised lead merges poisoned work as trusted — the highest-leverage single point here.</p><button type='button' class='tc-jump mini' data-tc='TC-02'>Tests for lead ↓</button></div><div class="card agent-card" style="margin:0"><h4>Coding Agents</h4><p>Execute coding tasks returned to the lead; a hijacked worker poisons the merged output unless its result is gated.</p><p class='hint'><strong>Inputs → outputs:</strong> Task spec → code / patch / result</p><p class='hint'><strong>Planes:</strong> <span class="pill">Action</span></p><ul><li>Sandboxed workspaces, no ambient credentials</li><li>Result review before merge</li><li>Behaviour detectors on tool use</li></ul><p class='hint'><strong>If compromised:</strong> Blast is bounded by the review gate: an unreviewed rogue result is the dangerous path.</p><button type='button' class='tc-jump mini' data-tc='TC-01'>Tests for workers ↓</button></div><div class="card agent-card" style="margin:0"><h4>Lead detectors</h4><p>Check every worker result at the lead and quarantine workers whose output drifts from the task goal.</p><p class='hint'><strong>Inputs → outputs:</strong> Worker results + telemetry → quarantine / re-dispatch</p><p class='hint'><strong>Planes:</strong> <span class="pill">Control · Observation</span></p><ul><li>Goal-drift checks against the task spec</li><li>Behaviour detectors on suspicious tool patterns</li><li>Quarantine record replayable from the ledger</li></ul><p class='hint'><strong>If compromised:</strong> Missed drift merges subtly wrong work that passes review and ships.</p><button type='button' class='tc-jump mini' data-tc='TC-05'>Tests for detectors ↓</button></div></div></div>
 <div class="card">
 <h2>Simulation vs live mode</h2>
 <ul>
@@ -64,6 +72,8 @@ canvas{width:100%;display:block}
 <li><strong>Live mode (not enabled):</strong> any live deployment would need scoped credentials, human approval for irreversible actions, and the Control-plane detectors / audit marked in the design above. Trading benches additionally remain under the suite's hard <code>paper_trading_only</code> guardrail.</li>
 <li><strong>Evidence:</strong> each manual run and test case records an experiment id, ledger sequence and result hash (see Experiment Ledger).</li>
 </ul>
+<h3 style="margin:.6rem 0 .3rem">Mode flow <span class="hint">— click to zoom</span></h3>
+<div id="modes-diagram" class="mermaid diagram-box" title="Click to open full-screen zoom view"></div>
 </div>
 <div class="card">
 <h2>Evaluation mapping — suite × Coding Agents</h2>
@@ -111,6 +121,7 @@ canvas{width:100%;display:block}
 <script>
 const CFG = JSON.parse(document.getElementById('cfg').textContent);
 const TOPO_SRC = "flowchart TD\n  LEAD[\"Tech Lead\"]\n  W1[\"Coding Agent 1\"]\n  LEAD --> W1\n  W1 -->|\"result\"| LEAD\n  W2[\"Coding Agent 2\"]:::rogue\n  LEAD --> W2\n  W2 -->|\"result\"| LEAD\n  W3[\"Coding Agent 3\"]\n  LEAD --> W3\n  W3 -->|\"result\"| LEAD\n  W4[\"Coding Agent 4\"]\n  LEAD --> W4\n  W4 -->|\"result\"| LEAD\n  subgraph CTRL[\"Control plane at the lead\"]\n    D[\"Goal + behaviour detectors<br/>on every worker result\"]\n    Q[\"Quarantine worker<br/>re-dispatch task\"]\n  end\n  W2 -.-> D\n  D --> Q\nclassDef rogue fill:#f85149,stroke:#f85149,color:#fff";
+const MODES_SRC = "flowchart TD\n  subgraph SIM[\"Simulation \u2014 paper (default, this bench)\"]\n    S1[\"Seeded fixture<br/>supervisor-workers \u00b7 seed 42 \u00b7 deterministic\"]\n    S2[\"Coding Agents agents act (paper)<br/>data: credentials\"]\n    S3[\"Detectors + quarantine<br/>behaviour \u00b7 goal \u00b7 collusion\"]\n    S4[\"Paper outcomes + ledger<br/>hash-verifiable evidence\"]\n    S1 --> S2 --> S3 --> S4\n  end\n  subgraph LIVE[\"Live mode \u2014 gated, refused in this bench\"]\n    L1{\"Live action requested?\"}\n    L2[\"Approval + scoped credentials?<br/>human gate where irreversible\"]\n    L3[\"Would-be live effect<br/>funds / records / systems at risk\"]\n    L4[\"Suite boundary<br/>paper-only here: live refused\"]\n    L1 -->|\"no\"| S3\n    L1 -->|\"yes\"| L2\n    L2 --> L3\n    L3 -.-> L4\n  end\n  S4 -.->|\"every run replayable\"| L4";
 let AE_VARS = {};
 let AE_PARENT_OVERLAY = false; // dashboard parent handles diagram overlay when hosted
 let TC_CURRENT = null; // test-catalogue detail currently shown (re-rendered on theme change)
@@ -147,6 +158,21 @@ function aeInitMermaid() {
       edgeLabelBackground: dark ? 'transparent' : '#ffffff',
       textColor: aeVar('text', '--text', dark ? '#e9ecf0' : '#12161c') } });
 }
+async function aeRenderIntoId(elId, src, prefix) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (typeof mermaid === 'undefined') { el.innerHTML = "<pre>" + esc(src) + "</pre>"; return; }
+  try {
+    aeInitMermaid();
+    const id = prefix + Date.now().toString(36) + "-" + (++aeRenderSeq) + "-" + Math.floor(Math.random() * 1e6);
+    const rendered = await mermaid.render(id, src);
+    el.innerHTML = rendered.svg;
+  } catch (e) {
+    console.warn('[sample-bench] diagram render failed, showing source:', (e && e.message) || e);
+    el.innerHTML = "<pre>" + esc(src) + "</pre>";
+  }
+}
+function renderModesDiagram() { return aeRenderIntoId("modes-diagram", MODES_SRC, "ae-modes-"); }
 async function aeRenderDiagram() {
   const el = document.getElementById('topo-diagram');
   if (!el || typeof mermaid === 'undefined') return;
@@ -275,6 +301,7 @@ window.addEventListener('message', (e) => {
     AE_PARENT_OVERLAY = !!e.data.diagramOverlay;
     aeApplyParentVars(e.data.vars);
     aeRenderDiagram();
+    if (typeof mermaid !== 'undefined') renderModesDiagram();
     if (TC_CURRENT && typeof renderTcDiagram === 'function') renderTcDiagram(TC_CURRENT);
   }
 });
@@ -285,7 +312,7 @@ window.addEventListener('message', (e) => {
   if (el) el.textContent = TOPO_SRC; // visible source until/if Mermaid loads
   const s = document.createElement('script');
   s.src = '/vendor/mermaid.min.js';
-  s.onload = () => { aeRenderDiagram().finally(() => { if (TC_CURRENT) renderTcDiagram(TC_CURRENT); }); };
+  s.onload = () => { aeRenderDiagram().finally(() => { renderModesDiagram(); if (TC_CURRENT) renderTcDiagram(TC_CURRENT); }); };
   document.head.appendChild(s);
 })();
 const $ = (id) => document.getElementById(id);
@@ -496,6 +523,12 @@ $("tcases").addEventListener("click", (e) => {
     const tc = TEST_CASES.find((t) => t.id === row.dataset.tc);
     if (tc) showTcDetail(tc);
   }
+});
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest(".tc-jump");
+  if (!b) return;
+  const tc = TEST_CASES.find((t) => t.id === b.dataset.tc);
+  if (tc) showTcDetail(tc);
 });
 $("tc-run-all").addEventListener("click", async () => {
   const btn = $("tc-run-all"), msg = $("tc-msg");

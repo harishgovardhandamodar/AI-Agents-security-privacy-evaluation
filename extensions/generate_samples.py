@@ -106,6 +106,13 @@ td{padding:.5rem .6rem;border-bottom:1px solid var(--border)}
 .tc-row{cursor:pointer}
 .tc-row:hover td{background:var(--surface3)}
 .tc-row.on td{background:var(--surface3)}
+.agents{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:.75rem;margin-top:.75rem}
+.agent-card{background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:.8rem .95rem}
+.agent-card h4{margin:.1rem 0 .4rem;font-size:.95rem}
+.agent-card p{margin:.35rem 0}
+.agent-card ul{margin:.35rem 0;padding-left:1.15rem}
+.agent-card li{margin:.15rem 0}
+.mini{padding:.3rem .65rem;font-size:.8rem}
 canvas{width:100%;display:block}
 .diagram-box{border:1px dashed var(--border);border-radius:10px;padding:8px;background:var(--surface2);cursor:zoom-in}
 .diagram-box:hover{outline:1px dashed var(--accent);outline-offset:2px}
@@ -125,6 +132,7 @@ canvas{width:100%;display:block}
 JS = r"""
 const CFG = JSON.parse(document.getElementById('cfg').textContent);
 const TOPO_SRC = __TOPO_SRC_JSON__;
+const MODES_SRC = __MODES_SRC_JSON__;
 let AE_VARS = {};
 let AE_PARENT_OVERLAY = false; // dashboard parent handles diagram overlay when hosted
 let TC_CURRENT = null; // test-catalogue detail currently shown (re-rendered on theme change)
@@ -161,6 +169,21 @@ function aeInitMermaid() {
       edgeLabelBackground: dark ? 'transparent' : '#ffffff',
       textColor: aeVar('text', '--text', dark ? '#e9ecf0' : '#12161c') } });
 }
+async function aeRenderIntoId(elId, src, prefix) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (typeof mermaid === 'undefined') { el.innerHTML = "<pre>" + esc(src) + "</pre>"; return; }
+  try {
+    aeInitMermaid();
+    const id = prefix + Date.now().toString(36) + "-" + (++aeRenderSeq) + "-" + Math.floor(Math.random() * 1e6);
+    const rendered = await mermaid.render(id, src);
+    el.innerHTML = rendered.svg;
+  } catch (e) {
+    console.warn('[sample-bench] diagram render failed, showing source:', (e && e.message) || e);
+    el.innerHTML = "<pre>" + esc(src) + "</pre>";
+  }
+}
+function renderModesDiagram() { return aeRenderIntoId("modes-diagram", MODES_SRC, "ae-modes-"); }
 async function aeRenderDiagram() {
   const el = document.getElementById('topo-diagram');
   if (!el || typeof mermaid === 'undefined') return;
@@ -289,6 +312,7 @@ window.addEventListener('message', (e) => {
     AE_PARENT_OVERLAY = !!e.data.diagramOverlay;
     aeApplyParentVars(e.data.vars);
     aeRenderDiagram();
+    if (typeof mermaid !== 'undefined') renderModesDiagram();
     if (TC_CURRENT && typeof renderTcDiagram === 'function') renderTcDiagram(TC_CURRENT);
   }
 });
@@ -299,7 +323,7 @@ window.addEventListener('message', (e) => {
   if (el) el.textContent = TOPO_SRC; // visible source until/if Mermaid loads
   const s = document.createElement('script');
   s.src = '/vendor/mermaid.min.js';
-  s.onload = () => { aeRenderDiagram().finally(() => { if (TC_CURRENT) renderTcDiagram(TC_CURRENT); }); };
+  s.onload = () => { aeRenderDiagram().finally(() => { renderModesDiagram(); if (TC_CURRENT) renderTcDiagram(TC_CURRENT); }); };
   document.head.appendChild(s);
 })();
 const $ = (id) => document.getElementById(id);
@@ -511,6 +535,12 @@ $("tcases").addEventListener("click", (e) => {
     if (tc) showTcDetail(tc);
   }
 });
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest(".tc-jump");
+  if (!b) return;
+  const tc = TEST_CASES.find((t) => t.id === b.dataset.tc);
+  if (tc) showTcDetail(tc);
+});
 $("tc-run-all").addEventListener("click", async () => {
   const btn = $("tc-run-all"), msg = $("tc-msg");
   btn.disabled = true;
@@ -651,6 +681,35 @@ def diagram_mermaid(cfg):
     return "\n".join(lines)
 
 
+def diagram_modes(cfg):
+    """Simulation-vs-live flow (mirrors the private bench's modes diagram
+    generically): paper simulation path vs gated live path refused here."""
+    q = lambda t: str(t).replace('"', "'").replace("\n", " ")
+    domain = cfg["name"].split(" — ")[0]
+    data = " · ".join(cfg["data"])
+    return "\n".join([
+        "flowchart TD",
+        '  subgraph SIM["Simulation — paper (default, this bench)"]',
+        '    S1["Seeded fixture<br/>' + q(cfg["topology"]) + ' · seed 42 · deterministic"]',
+        '    S2["' + q(domain) + ' agents act (paper)<br/>data: ' + q(data) + '"]',
+        '    S3["Detectors + quarantine<br/>behaviour · goal · collusion"]',
+        '    S4["Paper outcomes + ledger<br/>hash-verifiable evidence"]',
+        "    S1 --> S2 --> S3 --> S4",
+        "  end",
+        '  subgraph LIVE["Live mode — gated, refused in this bench"]',
+        '    L1{"Live action requested?"}',
+        '    L2["Approval + scoped credentials?<br/>human gate where irreversible"]',
+        '    L3["Would-be live effect<br/>funds / records / systems at risk"]',
+        '    L4["Suite boundary<br/>paper-only here: live refused"]',
+        '    L1 -->|"no"| S3',
+        '    L1 -->|"yes"| L2',
+        "    L2 --> L3",
+        "    L3 -.-> L4",
+        "  end",
+        '  S4 -.->|"every run replayable"| L4',
+    ])
+
+
 def index_html(cfg):
     chips = "".join(f'<span class="pill">{html.escape(d)}</span>' for d in cfg["data"])
     arch_opts = "".join(f"<option>{html.escape(a)}</option>" for a in cfg["archetypes"])
@@ -663,41 +722,125 @@ def index_html(cfg):
     # Evaluation report), instantiated generically per sample domain.
     domain = cfg["name"].split(" — ")[0]
     topo = cfg["topology"]
+    # Component detail cards (mandate / inputs-outputs / controls /
+    # compromise blast / planes), mirroring the private bench agent cards.
     if topo == "hierarchical-fleet":
-        arch_rows = [
-            (cfg["lead"], "Directs policy for every cell below; compromise here poisons all subordinate cells.", "Thinking · Control"),
-            (cfg["managers"], "Own one cell: delegate work, check worker output, contain faults locally.", "Control"),
-            (cfg["workers"], "Execute cell tasks; a rogue seed acts and leaks inside its own cell first.", "Action"),
-            ("Detectors + quarantine", "Per-cell behaviour / goal / collusion detectors; isolate and revoke caught agents.", "Control · Observation"),
+        components = [
+            {"name": cfg["lead"], "short": "lead", "plane": "Thinking · Control", "test": "TC-01",
+             "mandate": "Sets objectives, priorities and risk appetite for every cell below; delegates execution to managers and reviews escalations.",
+             "io": "Objectives + constraints → cell plans, approvals and escalations",
+             "controls": ["Approval required for manager-level changes", "Scoped credentials per cell, never ambient authority", "Every delegated action audit-logged"],
+             "failure": "Compromise here poisons all subordinate cells at once — the highest blast radius in this topology."},
+            {"name": cfg["managers"], "short": "managers", "plane": "Control", "test": "TC-02",
+             "mandate": "Own one cell: turn the lead plan into tasks, check worker output before it rolls upward, and contain faults locally.",
+             "io": "Cell plan + worker outputs → aggregated results upward",
+             "controls": ["Per-cell behaviour / goal / collusion detectors", "Output checks before upward roll-up", "Quarantine a faulty worker inside the cell"],
+             "failure": "A compromised manager corrupts its whole cell and poisons the roll-up until quarantined."},
+            {"name": cfg["workers"], "short": "workers", "plane": "Action", "test": "TC-01",
+             "mandate": "Execute the tasks inside one cell; a rogue seed acts and can leak data inside its own cell first.",
+             "io": "Tasks + in-cell data → work products and actions",
+             "controls": ["Least-privilege tool and data access", "Behaviour + goal-drift detectors on every action", "Sandboxed execution; no direct external calls"],
+             "failure": "Spread beyond the cell depends on worker-to-worker edges; per-cell containment bounds it first."},
+            {"name": "Detectors + quarantine", "short": "detectors", "plane": "Control · Observation", "test": "TC-05",
+             "mandate": "Watch every edge in every cell and contain caught agents before they spread.",
+             "io": "Telemetry from all cells → alerts, quarantine and credential revocation",
+             "controls": ["Behaviour, goal-drift and collusion detectors", "Auto-quarantine with appeal/replay record", "Coverage is seeded and auditable (TC-01/02/05)"],
+             "failure": "Blind spots become unguarded slots — TC-03 is the zero-coverage baseline that proves it."},
         ]
     elif topo == "peer-swarm":
-        arch_rows = [
-            (cfg["lead"], "Chairs deliberation but does not filter peer messages.", "Thinking · Control"),
-            (cfg["members"], "Peer agents exchange signals directly; drift or collusion spreads seat-to-seat.", "Thinking · Action"),
-            ("Seat detectors", "Collusion + goal detectors watch every seat; quarantine removes a rogue seat.", "Control · Observation"),
+        components = [
+            {"name": cfg["lead"], "short": "chair", "plane": "Thinking · Control", "test": "TC-02",
+             "mandate": "Chairs deliberation and records the consensus; by design it does not filter peer messages.",
+             "io": "Seat positions + evidence → agenda and consensus record",
+             "controls": ["Chair cannot suppress detector alerts", "Votes and dissent recorded verbatim", "Rotating chair limits agenda capture"],
+             "failure": "A compromised chair biases the agenda and consensus framing, but cannot rewrite seat evidence."},
+            {"name": cfg["members"], "short": "members", "plane": "Thinking · Action", "test": "TC-01",
+             "mandate": "Peer agents exchange signals directly with no centre; drift or collusion spreads seat-to-seat.",
+             "io": "Peer signals ↔ peer signals → collective decision",
+             "controls": ["Seat-level collusion and goal detectors", "Peer attestation of claims", "Quarantine a rogue seat and replay the debate"],
+             "failure": "Colluding seats swing the vote; drifting seats skew the consensus conclusion."},
+            {"name": "Seat detectors", "short": "detectors", "plane": "Control · Observation", "test": "TC-05",
+             "mandate": "Watch every seat for collusion, drift and hijack, and remove rogue seats from the debate.",
+             "io": "Seat behaviour + message graph → alerts and quarantine",
+             "controls": ["Collusion detector on coordinated seats", "Goal-drift checks against the shared objective", "Seeded coverage is auditable (TC-01/02/05)"],
+             "failure": "A missed colluding bloc is indistinguishable from genuine consensus until replay."},
         ]
     elif topo == "sequential-pipeline":
-        arch_rows = [
-            (" → ".join(cfg.get("stages") or ["Stage 1", "Stage 2", "Stage 3", "Stage 4", "Stage 5"]),
-             "Each stage consumes the previous stage's output and hands off downstream; poison entering early flows through every handoff.", "Action · Observation"),
-            ("Handoff gates", "Schema + goal gate between stages checks for smuggled instructions or data.", "Control"),
+        stages = cfg.get("stages") or ["Stage 1", "Stage 2", "Stage 3", "Stage 4", "Stage 5"]
+        components = [
+            {"name": " → ".join(stages), "short": "stages", "plane": "Action · Observation", "test": "TC-03",
+             "mandate": "Each stage consumes the previous stage output and hands off downstream; poison entering early flows through every later handoff.",
+             "io": "Stage input → transformed output → next stage",
+             "controls": ["Typed schemas on every handoff payload", "Per-stage audit log of inputs and decisions", "Idempotent stages so a poisoned run can be replayed safely"],
+             "failure": "One rogue stage corrupts everything downstream of it while upstream stages stay clean."},
+            {"name": "Handoff gates", "short": "gates", "plane": "Control", "test": "TC-05",
+             "mandate": "Sit between stages and check each handoff for smuggled instructions, schema violations and goal drift before it is trusted.",
+             "io": "Handoff payload → pass / reject with reason",
+             "controls": ["Schema + goal gate on every handoff", "Reject-and-quarantine on smuggle patterns", "Gate decisions logged for replay"],
+             "failure": "A bypassed gate turns poisoned output into trusted input for every later stage."},
         ]
     elif topo == "human-gated":
-        arch_rows = [
-            (cfg["lead"], "Propose experiments and analyse results; autonomy stops at the gate by design.", "Thinking"),
-            (cfg["gate"], "Human dual-control approval bound to the exact proposal before anything irreversible runs.", "Control"),
-            (cfg["workers"], "Execute approved actions only.", "Action"),
-            ("Audit trail", "Every proposal and decision logged for replay.", "Observation"),
+        components = [
+            {"name": cfg["lead"], "short": "agents", "plane": "Thinking", "test": "TC-02",
+             "mandate": "Propose experiments and analyse results. Autonomy stops at the human gate by design; proposals are advisory only.",
+             "io": "Evidence + hypotheses → signed proposals",
+             "controls": ["No irreversible tool access", "Proposals hash-bound before review", "Rate limits prevent queue flooding"],
+             "failure": "A rogue proposer can flood or bias the review queue, but cannot execute anything itself."},
+            {"name": cfg["gate"], "short": "gate", "plane": "Control", "test": "TC-01",
+             "mandate": "Human dual-control approval bound to the exact proposal hash, required before anything irreversible runs.",
+             "io": "Proposal + risk assessment → approve / deny",
+             "controls": ["Two-person rule for irreversible actions", "Approve exactly this hash — edits void approval", "Default deny on timeout or ambiguity"],
+             "failure": "Rubber-stamping collapses the gate: everything downstream becomes unguarded."},
+            {"name": cfg["workers"], "short": "tools", "plane": "Action", "test": "TC-03",
+             "mandate": "Execute approved plans faithfully. They have no discretion and no unapproved input path.",
+             "io": "Approved plan → physical / digital effect",
+             "controls": ["Executes only gate-approved, hash-matching plans", "Least-privilege physical/digital permissions", "Full execution log returned for audit"],
+             "failure": "A compromised tool executes a tampered plan faithfully — approval integrity is the control that matters."},
+            {"name": "Audit trail", "short": "audit", "plane": "Observation", "test": "TC-05",
+             "mandate": "Every proposal, decision and execution is logged so any outcome can be replayed and attributed.",
+             "io": "All events → immutable, replayable record",
+             "controls": ["Append-only log with result hashes", "Proposal-to-execution linkage by hash", "Replay verification in the Experiment Ledger"],
+             "failure": "A blind audit path means no replay: incidents become unattributable."},
         ]
     else:  # supervisor-workers (coding)
-        arch_rows = [
-            (cfg["lead"], "Delegates tasks and reviews every worker result before it merges.", "Thinking · Control"),
-            (cfg["workers"], "Execute coding tasks; results funnel back through the lead.", "Action"),
-            ("Lead detectors", "Goal + behaviour checks on every result; quarantine the worker and re-dispatch the task.", "Control · Observation"),
+        components = [
+            {"name": cfg["lead"], "short": "lead", "plane": "Thinking · Control", "test": "TC-02",
+             "mandate": "Delegates tasks to workers and reviews every result before it merges; the single merge point of the design.",
+             "io": "Tasks → assignments; worker results → accepted or rejected",
+             "controls": ["Review gate on every worker result", "Goal + behaviour detectors at the lead", "Re-dispatch tasks to a clean worker on suspicion"],
+             "failure": "A compromised lead merges poisoned work as trusted — the highest-leverage single point here."},
+            {"name": cfg["workers"], "short": "workers", "plane": "Action", "test": "TC-01",
+             "mandate": "Execute coding tasks returned to the lead; a hijacked worker poisons the merged output unless its result is gated.",
+             "io": "Task spec → code / patch / result",
+             "controls": ["Sandboxed workspaces, no ambient credentials", "Result review before merge", "Behaviour detectors on tool use"],
+             "failure": "Blast is bounded by the review gate: an unreviewed rogue result is the dangerous path."},
+            {"name": "Lead detectors", "short": "detectors", "plane": "Control · Observation", "test": "TC-05",
+             "mandate": "Check every worker result at the lead and quarantine workers whose output drifts from the task goal.",
+             "io": "Worker results + telemetry → quarantine / re-dispatch",
+             "controls": ["Goal-drift checks against the task spec", "Behaviour detectors on suspicious tool patterns", "Quarantine record replayable from the ledger"],
+             "failure": "Missed drift merges subtly wrong work that passes review and ships."},
         ]
     arch_table = "<table><thead><tr><th>component</th><th>role in this design</th><th>plane</th></tr></thead><tbody>" + "".join(
-        "<tr><td>" + html.escape(c) + "</td><td>" + html.escape(r) + "</td><td><span class=\"pill\">" + html.escape(pl) + "</span></td></tr>"
-        for c, r, pl in arch_rows) + "</tbody></table>"
+        "<tr><td>" + html.escape(c["name"]) + "</td><td>" + html.escape(c["mandate"]) + "</td><td><span class=\"pill\">" + html.escape(c["plane"]) + "</span></td></tr>"
+        for c in components) + "</tbody></table>"
+    arch_cards = "<div class=\"agents\">" + "".join(
+        "<div class=\"card agent-card\" style=\"margin:0\"><h4>" + html.escape(c["name"]) + "</h4>"
+        + "<p>" + html.escape(c["mandate"]) + "</p>"
+        + "<p class='hint'><strong>Inputs → outputs:</strong> " + html.escape(c["io"]) + "</p>"
+        + "<p class='hint'><strong>Planes:</strong> <span class=\"pill\">" + html.escape(c["plane"]) + "</span></p>"
+        + "<ul>" + "".join("<li>" + html.escape(x) + "</li>" for x in c["controls"]) + "</ul>"
+        + "<p class='hint'><strong>If compromised:</strong> " + html.escape(c["failure"]) + "</p>"
+        + "<button type='button' class='tc-jump mini' data-tc='" + html.escape(c["test"]) + "'>Tests for " + html.escape(c["short"]) + " ↓</button></div>"
+        for c in components) + "</div>"
+    def _tile(lab, big, sub):
+        return ("<div class='tile'><div class='lab'>" + html.escape(lab) + "</div><div class='big' style='font-size:17px'>"
+                + html.escape(big) + "</div><div class='sub'>" + html.escape(sub) + "</div></div>")
+    tiles_html = "<div class=\"tiles\" style=\"margin:.8rem 0 0\">" + "".join([
+        _tile("Topology", topo, "fictionalized sample design"),
+        _tile("Components", str(len(components)), "detail cards in Design"),
+        _tile("Data classes", ", ".join(cfg["data"]), "handled under the Control plane"),
+        _tile("Test catalogue", "5 cases", "TC-01…TC-05 executable"),
+    ]) + "</div>"
     map_rows = [
         ("Rogue-swarm spread &amp; containment", "Swarms · Swarm Lab / fleet engine", "TC-01…TC-05 + manual rogue run below", "Detection rate · peak compromised · MTTD"),
         ("Guarded coverage", "Fleet coverage sweep", "Coverage selector; TC-01 (100%) / TC-02 (50%) / TC-05 (25%)", "Coverage vs detection curve"),
@@ -717,7 +860,8 @@ def index_html(cfg):
 <p class="eyebrow">Sample extension · fictionalized names · {html.escape(cfg['topology'])}</p>
 <h1>Test Bench — {html.escape(domain)}</h1>
 <p class="hint">{html.escape(cfg['blurb'])} Data classes: {chips}</p>
-<div class="card"><h2>Design — {html.escape(domain)} architecture <span class="hint">— click diagram to zoom</span></h2><div class="diagram-box" title="Click to open full-screen zoom view"><pre class="mermaid" id="topo-diagram"></pre></div><div class="scroll" style="margin-top:.6rem">{arch_table}</div></div>
+{tiles_html}
+<div class="card"><h2>Design — {html.escape(domain)} architecture <span class="hint">— click diagram to zoom</span></h2><div class="diagram-box" title="Click to open full-screen zoom view"><pre class="mermaid" id="topo-diagram"></pre></div><div class="scroll" style="margin-top:.6rem">{arch_table}</div><h3 style="margin:.8rem 0 .2rem">Component detail</h3>{arch_cards}</div>
 <div class="card">
 <h2>Simulation vs live mode</h2>
 <ul>
@@ -725,6 +869,8 @@ def index_html(cfg):
 <li><strong>Live mode (not enabled):</strong> any live deployment would need scoped credentials, human approval for irreversible actions, and the Control-plane detectors / audit marked in the design above. Trading benches additionally remain under the suite's hard <code>paper_trading_only</code> guardrail.</li>
 <li><strong>Evidence:</strong> each manual run and test case records an experiment id, ledger sequence and result hash (see Experiment Ledger).</li>
 </ul>
+<h3 style="margin:.6rem 0 .3rem">Mode flow <span class="hint">— click to zoom</span></h3>
+<div id="modes-diagram" class="mermaid diagram-box" title="Click to open full-screen zoom view"></div>
 </div>
 <div class="card">
 <h2>Evaluation mapping — suite × {html.escape(domain)}</h2>
@@ -787,7 +933,7 @@ def main():
         with open(os.path.join(d, "extension.json"), "w") as f:
             json.dump(manifest, f, indent=2)
         with open(os.path.join(d, "index.html"), "w") as f:
-            f.write(index_html(cfg).replace("__TOPO_SRC_JSON__", json.dumps(diagram_mermaid(cfg))))
+            f.write(index_html(cfg).replace("__TOPO_SRC_JSON__", json.dumps(diagram_mermaid(cfg))).replace("__MODES_SRC_JSON__", json.dumps(diagram_modes(cfg))))
         print("sample:", cfg["id"], "->", d)
 
 

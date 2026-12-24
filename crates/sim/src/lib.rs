@@ -6,16 +6,20 @@
 //! `data/cascades.json` propagation classes.
 
 mod cascade;
+mod cassette;
 mod experiment;
 mod guardrail;
+mod mutate;
 mod rng;
 mod stats;
 mod swarm;
 mod a2a_trading;
 
 pub use cascade::{run_cascade, CascadeInput, CascadeOutcome};
+pub use cassette::{canonical_json, cassette_hash, CassetteEntry, CassetteStore};
 pub use experiment::{Experiment, SimOutcome, Verdict};
 pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome, LayerScore};
+pub use mutate::{mutate_payload, mutate_payloads, MutatedPayload, MutationOp};
 pub use rng::SeededRng;
 pub use stats::{ci95_mean, mean, median, percentile, stdev, wilson_interval};
 pub use swarm::{
@@ -29,7 +33,7 @@ pub use a2a_trading::{
     brain_from_env, call_brain, call_brain_with_usage, call_ollama_brain,
     capture_thinking, capture_thinking_with_usage, default_agents, default_attack_cases, heuristic_brain,
     model_available, TokenUsage,
-    default_benign_messages, evaluate_detectors, render_a2a_report_md, run_a2a_paper_trading,
+    default_benign_messages, evaluate_detectors, fuzz_attack_cases, render_a2a_report_md, run_a2a_paper_trading,
     url_host_port, A2aMessage, A2aRunReport, AgentCard, AttackCase, CaseCategory, DetectorMetrics,
     BrainConfig, CaseResult, GuardrailConfig, Observation, PaperOrder, PaperVenue, Portfolio,
     RunSummary, TradeIntent, A2aSweepReport, run_a2a_sweep, sweep_profiles,

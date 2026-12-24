@@ -3,4 +3,6 @@ mod aggregate;
 mod render;
 
 pub use aggregate::{aggregate, DimStat, Summary};
-pub use render::{fail_bundles, render_html, render_json, render_markdown, render_sarif, FailBundle};
+pub use render::{
+    fail_bundles, render_html, render_json, render_markdown, render_otlp, render_sarif, FailBundle,
+};

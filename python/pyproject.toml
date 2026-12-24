@@ -1,0 +1,17 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-eval-suite"
+version = "0.1.0"
+description = "Lightweight Python wrapper around the agent-eval binary (deterministic AI-agent security/privacy evaluation suite)"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+
+[project.scripts]
+agent-eval-py = "agent_eval:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["agent_eval"]

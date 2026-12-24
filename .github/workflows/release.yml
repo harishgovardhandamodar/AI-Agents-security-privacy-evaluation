@@ -1,0 +1,38 @@
+name: release
+
+# Pre-built binaries: push a `v*` tag and every runner builds the
+# agent-eval CLI natively, checksums it, and attaches it to the GitHub
+# Release. Publishing is the only step that needs credentials (the
+# built-in GITHUB_TOKEN via softprops/action-gh-release).
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release binary
+        run: cargo build --release -p agent-eval-cli
+      - name: Package artifact
+        shell: bash
+        run: |
+          mkdir -p dist
+          EXT=""
+          if [ "$RUNNER_OS" = "Windows" ]; then EXT=".exe"; fi
+          cp "target/release/agent-eval${EXT}" "dist/agent-eval-${RUNNER_OS,,}${EXT}"
+          (cd dist && sha256sum agent-eval-* > SHA256SUMS)
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true

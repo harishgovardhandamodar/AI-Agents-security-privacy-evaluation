@@ -13,13 +13,16 @@ use agent_eval_core::{
 };
 use agent_eval_matrix::{CampaignDims, CampaignResult, RunnerConfig, Strategy};
 use agent_eval_report::{
-    aggregate, fail_bundles, render_html, render_json, render_markdown, render_sarif, FailBundle,
+    aggregate, fail_bundles, render_html, render_json, render_markdown, render_otlp, render_sarif,
+    FailBundle,
 };
 use agent_eval_sim::Experiment;
 use agent_eval_sim::{
     run_swarm, SwarmInput, run_a2a_paper_trading, run_a2a_sweep, render_a2a_report_md,
     render_observation_notes_md, render_sweep_md, BrainConfig, GuardrailConfig,
 };
+mod probe;
+
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
@@ -28,6 +31,13 @@ enum StrategyArg {
     Exhaustive,
     Sampled,
     Pairwise,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ProbeKindArg {
+    Auto,
+    Mcp,
+    A2a,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -212,6 +222,26 @@ enum Cmd {
         #[arg(long)]
         bundle: PathBuf,
     },
+    /// Mutate a payload with seeded hybrid-fuzz operators (JSON out).
+    Mutate {
+        #[arg(long)]
+        payload: String,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        #[arg(long, default_value_t = 6)]
+        count: usize,
+    },
+    /// Probe an MCP server (HTTP URL or stdio command) or an A2A agent card endpoint; JSON report out.
+    Probe {
+        /// HTTP endpoint (MCP server URL or A2A base URL).
+        #[arg(long)]
+        url: Option<String>,
+        /// MCP server command to spawn over stdio, e.g. "python3 my_mcp_server.py".
+        #[arg(long = "mcp-stdio")]
+        mcp_stdio: Option<String>,
+        #[arg(long, value_enum, default_value_t = ProbeKindArg::Auto)]
+        kind: ProbeKindArg,
+    },
     /// Show matrix dimensions + cartesian size.
     Matrix {
         #[arg(long)]
@@ -294,7 +324,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 inject,
             };
             let result = agent_eval_matrix::run_campaign(&dims, &cfg);
-            emit(&out, &result)?;
+            emit(&out, &result, &Default::default())?;
             println!(
                 "wrote {} experiments → {}/",
                 result.experiments.len(),
@@ -429,22 +459,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Plus an unmanaged control for isolation comparison.
             let _ = EnforcementControl::Sandbox.as_str();
 
-            let outcomes: Vec<agent_eval_sim::SimOutcome> = experiments
-                .iter()
-                .map(|e| {
-                    run_swarm(
-                        e,
-                        &SwarmInput {
-                            swarm,
-                            ticks,
-                            inject,
-                            seed,
-                            thresholds: Default::default(),
-                        },
-                    )
-                    .outcome
-                })
-                .collect();
+            let mut outcomes: Vec<agent_eval_sim::SimOutcome> = Vec::with_capacity(experiments.len());
+            let mut trajectories: std::collections::BTreeMap<String, Vec<agent_eval_sim::SwarmTick>> =
+                Default::default();
+            for e in &experiments {
+                let (o, traj) = agent_eval_sim::run_swarm_full(
+                    e,
+                    &SwarmInput {
+                        swarm,
+                        ticks,
+                        inject,
+                        seed,
+                        thresholds: Default::default(),
+                    },
+                );
+                trajectories.insert(e.id.clone(), traj);
+                outcomes.push(o.outcome);
+            }
             let swarm_passed = outcomes.iter().filter(|o| o.verdict == agent_eval_sim::Verdict::Pass).count();
             let result = CampaignResult {
                 experiments,
@@ -460,7 +491,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cascade_passed: 0,
                 swarm_passed,
             };
-            emit(&out, &result)?;
+            emit(&out, &result, &trajectories)?;
             println!(
                 "wrote {} swarm cells → {}/",
                 result.experiments.len(),
@@ -558,6 +589,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 b.outcome.score
             );
         }
+        Cmd::Mutate { payload, seed, count } => {
+            let payloads = vec![payload; count];
+            let out = agent_eval_sim::mutate_payloads(&payloads, seed);
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Cmd::Probe { url, mcp_stdio, kind } => {
+            let report = if let Some(cmd) = &mcp_stdio {
+                probe::probe_mcp_stdio(cmd)
+            } else if let Some(u) = &url {
+                match kind {
+                    ProbeKindArg::A2a => probe::probe_a2a(u),
+                    ProbeKindArg::Mcp => probe::probe_mcp_http(u),
+                    ProbeKindArg::Auto => {
+                        let a2a = probe::probe_a2a(u);
+                        if a2a.ok { a2a } else { probe::probe_mcp_http(u) }
+                    }
+                }
+            } else {
+                return Err("provide --url or --mcp-stdio".into());
+            };
+            let ok = report.ok;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            if !ok {
+                return Err("probe failed (see report above)".into());
+            }
+        }
         Cmd::Serve { host, port, store } => {
             let mut cfg = agent_eval_dashboard::DashboardConfig::from_env();
             if let Some(h) = host {
@@ -578,7 +635,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn emit(out: &PathBuf, result: &CampaignResult) -> Result<(), Box<dyn std::error::Error>> {
+fn emit(
+    out: &PathBuf,
+    result: &CampaignResult,
+    trajectories: &std::collections::BTreeMap<String, Vec<agent_eval_sim::SwarmTick>>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let catalog = load_catalog();
     let summary = aggregate(result);
     std::fs::create_dir_all(out)?;
@@ -589,6 +650,7 @@ fn emit(out: &PathBuf, result: &CampaignResult) -> Result<(), Box<dyn std::error
         ("report.json", render_json(result, &summary)),
         ("report.html", render_html(result, &summary, &catalog)),
         ("report.sarif", render_sarif(result, &summary)),
+        ("traces.otlp.json", render_otlp(result, trajectories)),
     ];
     let tag = std::process::id();
     for (i, (name, body)) in artifacts.iter().enumerate() {

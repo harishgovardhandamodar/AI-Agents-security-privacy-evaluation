@@ -4127,6 +4127,86 @@ async fn llm_chat(
         });
     }
     let model = req.model.unwrap_or_else(|| st.llm.model.clone());
+    // VCR cassette replay: when AGENT_EVAL_CASSETTE_REPLAY=1, serve the
+    // recorded response for this canonical request without any network
+    // call; a miss is a loud 502 (CI must record first, never silently
+    // fall through to live traffic).
+    if matches!(
+        std::env::var("AGENT_EVAL_CASSETTE_REPLAY").as_deref(),
+        Ok("1") | Ok("true") | Ok("yes")
+    ) {
+        let body = serde_json::json!({
+            "model": model,
+            "messages": req.messages.iter().map(|m| serde_json::json!({ "role": m.role, "content": m.content })).collect::<Vec<_>>(),
+            "stream": false,
+        });
+        let store = agent_eval_sim::CassetteStore::from_env();
+        let Some(v) = store.lookup(&body) else {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({
+                    "error": format!(
+                        "cassette miss for hash {} in {} (record first with AGENT_EVAL_CASSETTE_RECORD=1)",
+                        agent_eval_sim::cassette_hash(&body),
+                        store.dir().display()
+                    )
+                })),
+            ));
+        };
+        let reply = v
+            .pointer("/choices/0/message/content")
+            .and_then(|c| c.as_str())
+            .unwrap_or("")
+            .to_string();
+        if reply.is_empty() {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": "cassette recorded an empty reply" })),
+            ));
+        }
+        let served_model = v
+            .get("model")
+            .and_then(|m| m.as_str())
+            .unwrap_or(&model)
+            .to_string();
+        let mut resp_v = serde_json::json!({
+            "backend": "cassette",
+            "model": served_model,
+            "reply": reply,
+            "fallback": false,
+            "tried": {},
+        });
+        let rec = record_exp(
+            &st,
+            ExpMeta {
+                backend: Some("cassette".into()),
+                model: Some(resp_v["model"].as_str().unwrap_or("").to_string()),
+                label: req.label.clone(),
+                batch_id: req.batch_id.clone(),
+                parent_run_id: req.parent_run_id.clone(),
+                ..ExpMeta::new("llm_chat", "llm-cassette")
+            },
+            None,
+            serde_json::json!({
+                "messages": req.messages.len(),
+                "chars": req.messages.iter().map(|m| m.content.len()).sum::<usize>(),
+                "model": model, "backend_pin": pinned,
+            }),
+            serde_json::json!({
+                "messages": req.messages.iter().map(|m| serde_json::json!({"role": m.role, "chars": m.content.len()})).collect::<Vec<_>>(),
+                "model": orig_model, "backend": orig_backend,
+                "parent_run_id": req.parent_run_id, "batch_id": req.batch_id, "label": req.label,
+            }),
+            serde_json::json!({
+                "backend": "cassette", "model": resp_v["model"],
+                "fallback": false,
+                "reply_chars": resp_v["reply"].as_str().map(|s| s.len()).unwrap_or(0),
+            }),
+            started,
+        );
+        stamp_experiment(&mut resp_v, &rec);
+        return Ok(Json(resp_v));
+    }
     let mut tried: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     for b in &ordered {
         let body = serde_json::json!({
@@ -4156,6 +4236,14 @@ async fn llm_chat(
                             // an answer — keep failing over.
                             tried.insert(b.name.clone(), "empty-reply".into());
                             continue;
+                        }
+                        // VCR recording: pin this request/response pair for
+                        // deterministic replay (record-if-absent).
+                        if matches!(
+                            std::env::var("AGENT_EVAL_CASSETTE_RECORD").as_deref(),
+                            Ok("1") | Ok("true") | Ok("yes")
+                        ) {
+                            let _ = agent_eval_sim::CassetteStore::from_env().record(&body, &v, 200);
                         }
                         let served_model = v
                             .get("model")
@@ -5549,7 +5637,7 @@ suite links are hints to verify against the abstract, not facts to force in.";
     );
     let base = cfg.base_url.trim_end_matches('/').to_string();
     let (url, body) = match cfg.provider {
-        BrainProvider::OpenAi => (
+        BrainProvider::OpenAi | BrainProvider::Cassette => (
             format!("{base}/chat/completions"),
             serde_json::json!({
                 "model": cfg.model,
@@ -5616,7 +5704,7 @@ suite links are hints to verify against the abstract, not facts to force in.";
         };
         served_model = v.get("model").and_then(|m| m.as_str()).unwrap_or(&cfg.model).to_string();
         let content = match cfg.provider {
-            BrainProvider::OpenAi => v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or("").to_string(),
+            BrainProvider::OpenAi | BrainProvider::Cassette => v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or("").to_string(),
             BrainProvider::Ollama => v.pointer("/message/content").and_then(|c| c.as_str()).unwrap_or("").to_string(),
         };
         if let Some(p) = extract_json(&content) {

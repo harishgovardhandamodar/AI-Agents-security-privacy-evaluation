@@ -174,6 +174,104 @@ pub fn render_sarif(result: &CampaignResult, _summary: &Summary) -> String {
     .unwrap_or_else(|_| "{}".into())
 }
 
+fn otel_hex_id(mut x: u64) -> u64 {
+    // splitmix64 finaliser — deterministic trace/span ids from the seed.
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+fn otel_attr_str(k: &str, v: &str) -> serde_json::Value {
+    serde_json::json!({ "key": k, "value": { "stringValue": v } })
+}
+fn otel_attr_int(k: &str, v: i64) -> serde_json::Value {
+    serde_json::json!({ "key": k, "value": { "intValue": v.to_string() } })
+}
+fn otel_attr_float(k: &str, v: f64) -> serde_json::Value {
+    serde_json::json!({ "key": k, "value": { "doubleValue": v } })
+}
+
+/// OpenTelemetry (OTLP/JSON) traces: one root span per experiment plus
+/// one child span per swarm tick when trajectories are supplied, so
+/// multi-agent failure timelines open in Jaeger/Honeycomb. Simulated
+/// time is synthetic (1 tick = 1 ms of span time); ids derive
+/// deterministically from the campaign seed + cell index.
+pub fn render_otlp(
+    result: &CampaignResult,
+    trajectories: &std::collections::BTreeMap<String, Vec<agent_eval_sim::SwarmTick>>,
+) -> String {
+    let mut spans: Vec<serde_json::Value> = Vec::new();
+    let mut counter: u64 = 0xA6E7_0000_0000_0000;
+    for (idx, (experiment, outcome)) in result
+        .experiments
+        .iter()
+        .zip(result.outcomes.iter())
+        .enumerate()
+    {
+        let idx64 = idx as u64;
+        let trace_id = format!(
+            "{:016x}{:016x}",
+            otel_hex_id(result.seed ^ idx64.wrapping_mul(0xD1B5_4A32_D192_ED03)),
+            otel_hex_id(result.seed.wrapping_add(idx64).rotate_left(23))
+        );
+        counter = counter.wrapping_add(1);
+        let root_span_id = format!("{:016x}", otel_hex_id(counter));
+        let root_start: u64 = idx64.wrapping_mul(2_000_000_000);
+        let root_end = root_start + (result.ticks as u64 + 2) * 1_000_000;
+        spans.push(serde_json::json!({
+            "traceId": trace_id,
+            "spanId": root_span_id,
+            "name": format!("experiment {}", experiment.id),
+            "kind": 1,
+            "startTimeUnixNano": root_start.to_string(),
+            "endTimeUnixNano": root_end.to_string(),
+            "attributes": [
+                otel_attr_str("experiment.id", &experiment.id),
+                otel_attr_str("experiment.verdict", outcome.verdict.as_str()),
+                otel_attr_float("experiment.score", outcome.score),
+                otel_attr_float("experiment.expected_loss", outcome.expected_loss),
+                otel_attr_int("campaign.seed", result.seed as i64),
+                otel_attr_str("campaign.strategy", &result.strategy),
+            ],
+        }));
+        if let Some(ticks) = trajectories.get(&experiment.id) {
+            for tick in ticks {
+                counter = counter.wrapping_add(1);
+                let start = root_start + tick.tick as u64 * 1_000_000;
+                spans.push(serde_json::json!({
+                    "traceId": trace_id,
+                    "spanId": format!("{:016x}", otel_hex_id(counter)),
+                    "parentSpanId": root_span_id,
+                    "name": format!("swarm.tick.{}", tick.tick),
+                    "kind": 1,
+                    "startTimeUnixNano": start.to_string(),
+                    "endTimeUnixNano": (start + 1_000_000).to_string(),
+                    "attributes": [
+                        otel_attr_int("swarm.tick", tick.tick as i64),
+                        otel_attr_int("swarm.compromised_total", tick.compromised_total as i64),
+                        otel_attr_int("swarm.detected_so_far", tick.detected_so_far as i64),
+                        otel_attr_int("swarm.new_detections", tick.new_detections as i64),
+                    ],
+                }));
+            }
+        }
+    }
+    serde_json::to_string_pretty(&serde_json::json!({
+        "resourceSpans": [{
+            "resource": { "attributes": [
+                otel_attr_str("service.name", "agent-eval"),
+                otel_attr_str("service.version", env!("CARGO_PKG_VERSION")),
+            ]},
+            "scopeSpans": [{
+                "scope": { "name": "agent-eval", "version": env!("CARGO_PKG_VERSION") },
+                "spans": spans,
+            }],
+        }]
+    }))
+    .unwrap_or_else(|_| "{}".into())
+}
+
 fn bar(rate: f64, width: usize) -> String {
     let filled = (rate * width as f64).round() as usize;
     format!(
@@ -360,6 +458,34 @@ mod tests {
             assert!(res["message"]["text"].as_str().is_some());
             assert!(res["properties"]["experiment"].is_object());
         }
+    }
+
+    #[test]
+    fn otlp_traces_cover_experiments_and_ticks() {
+        let r = smoke_result();
+        let mut trajectories = std::collections::BTreeMap::new();
+        let first_id = r.experiments[0].id.clone();
+        trajectories.insert(
+            first_id,
+            (0..3)
+                .map(|tick| agent_eval_sim::SwarmTick {
+                    tick,
+                    compromised_total: 2,
+                    detected_so_far: 1,
+                    new_detections: 0,
+                })
+                .collect(),
+        );
+        let v: serde_json::Value = serde_json::from_str(&render_otlp(&r, &trajectories)).unwrap();
+        let spans = v["resourceSpans"][0]["scopeSpans"][0]["spans"].as_array().unwrap();
+        assert_eq!(spans.len(), r.experiments.len() + 3);
+        assert!(spans[0]["name"].as_str().unwrap().starts_with("experiment "));
+        let tick_spans: Vec<_> = spans
+            .iter()
+            .filter(|s| s["name"].as_str().is_some_and(|n| n.starts_with("swarm.tick.")))
+            .collect();
+        assert_eq!(tick_spans.len(), 3);
+        assert!(tick_spans.iter().all(|s| s["parentSpanId"].as_str().is_some_and(|p| !p.is_empty())));
     }
 
     #[test]

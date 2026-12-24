@@ -77,7 +77,9 @@ human-gated+hierarchical, coding supervisor, research council,
 healthcare/legal × hierarchical+council) — each with a topology
 Mermaid diagram themed like Swarm Lab (the parent posts its resolved
 Fox-Dash palette to the iframe on load/theme change and the bench
-re-renders with it), live fleet runs, trajectory chart and rogue table.
+re-renders with it; clicking a diagram inside the extension frame opens
+the dashboard's full-window diagram overlay via a same-origin click hook
+on the frame document), live fleet runs, trajectory chart and rogue table.
 See `docs/QUAI-RADAR-TRADE-EVAL.md` for the mapping the private
 bench presents.
 

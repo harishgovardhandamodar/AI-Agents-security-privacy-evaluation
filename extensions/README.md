@@ -9,7 +9,10 @@ self-contained `index.html` with
 - a topology Mermaid diagram themed like the dashboard Swarm Lab
   (manager-per-cell tree, council ring, sequential handoff chain,
   supervisor star, or human gate) — colors follow the parent dashboard
-  theme (dark/light/white/oled) via the `ae-theme` postMessage palette,
+  theme (dark/light/white/oled) via the `ae-theme` postMessage palette;
+  click the diagram for the full-window zoom overlay (pan, wheel/buttons
+  zoom, Fit, 100%, Esc) — hosted clicks route into the dashboard's own
+  diagram overlay, standalone opens use the bench's internal overlay,
 - a live rogue-swarm run (`POST /api/swarm/fleet`, paper-only) with
   coverage selector, KPI tiles, compromised-vs-detected trajectory
   chart and rogue table.

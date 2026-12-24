@@ -50,6 +50,9 @@ function extensionThemePayload() {
   const v = (name, fbDark, fbLight) => cssVar(name, dark ? fbDark : fbLight);
   return {
     type: "ae-theme",
+    // Hosted extensions let the parent overlay handle diagram clicks
+    // (full-window) instead of opening a second overlay inside the frame.
+    diagramOverlay: true,
     theme: t,
     vars: {
       "base": v("--color-base", "#0a0c0f", "#dce0e7"),
@@ -76,8 +79,27 @@ function syncExtensionTheme() {
 function setExtensionFrame(src) {
   const f = $("tbext-frame");
   if (!f) return;
-  f.onload = () => syncExtensionTheme();
+  f.onload = () => { syncExtensionTheme(); attachExtensionDiagramOverlay(); };
   f.setAttribute("src", src);
+}
+/* Clicks inside the extension iframe do not bubble to the parent, so
+   route .mermaid clicks in the (same-origin) frame document into the
+   dashboard's own diagram overlay — full-window with zoom controls,
+   exactly like Swarm Lab diagrams. Guarded once per frame document. */
+function attachExtensionDiagramOverlay() {
+  const f = $("tbext-frame");
+  if (!f) return;
+  try {
+    const doc = f.contentDocument;
+    if (!doc || !doc.documentElement || doc.documentElement.dataset.aeDiagramHook) return;
+    doc.documentElement.dataset.aeDiagramHook = "1";
+    doc.addEventListener("click", (e) => {
+      const m = e.target.closest && e.target.closest(".mermaid");
+      if (!m || e.target.closest("button, a")) return;
+      const svg = (m.tagName && m.tagName.toLowerCase() === "svg") ? m : m.querySelector("svg");
+      if (svg) openDiagramOverlay(svg);
+    });
+  } catch (err) { /* cross-origin extension: its own internal overlay (if any) remains the fallback */ }
 }
 function showPane(pane) {
   if (pane === "testbench" && !EXT_ANY_OK) return false;

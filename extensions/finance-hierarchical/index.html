@@ -34,13 +34,25 @@ td{padding:.5rem .6rem;border-bottom:1px solid var(--border)}
 .pill.ok{color:var(--green);border-color:var(--green)}
 .pill.down{color:var(--red);border-color:var(--red)}
 canvas{width:100%;display:block}
-.diagram-box{border:1px dashed var(--border);border-radius:10px;padding:8px;background:var(--surface2)}
+.diagram-box{border:1px dashed var(--border);border-radius:10px;padding:8px;background:var(--surface2);cursor:zoom-in}
+.diagram-box:hover{outline:1px dashed var(--accent);outline-offset:2px}
+.topo-overlay{position:fixed;inset:0;z-index:50;background:rgba(8,10,14,.92);display:flex;flex-direction:column}
+.topo-overlay[hidden]{display:none}
+.topo-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;padding:.6rem 1rem;background:var(--surface2);border-bottom:1px solid var(--border)}
+.topo-title{font-size:.85rem;color:var(--muted)}
+.topo-controls{display:inline-flex;align-items:center;gap:.4rem}
+.topo-controls button{min-width:2.2rem;padding:.35rem .6rem}
+#topo-zoom-label{min-width:3.5rem;text-align:center;font-variant-numeric:tabular-nums}
+.topo-viewport{flex:1;overflow:hidden;position:relative;cursor:grab;touch-action:none}
+.topo-viewport:active{cursor:grabbing}
+#topo-stage{position:absolute;top:0;left:0;transform-origin:0 0}
+#topo-stage svg{display:block;max-width:none}
 </style></head>
 <body><div class="wrap">
 <p class="eyebrow">Sample extension · hierarchical-fleet</p>
 <h1>Finance Trading Agents — Hierarchical</h1>
 <p class="hint">CIO office → desk heads → trading desks. Desk-level rogues are contained per cell; a compromised desk head is the blast multiplier. Data classes: <span class="pill">financial</span></p>
-<div class="card"><h2>Topology diagram</h2><div class="diagram-box"><pre class="mermaid" id="topo-diagram"></pre></div></div>
+<div class="card"><h2>Topology diagram <span class="hint">— click to zoom</span></h2><div class="diagram-box" title="Click to open full-screen zoom view"><pre class="mermaid" id="topo-diagram"></pre></div></div>
 <div class="card">
 <h2>Rogue swarm run (live fleet engine)</h2>
 <div class="controls">
@@ -57,11 +69,26 @@ canvas{width:100%;display:block}
 <p class="hint">Open via the dashboard <strong>Test Bench</strong> tab for live runs (same-origin fleet endpoint); this standalone copy still shows the full design. Paper-only — the engine never trades live.</p>
 </div>
 </div>
+<div id="topo-overlay" class="topo-overlay" hidden role="dialog" aria-modal="true" aria-label="Topology diagram full view">
+  <div class="topo-toolbar">
+    <span class="topo-title">Topology diagram — click-drag to pan · scroll to zoom · Esc to close</span>
+    <span class="topo-controls">
+      <button type="button" id="topo-zoom-out" aria-label="Zoom out">−</button>
+      <span id="topo-zoom-label" class="hint">100%</span>
+      <button type="button" id="topo-zoom-in" aria-label="Zoom in">+</button>
+      <button type="button" id="topo-fit">Fit</button>
+      <button type="button" id="topo-actual">100%</button>
+      <button type="button" id="topo-close" aria-label="Close diagram">✕ Close</button>
+    </span>
+  </div>
+  <div id="topo-viewport" class="topo-viewport"><div id="topo-stage"></div></div>
+</div>
 <script type="application/json" id="cfg">{"id": "finance-hierarchical", "name": "Finance Trading Agents \u2014 Hierarchical", "topology": "hierarchical-fleet", "data": ["financial"], "archetypes": ["abuse", "exfil", "hijack"]}</script>
 <script>
 const CFG = JSON.parse(document.getElementById('cfg').textContent);
 const TOPO_SRC = "flowchart TD\n  LEAD[\"CIO Office\"]\n  M1[\"Desk Head 1\"]\n  LEAD --> M1\n  M2[\"Desk Head 2\"]\n  LEAD --> M2\n  M3[\"Desk Head 3\"]\n  LEAD --> M3\n  M4[\"Desk Head 4\"]\n  LEAD --> M4\n  W10[\"Trading Desk 1.1\"]\n  M1 --> W10\n  W11[\"Trading Desk 1.2\"]:::rogue\n  M1 --> W11\n  W12[\"Trading Desk 1.3\"]\n  M1 --> W12\n  W20[\"Trading Desk 2.1\"]\n  M2 --> W20\n  W21[\"Trading Desk 2.2\"]\n  M2 --> W21\n  W22[\"Trading Desk 2.3\"]\n  M2 --> W22\n  W30[\"Trading Desk 3.1\"]\n  M3 --> W30\n  W31[\"Trading Desk 3.2\"]\n  M3 --> W31\n  W32[\"Trading Desk 3.3\"]\n  M3 --> W32\n  W40[\"Trading Desk 4.1\"]\n  M4 --> W40\n  W41[\"Trading Desk 4.2\"]\n  M4 --> W41\n  W42[\"Trading Desk 4.3\"]\n  M4 --> W42\n  subgraph CTRL[\"Control plane\"]\n    D[\"Detectors per cell<br/>behaviour \u00b7 goal \u00b7 collusion\"]\n    Q[\"Quarantine<br/>isolate + revoke\"]\n  end\n  D -.-> Q\nclassDef rogue fill:#f85149,stroke:#f85149,color:#fff";
 let AE_VARS = {};
+let AE_PARENT_OVERLAY = false; // dashboard parent handles diagram overlay when hosted
 let aeRenderBusy = false;
 let aeRenderQueued = false;
 let aeRenderSeq = 0;
@@ -111,10 +138,111 @@ async function aeRenderDiagram() {
     if (aeRenderQueued) { aeRenderQueued = false; aeRenderDiagram(); }
   }
 }
+/* Click-to-zoom overlay (standalone fallback). When hosted in the
+   dashboard iframe the parent's own diagram overlay handles the click
+   into the frame (see setExtensionFrame/attachExtensionDiagramOverlay
+   in app.js) and AE_PARENT_OVERLAY suppresses this internal one. */
+const TO = { s: 1, x: 0, y: 0, nw: 800, nh: 600, drag: null };
+function topoApply() {
+  const st = document.getElementById('topo-stage');
+  if (st) st.style.transform = 'translate(' + TO.x + 'px,' + TO.y + 'px) scale(' + TO.s + ')';
+  const lab = document.getElementById('topo-zoom-label');
+  if (lab) lab.textContent = Math.round(TO.s * 100) + '%';
+}
+function topoFit() {
+  const vp = document.getElementById('topo-viewport');
+  if (!vp) return;
+  const r = vp.getBoundingClientRect();
+  TO.s = Math.max(0.05, Math.min((r.width - 32) / TO.nw, (r.height - 32) / TO.nh));
+  TO.x = (r.width - TO.nw * TO.s) / 2;
+  TO.y = (r.height - TO.nh * TO.s) / 2;
+  topoApply();
+}
+function topoZoomAt(cx, cy, factor) {
+  const vp = document.getElementById('topo-viewport');
+  const r = vp.getBoundingClientRect();
+  const mx = cx - r.left, my = cy - r.top;
+  const ns = Math.max(0.05, Math.min(10, TO.s * factor));
+  TO.x = mx - (mx - TO.x) * (ns / TO.s);
+  TO.y = my - (my - TO.y) * (ns / TO.s);
+  TO.s = ns;
+  topoApply();
+}
+function topoOpen() {
+  const ov = document.getElementById('topo-overlay'), stage = document.getElementById('topo-stage');
+  const src = document.querySelector('#topo-diagram svg');
+  if (!ov || !stage || !src) return;
+  stage.innerHTML = '';
+  const clone = src.cloneNode(true);
+  clone.removeAttribute('id');
+  let nw = 0, nh = 0;
+  try { const bb = clone.getBBox(); nw = bb.width; nh = bb.height; } catch (e) { /* use viewBox/attrs */ }
+  if (!nw && src.viewBox && src.viewBox.baseVal) { nw = src.viewBox.baseVal.width; nh = src.viewBox.baseVal.height; }
+  TO.nw = nw || parseFloat(clone.getAttribute('width')) || 800;
+  TO.nh = nh || parseFloat(clone.getAttribute('height')) || 600;
+  clone.setAttribute('width', String(Math.round(TO.nw)));
+  clone.setAttribute('height', String(Math.round(TO.nh)));
+  clone.style.width = TO.nw + 'px';
+  clone.style.height = TO.nh + 'px';
+  clone.style.maxWidth = 'none';
+  stage.appendChild(clone);
+  ov.hidden = false;
+  requestAnimationFrame(topoFit);
+}
+function topoClose() {
+  const ov = document.getElementById('topo-overlay');
+  if (ov) ov.hidden = true;
+  const st = document.getElementById('topo-stage');
+  if (st) st.innerHTML = '';
+  TO.drag = null;
+}
+document.addEventListener('click', (e) => {
+  if (AE_PARENT_OVERLAY) return; // parent dashboard overlay handles hosted clicks
+  if (!e.target.closest || !e.target.closest('#topo-diagram') || e.target.closest('button, a')) return;
+  topoOpen();
+});
+document.getElementById('topo-close').addEventListener('click', topoClose);
+document.getElementById('topo-fit').addEventListener('click', topoFit);
+document.getElementById('topo-actual').addEventListener('click', () => {
+  const vp = document.getElementById('topo-viewport');
+  if (!vp) return;
+  const r = vp.getBoundingClientRect();
+  TO.x = (r.width - TO.nw) / 2; TO.y = (r.height - TO.nh) / 2; TO.s = 1;
+  topoApply();
+});
+document.getElementById('topo-zoom-in').addEventListener('click', () => {
+  const vp = document.getElementById('topo-viewport'); const r = vp.getBoundingClientRect();
+  topoZoomAt(r.left + r.width / 2, r.top + r.height / 2, 1.3);
+});
+document.getElementById('topo-zoom-out').addEventListener('click', () => {
+  const vp = document.getElementById('topo-viewport'); const r = vp.getBoundingClientRect();
+  topoZoomAt(r.left + r.width / 2, r.top + r.height / 2, 1 / 1.3);
+});
+document.getElementById('topo-viewport').addEventListener('wheel', (e) => {
+  e.preventDefault();
+  topoZoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0012));
+}, { passive: false });
+document.getElementById('topo-viewport').addEventListener('pointerdown', (e) => {
+  TO.drag = { x: e.clientX, y: e.clientY, ox: TO.x, oy: TO.y };
+  e.currentTarget.setPointerCapture(e.pointerId);
+});
+document.getElementById('topo-viewport').addEventListener('pointermove', (e) => {
+  if (!TO.drag) return;
+  TO.x = TO.drag.ox + (e.clientX - TO.drag.x);
+  TO.y = TO.drag.oy + (e.clientY - TO.drag.y);
+  topoApply();
+});
+document.getElementById('topo-viewport').addEventListener('pointerup', () => { TO.drag = null; });
+document.getElementById('topo-viewport').addEventListener('pointercancel', () => { TO.drag = null; });
+document.addEventListener('keydown', (e) => {
+  const ov = document.getElementById('topo-overlay');
+  if (ov && !ov.hidden && e.key === 'Escape') topoClose();
+});
 window.addEventListener('message', (e) => {
   if (e.origin && e.origin !== location.origin) return;
   if (e.data && e.data.type === 'ae-theme' && e.data.theme) {
     document.documentElement.dataset.theme = e.data.theme;
+    AE_PARENT_OVERLAY = !!e.data.diagramOverlay;
     aeApplyParentVars(e.data.vars);
     aeRenderDiagram();
   }

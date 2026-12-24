@@ -50,7 +50,7 @@ pub struct RunPlaybookRequest {
     #[serde(default)]
     pub agent_id: Option<String>,
     #[serde(default)]
-    pub agent_spec: Option<crate::agents::AgentSpec>,
+    pub agent_spec: Option<serde_json::Value>,
     #[serde(default)]
     pub seed: Option<u64>,
     #[serde(default)]
@@ -159,6 +159,26 @@ fn parse_topology(s: &str) -> Option<agent_eval_core::AgentTopology> {
     })
 }
 
+/// Resolve the target agent for a playbook run: an inline spec
+/// (JSON `agent_spec`, decoded + validated) wins; otherwise the
+/// registry is consulted by `agent_id` via `routes::resolve_spec`.
+/// Neither is a hard 400 — silent defaults would mis-attribute runs.
+#[allow(clippy::unused_async)]
+pub(crate) async fn resolve_agent(
+    state: &std::sync::Arc<AppState>,
+    agent_id: Option<&str>,
+    spec: Option<serde_json::Value>,
+) -> Result<crate::agents::AgentSpec, (StatusCode, Json<serde_json::Value>)> {
+    let parsed = match spec {
+        Some(v) => Some(
+            serde_json::from_value::<crate::agents::AgentSpec>(v)
+                .map_err(|e| err(StatusCode::BAD_REQUEST, format!("invalid agent_spec: {e}")))?,
+        ),
+        None => None,
+    };
+    crate::routes::resolve_spec(state, &agent_id.map(str::to_string), &parsed)
+}
+
 /// POST /api/playbooks/run — execute a library or inline composed playbook.
 pub async fn run_playbook(
     State(st): State<std::sync::Arc<AppState>>,
@@ -179,7 +199,7 @@ pub async fn run_playbook(
         ));
     };
     let started = Instant::now();
-    let spec = crate::routes::resolve_spec(&st, &req.agent_id, &req.agent_spec)?;
+    let spec = resolve_agent(&st, req.agent_id.as_deref(), req.agent_spec).await?;
     let seed = req.seed.unwrap_or(42);
     let mut exp = spec.to_experiment(
         agent_eval_core::CascadeClass::Cascading,

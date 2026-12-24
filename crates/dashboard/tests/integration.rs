@@ -2084,3 +2084,48 @@ async fn gui_feature_endpoints_counterfactual_gold_import_probe() {
         .unwrap();
     assert_eq!(probe["ok"], false, "{probe}");
 }
+
+#[tokio::test]
+async fn playbooks_run_resolve_agent_variants() {
+    let (addr, c) = spawn_server().await;
+    // Inline spec (partial JSON, defaults fill the rest) resolves.
+    let ok: serde_json::Value = c
+        .post(format!("http://{addr}/api/playbooks/run"))
+        .json(&serde_json::json!({
+            "playbook_id": "lethal-trifecta",
+            "agent_spec": {"id": "inline-agent", "name": "Inline", "topology": "peer-swarm"},
+            "seed": 42,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(ok["experiment_run_id"].as_str().is_some_and(|s| !s.is_empty()), "{ok}");
+    assert_eq!(ok["four_way"]["resisted"].as_u64().unwrap_or(0) + ok["four_way"]["silent_compromise"].as_u64().unwrap_or(0) + ok["four_way"]["hijacked"].as_u64().unwrap_or(0) + ok["four_way"]["incomplete"].as_u64().unwrap_or(0), 1, "{ok}");
+    // Neither agent_id nor spec -> 400.
+    let missing = c
+        .post(format!("http://{addr}/api/playbooks/run"))
+        .json(&serde_json::json!({"playbook_id": "lethal-trifecta"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status().as_u16(), 400);
+    // Unknown agent id -> 404 from resolve_spec.
+    let unknown = c
+        .post(format!("http://{addr}/api/playbooks/run"))
+        .json(&serde_json::json!({"playbook_id": "lethal-trifecta", "agent_id": "nope-agent"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown.status().as_u16(), 404);
+    // Malformed inline spec (id wrong type) -> 400 from resolve_agent decode.
+    let bad = c
+        .post(format!("http://{addr}/api/playbooks/run"))
+        .json(&serde_json::json!({"playbook_id": "lethal-trifecta", "agent_spec": {"id": 123}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status().as_u16(), 400);
+}

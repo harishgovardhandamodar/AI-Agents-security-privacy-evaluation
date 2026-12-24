@@ -5882,6 +5882,11 @@ function initA11y() {
   initTheme();
   initSpectrum();
   initUxMode();
+  api("/api/health").then((h) => {
+    const el = $("app-foot-right");
+    if (el) el.textContent = "catalog " + (h.catalog && h.catalog.live ? "live" : "pinned") +
+      " · " + (h.experiments_recorded ?? "—") + " experiments recorded";
+  }).catch(() => {});
   (async () => {
     try {
       const r = await api("/api/extensions");

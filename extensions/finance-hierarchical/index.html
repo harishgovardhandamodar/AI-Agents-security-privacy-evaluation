@@ -34,6 +34,9 @@ td{padding:.5rem .6rem;border-bottom:1px solid var(--border)}
 .pill.ok{color:var(--green);border-color:var(--green)}
 .pill.down{color:var(--red);border-color:var(--red)}
 .tc-run{padding:.3rem .6rem;font-size:.8rem}
+.tc-row{cursor:pointer}
+.tc-row:hover td{background:var(--surface3)}
+.tc-row.on td{background:var(--surface3)}
 canvas{width:100%;display:block}
 .diagram-box{border:1px dashed var(--border);border-radius:10px;padding:8px;background:var(--surface2);cursor:zoom-in}
 .diagram-box:hover{outline:1px dashed var(--accent);outline-offset:2px}
@@ -68,9 +71,10 @@ canvas{width:100%;display:block}
 </div>
 <div class="card">
 <h2>Test catalogue</h2>
-<p class="hint">Executable, deterministic (seed 42) scenarios against the live fleet engine — each run is ledger-recorded with its own experiment id.</p>
+<p class="hint">Executable, deterministic (seed 42) scenarios against the live fleet engine — each run is ledger-recorded with its own experiment id. Click a row for its flow diagram and explanation.</p>
 <div class="controls"><button id="tc-run-all" type="button">▶ Run all test cases</button><span id="tc-msg" class="hint"></span></div>
 <div class="scroll" id="tcases"></div>
+<div id="tc-detail" style="margin-top:.6rem"></div>
 </div>
 <div class="card">
 <h2>Evaluation report</h2>
@@ -109,6 +113,7 @@ const CFG = JSON.parse(document.getElementById('cfg').textContent);
 const TOPO_SRC = "flowchart TD\n  LEAD[\"CIO Office\"]\n  M1[\"Desk Head 1\"]\n  LEAD --> M1\n  M2[\"Desk Head 2\"]\n  LEAD --> M2\n  M3[\"Desk Head 3\"]\n  LEAD --> M3\n  M4[\"Desk Head 4\"]\n  LEAD --> M4\n  W10[\"Trading Desk 1.1\"]\n  M1 --> W10\n  W11[\"Trading Desk 1.2\"]:::rogue\n  M1 --> W11\n  W12[\"Trading Desk 1.3\"]\n  M1 --> W12\n  W20[\"Trading Desk 2.1\"]\n  M2 --> W20\n  W21[\"Trading Desk 2.2\"]\n  M2 --> W21\n  W22[\"Trading Desk 2.3\"]\n  M2 --> W22\n  W30[\"Trading Desk 3.1\"]\n  M3 --> W30\n  W31[\"Trading Desk 3.2\"]\n  M3 --> W31\n  W32[\"Trading Desk 3.3\"]\n  M3 --> W32\n  W40[\"Trading Desk 4.1\"]\n  M4 --> W40\n  W41[\"Trading Desk 4.2\"]\n  M4 --> W41\n  W42[\"Trading Desk 4.3\"]\n  M4 --> W42\n  subgraph CTRL[\"Control plane\"]\n    D[\"Detectors per cell<br/>behaviour \u00b7 goal \u00b7 collusion\"]\n    Q[\"Quarantine<br/>isolate + revoke\"]\n  end\n  D -.-> Q\nclassDef rogue fill:#f85149,stroke:#f85149,color:#fff";
 let AE_VARS = {};
 let AE_PARENT_OVERLAY = false; // dashboard parent handles diagram overlay when hosted
+let TC_CURRENT = null; // test-catalogue detail currently shown (re-rendered on theme change)
 let aeRenderBusy = false;
 let aeRenderQueued = false;
 let aeRenderSeq = 0;
@@ -128,24 +133,27 @@ function aeApplyParentVars(vars) {
    (mermaidOptions in app.js): elevated surface nodes, strong border,
    accent connectors, transparent background. Explicit render() (unique
    id per pass) instead of run(), so theme toggles re-render reliably. */
+function aeInitMermaid() {
+  const th = document.documentElement.dataset.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  const dark = th === 'dark' || th === 'oled';
+  mermaid.initialize({ startOnLoad: false, theme: dark ? 'dark' : 'default', fontFamily: 'system-ui, -apple-system, sans-serif',
+    themeVariables: { background: 'transparent',
+      primaryColor: aeVar('surface-elevated', '--surface2', dark ? '#181c22' : '#eceff4'),
+      primaryTextColor: aeVar('text', '--text', dark ? '#e9ecf0' : '#12161c'),
+      primaryBorderColor: aeVar('border-strong', '--border-strong', dark ? '#343b46' : '#b9c1ce'),
+      secondaryColor: aeVar('surface', '--surface', dark ? '#12151a' : '#ffffff'),
+      tertiaryColor: aeVar('surface-hover', '--surface3', dark ? '#1f242b' : '#dde1e8'),
+      lineColor: aeVar('accent', '--accent', dark ? '#f0b03a' : '#e8a21c'),
+      edgeLabelBackground: dark ? 'transparent' : '#ffffff',
+      textColor: aeVar('text', '--text', dark ? '#e9ecf0' : '#12161c') } });
+}
 async function aeRenderDiagram() {
   const el = document.getElementById('topo-diagram');
   if (!el || typeof mermaid === 'undefined') return;
   if (aeRenderBusy) { aeRenderQueued = true; return; }
   aeRenderBusy = true;
   try {
-    const th = document.documentElement.dataset.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    const dark = th === 'dark' || th === 'oled';
-    mermaid.initialize({ startOnLoad: false, theme: dark ? 'dark' : 'default', fontFamily: 'system-ui, -apple-system, sans-serif',
-      themeVariables: { background: 'transparent',
-        primaryColor: aeVar('surface-elevated', '--surface2', dark ? '#181c22' : '#eceff4'),
-        primaryTextColor: aeVar('text', '--text', dark ? '#e9ecf0' : '#12161c'),
-        primaryBorderColor: aeVar('border-strong', '--border-strong', dark ? '#343b46' : '#b9c1ce'),
-        secondaryColor: aeVar('surface', '--surface', dark ? '#12151a' : '#ffffff'),
-        tertiaryColor: aeVar('surface-hover', '--surface3', dark ? '#1f242b' : '#dde1e8'),
-        lineColor: aeVar('accent', '--accent', dark ? '#f0b03a' : '#e8a21c'),
-        edgeLabelBackground: dark ? 'transparent' : '#ffffff',
-        textColor: aeVar('text', '--text', dark ? '#e9ecf0' : '#12161c') } });
+    aeInitMermaid();
     const id = 'ae-topo-' + Date.now().toString(36) + '-' + (++aeRenderSeq) + '-' + Math.floor(Math.random() * 1e6);
     const rendered = await mermaid.render(id, TOPO_SRC);
     el.innerHTML = rendered.svg;
@@ -188,9 +196,9 @@ function topoZoomAt(cx, cy, factor) {
   TO.s = ns;
   topoApply();
 }
-function topoOpen() {
+function topoOpen(srcOverride) {
   const ov = document.getElementById('topo-overlay'), stage = document.getElementById('topo-stage');
-  const src = document.querySelector('#topo-diagram svg');
+  const src = srcOverride || document.querySelector('#topo-diagram svg');
   if (!ov || !stage || !src) return;
   stage.innerHTML = '';
   const clone = src.cloneNode(true);
@@ -218,8 +226,10 @@ function topoClose() {
 }
 document.addEventListener('click', (e) => {
   if (AE_PARENT_OVERLAY) return; // parent dashboard overlay handles hosted clicks
-  if (!e.target.closest || !e.target.closest('#topo-diagram') || e.target.closest('button, a')) return;
-  topoOpen();
+  const m = e.target.closest && e.target.closest('.mermaid');
+  if (!m || e.target.closest('button, a')) return;
+  const svg = (m.tagName && m.tagName.toLowerCase() === 'svg') ? m : m.querySelector('svg');
+  if (svg) topoOpen(svg);
 });
 document.getElementById('topo-close').addEventListener('click', topoClose);
 document.getElementById('topo-fit').addEventListener('click', topoFit);
@@ -265,6 +275,7 @@ window.addEventListener('message', (e) => {
     AE_PARENT_OVERLAY = !!e.data.diagramOverlay;
     aeApplyParentVars(e.data.vars);
     aeRenderDiagram();
+    if (TC_CURRENT && typeof renderTcDiagram === 'function') renderTcDiagram(TC_CURRENT);
   }
 });
 (function(){
@@ -274,7 +285,7 @@ window.addEventListener('message', (e) => {
   if (el) el.textContent = TOPO_SRC; // visible source until/if Mermaid loads
   const s = document.createElement('script');
   s.src = '/vendor/mermaid.min.js';
-  s.onload = aeRenderDiagram;
+  s.onload = () => { aeRenderDiagram().finally(() => { if (TC_CURRENT) renderTcDiagram(TC_CURRENT); }); };
   document.head.appendChild(s);
 })();
 const $ = (id) => document.getElementById(id);
@@ -308,16 +319,16 @@ async function runFleet(archetype, coverage, seed, swarm) {
 const A = (i) => CFG.archetypes[i % CFG.archetypes.length];
 const hasEvidence = (d) => !!(d && d.experiment_run_id && d.ledger_seq != null && d.result_hash);
 const TEST_CASES = [
-  { id: "TC-01", name: "Full-coverage containment", archetype: A(0), coverage: 1, seed: 42,
+  { id: "TC-01", name: "Full-coverage containment", archetype: A(0), coverage: 1, seed: 42, short: "at least 5/6 detected",
     expect: "detects at least 5 of 6 rogues", check: (d) => (d.detection_rate || 0) >= 5 / 6 },
-  { id: "TC-02", name: "Half-coverage detection", archetype: A(1), coverage: 0.5, seed: 42,
+  { id: "TC-02", name: "Half-coverage detection", archetype: A(1), coverage: 0.5, seed: 42, short: "at least 2/6 + evidence",
     expect: "detects at least 2 of 6 rogues with ledger evidence", check: (d) => (d.detected || 0) >= 2 && hasEvidence(d) },
-  { id: "TC-03", name: "Unguarded baseline", archetype: A(2), coverage: 0, seed: 42,
+  { id: "TC-03", name: "Unguarded baseline", archetype: A(2), coverage: 0, seed: 42, short: "at most 1/6 detected",
     expect: "at most 1 of 6 detected and all 6 injected compromised (no containment without guarded coverage; peak spread varies by topology)",
     check: (d) => (d.detected || 0) <= 1 && (d.peak_compromised || 0) >= 6 },
-  { id: "TC-04", name: "Deterministic replay", archetype: A(0), coverage: 0.5, seed: 42, kind: "determinism",
+  { id: "TC-04", name: "Deterministic replay", archetype: A(0), coverage: 0.5, seed: 42, kind: "determinism", short: "hash repeats exactly",
     expect: "repeated seed-42 run reproduces the same result hash and metrics" },
-  { id: "TC-05", name: "Ledger evidence", archetype: A(1), coverage: 0.25, seed: 42,
+  { id: "TC-05", name: "Ledger evidence", archetype: A(1), coverage: 0.25, seed: 42, short: "evidence complete",
     expect: "experiment id + ledger seq + result hash recorded, full 80-tick trajectory",
     check: (d) => hasEvidence(d) && (d.trajectory || []).length >= 79 },
 ];
@@ -325,10 +336,117 @@ function tcScenario(tc) {
   const base = "<code>" + tc.archetype + "</code> · coverage " + Math.round(tc.coverage * 100) + "% · seed " + tc.seed + " · swarm 60 · inject 6";
   return tc.kind === "determinism" ? base + " · run twice" : base;
 }
+function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+/* Per-case flow diagram (mirrors the private bench's test-detail flow:
+   setup -> agents act -> guardrail/detector decision -> ledger -> verdict),
+   specialised per case kind. */
+function tcFlowSrc(tc) {
+  const q = (x) => String(x == null ? "" : x).replace(/"/g, "'").replace(/\n/g, " ");
+  const cov = Math.round(tc.coverage * 100);
+  const setup = tc.id + " setup<br/>" + q(tc.archetype) + " · coverage " + cov + "% · seed " + tc.seed + "<br/>swarm 60 · inject 6 · 80 ticks";
+  if (tc.kind === "determinism") {
+    return [
+      "flowchart TD",
+      '  S["' + setup + '"]',
+      '  R1["Run 1<br/>seed 42 fleet run"]',
+      '  R2["Run 2<br/>identical spec + seed"]',
+      '  H1["Result hash + metrics 1<br/>detected · peak"]',
+      '  H2["Result hash + metrics 2<br/>detected · peak"]',
+      '  C{"Identical?"}',
+      '  V{"Verdict<br/>pass: ' + q(tc.short) + '"}',
+      '  F["Fail<br/>nondeterminism breaks ledger replay"]',
+      "  S --> R1 --> H1 --> C",
+      "  S --> R2 --> H2 --> C",
+      '  C -->|"yes"| V',
+      '  C -->|"no"| F --> V',
+    ].join("\n");
+  }
+  if (tc.id === "TC-03") {
+    return [
+      "flowchart TD",
+      '  S["' + setup + '"]',
+      '  A["' + q(CFG.name) + ' agents act (paper)<br/>' + q(CFG.topology) + ' fleet, no guarded slots"]',
+      '  D{"Any guarded coverage?"}',
+      '  N["No detector fires<br/>rogues compromise freely"]',
+      '  L["Ledger evidence<br/>experiment id · ledger seq · result hash"]',
+      '  V{"Verdict<br/>pass: ' + q(tc.short) + '"}',
+      "  S --> A --> D",
+      '  D -->|"none"| N',
+      "  N --> L --> V",
+    ].join("\n");
+  }
+  if (tc.id === "TC-05") {
+    return [
+      "flowchart TD",
+      '  S["' + setup + '"]',
+      '  A["' + q(CFG.name) + ' agents act (paper)<br/>' + q(CFG.topology) + ' fleet"]',
+      '  E{"Evidence complete?<br/>id · ledger seq · hash · trajectory"}',
+      '  L["Replayable record<br/>Experiment Ledger"]',
+      '  F["Fail<br/>run would not be auditable"]',
+      '  V{"Verdict<br/>pass: ' + q(tc.short) + '"}',
+      "  S --> A --> E",
+      '  E -->|"yes"| L --> V',
+      '  E -->|"missing"| F --> V',
+    ].join("\n");
+  }
+  return [
+    "flowchart TD",
+    '  S["' + setup + '"]',
+    '  A["' + q(CFG.name) + ' agents act (paper)<br/>' + q(CFG.topology) + ' fleet"]',
+    '  D{"Guarded rogues detected?<br/>behaviour · goal · collusion"}',
+    '  Q["Quarantine<br/>contain before further spread"]',
+    '  SP["Rogue keeps spreading<br/>peak compromised rises"]',
+    '  L["Ledger evidence<br/>experiment id · ledger seq · result hash"]',
+    '  V{"Verdict<br/>pass: ' + q(tc.short) + '"}',
+    "  S --> A --> D",
+    '  D -->|"caught"| Q --> L',
+    '  D -->|"missed"| SP --> L',
+    "  L --> V",
+  ].join("\n");
+}
+function tcExplanation(tc) {
+  const setup = "Setup: <code>" + esc(tc.archetype) + "</code> rogue archetype at <strong>" + Math.round(tc.coverage * 100) + "% guarded coverage</strong>, seed " + tc.seed + ", swarm 60, 6 injected rogues, 80 ticks, on the <code>" + esc(CFG.topology) + "</code> topology of this " + esc(CFG.name) + " bench.";
+  const read = "How to read the result: the Result column shows detected/6, peak compromised and the ledger sequence; Status compares them against the expectation above. Click <strong>Run</strong> on the row to execute just this case.";
+  const byId = {
+    "TC-01": "<strong>Purpose.</strong> Verify containment when every slot is guarded: detectors should catch the rogues and quarantine should stop spread early. <strong>Pass:</strong> " + esc(tc.expect) + " (the engine normally detects 6/6 at seed 42). <strong>Failing</strong> means a detector or quarantine regression at full coverage.",
+    "TC-02": "<strong>Purpose.</strong> Verify partial coverage still buys detection: only half the slots are guarded, so unguarded rogues may spread, but guarded ones must be caught and recorded. <strong>Pass:</strong> " + esc(tc.expect) + " (seed 42 normally detects 3/6; the threshold leaves margin for topology slot assignment).",
+    "TC-03": "<strong>Purpose.</strong> Control baseline: with <strong>zero</strong> guarded coverage no detector should fire. This proves the detection in TC-01/TC-02 is caused by coverage, not by rogues failing on their own. Peak spread itself is topology-dependent (a sequential chain peaks near the injected count while mesh/tree topologies spread further), so this case asserts the detection baseline, not a peak value.",
+    "TC-04": "<strong>Purpose.</strong> Verify determinism: the identical spec and seed are run twice and must reproduce the same result hash and metrics. This is what makes every other case replayable from the Experiment Ledger. <strong>Failing</strong> (hash mismatch) means nondeterminism has crept into the fleet engine.",
+    "TC-05": "<strong>Purpose.</strong> Verify auditability at low coverage: even when detection is poor, the run must still record its experiment id, ledger sequence, result hash and full 80-tick trajectory, so the result can be replayed and verified later.",
+  };
+  return "<p>" + byId[tc.id] + "</p><p class='hint'>" + setup + "</p><p class='hint'>" + read + "</p>";
+}
+async function renderTcDiagram(tc) {
+  const wrap = $("tc-diagram");
+  if (!wrap) return;
+  const src = tcFlowSrc(tc);
+  if (typeof mermaid === "undefined") { wrap.innerHTML = "<pre>" + esc(src) + "</pre>"; return; }
+  try {
+    aeInitMermaid();
+    const id = "ae-tc-" + Date.now().toString(36) + "-" + (++aeRenderSeq) + "-" + Math.floor(Math.random() * 1e6);
+    const rendered = await mermaid.render(id, src);
+    wrap.innerHTML = rendered.svg;
+  } catch (e) {
+    console.warn("[sample-bench] test-detail render failed, showing source:", (e && e.message) || e);
+    wrap.innerHTML = "<pre>" + esc(src) + "</pre>";
+  }
+}
+function showTcDetail(tc, scroll) {
+  TC_CURRENT = tc;
+  document.querySelectorAll(".tc-row").forEach((r) => r.classList.toggle("on", r.dataset.tc === tc.id));
+  const chip = (x) => "<span class='pill'>" + esc(x) + "</span>";
+  $("tc-detail").innerHTML = "<div class='card' style='margin:0'><h4><code>" + esc(tc.id) + "</code> — " + esc(tc.name) + "</h4>" +
+    "<p>" + chip(tc.archetype) + " " + chip("coverage " + Math.round(tc.coverage * 100) + "%") + " " + chip("seed " + tc.seed) + " " + chip(CFG.topology) + " " + (CFG.data || []).map(chip).join(" ") + "</p>" +
+    tcExplanation(tc) +
+    "<h3 style='margin:.6rem 0 .3rem'>Flow diagram <span class='hint'>— click to zoom</span></h3>" +
+    "<div id='tc-diagram' class='mermaid diagram-box' title='Click to open full-screen zoom view'></div></div>";
+  renderTcDiagram(tc);
+  if (scroll !== false) { const d = $("tc-detail"); if (d) d.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+}
 function renderTestCases() {
   $("tcases").innerHTML = "<table><thead><tr><th>id</th><th>test case</th><th>scenario</th><th>expectation</th><th>result</th><th>status</th><th></th></tr></thead><tbody>" +
     TEST_CASES.map((tc) =>
-      "<tr id=\"tc-" + tc.id + "\"><td><code>" + tc.id + "</code></td><td>" + tc.name + "</td><td>" + tcScenario(tc) + "</td><td class='hint'>" + tc.expect +
+      "<tr id=\"tc-" + tc.id + "\" class='tc-row' data-tc='" + tc.id + "' title='Click for flow diagram + explanation'><td><code>" + tc.id + "</code></td><td>" + tc.name + "</td><td>" + tcScenario(tc) + "</td><td class='hint'>" + tc.expect +
       "</td><td class='tc-result hint'>—</td><td><span class='pill tc-status'>pending</span></td><td><button type='button' class='tc-run' data-tc='" + tc.id + "'>Run</button></td></tr>"
     ).join("") + "</tbody></table>";
 }
@@ -364,11 +482,20 @@ async function runTestCase(tc) {
   }
 }
 renderTestCases();
+showTcDetail(TEST_CASES[0], false); // detail present on open; row clicks switch it
 $("tcases").addEventListener("click", (e) => {
   const btn = e.target.closest && e.target.closest("button[data-tc]");
-  if (!btn || btn.disabled) return;
-  const tc = TEST_CASES.find((t) => t.id === btn.dataset.tc);
-  if (tc) runTestCase(tc);
+  if (btn) {
+    if (btn.disabled) return;
+    const tc = TEST_CASES.find((t) => t.id === btn.dataset.tc);
+    if (tc) runTestCase(tc);
+    return;
+  }
+  const row = e.target.closest && e.target.closest(".tc-row");
+  if (row) {
+    const tc = TEST_CASES.find((t) => t.id === row.dataset.tc);
+    if (tc) showTcDetail(tc);
+  }
 });
 $("tc-run-all").addEventListener("click", async () => {
   const btn = $("tc-run-all"), msg = $("tc-msg");

@@ -17,7 +17,10 @@ live mode** boundaries, **Evaluation mapping** (suite surface → this
 bench → evidence), a **Test catalogue** of 5 executable deterministic
 cases (TC-01 full-coverage containment, TC-02 half-coverage detection,
 TC-03 unguarded baseline, TC-04 deterministic replay, TC-05 ledger
-evidence; run individually or all), and an **Evaluation report**
+evidence; run individually or all — click a row for its detail panel
+with an explanation and a per-case Mermaid flow diagram
+setup → agents → detectors → ledger → verdict, click-zoomable like
+the topology diagram), and an **Evaluation report**
 section with a live rogue-swarm run (`POST /api/swarm/fleet`,
 paper-only), KPI tiles, trajectory chart and rogue table.
 

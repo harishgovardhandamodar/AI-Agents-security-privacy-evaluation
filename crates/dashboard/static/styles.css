@@ -356,6 +356,8 @@ table.cons-table td.num, table.cons-table th.num { text-align: right; white-spac
 .fw-cell.active { outline: 2px solid var(--color-accent); }
 .fw-label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-muted); }
 .fw-value { font-size: 1.05rem; font-weight: 700; color: var(--color-text-strong); }
+.st-entry { padding: 0.45rem 0.2rem; border-bottom: 1px solid var(--color-border); }
+.st-stage { display: flex; gap: 0.4rem; align-items: center; margin: 0.3rem 0; }
 .mermaid { cursor: zoom-in; }
 .mermaid:hover { outline: 1px dashed color-mix(in srgb, var(--color-accent) 55%, transparent); outline-offset: 2px; }
 .diagram-overlay { position: fixed; inset: 0; z-index: 90; background: rgba(8, 10, 14, 0.9); display: flex; flex-direction: column; }

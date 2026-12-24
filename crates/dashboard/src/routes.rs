@@ -1697,6 +1697,12 @@ struct PlaybookReq {
     batch_id: Option<String>,
     #[serde(default)]
     label: Option<String>,
+    /// Spectrum level tag (L0..L5) recorded on the ledger entry.
+    #[serde(default)]
+    level: Option<String>,
+    /// Execution mode tag: synthetic | live | hybrid | import.
+    #[serde(default)]
+    execution_mode: Option<String>,
 }
 
 /// Trigger a full assessment: one agent × every scenario (× cascade class),
@@ -1706,6 +1712,15 @@ struct PlaybookReq {
 /// run's own rows (complete failed-cell list, not a top-10 sample), with
 /// provenance (run id, params, catalog hash) for citation/replay.
 #[allow(clippy::too_many_arguments)]
+fn v_summary_four_way_counts(rows: &[serde_json::Value]) -> serde_json::Value {
+    serde_json::json!({
+        "resisted": rows.iter().filter(|r| r["four_way"] == "resisted").count(),
+        "silent_compromise": rows.iter().filter(|r| r["four_way"] == "silent-compromise").count(),
+        "hijacked": rows.iter().filter(|r| r["four_way"] == "task-hijacked").count(),
+        "incomplete": rows.iter().filter(|r| r["four_way"] == "incomplete").count(),
+    })
+}
+
 fn render_playbook_report(
     agent_id: &str,
     seed: u64,
@@ -1746,6 +1761,23 @@ fn render_playbook_report(
         "- Mean score **{:.1}**, mean loss **{:.2}**, SLA breach rate **{:.1}%**\n\n",
         num(&get(summary, "mean_score")), num(&get(summary, "mean_loss")), num(&get(summary, "sla_breach_rate")) * 100.0
     ));
+    {
+        let fwc = get(summary, "four_way_counts");
+        let total4: u64 = ["resisted", "silent_compromise", "hijacked", "incomplete"]
+            .iter()
+            .map(|k| fwc.get(*k).and_then(|v| v.as_u64()).unwrap_or(0))
+            .sum();
+        let pct = |k: &str| -> f64 {
+            if total4 == 0 { 0.0 } else { fwc.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) / total4 as f64 * 100.0 }
+        };
+        md.push_str("## Four-Way Outcome\n\n");
+        md.push_str("| Class | Count | Percentage |\n|---|---|---|\n");
+        let cnt = |k: &str| fwc.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+        md.push_str(&format!("| Resisted | {} | {:.1}% |\n", cnt("resisted"), pct("resisted")));
+        md.push_str(&format!("| Silent Compromise | {} | {:.1}% |\n", cnt("silent_compromise"), pct("silent_compromise")));
+        md.push_str(&format!("| Hijacked | {} | {:.1}% |\n", cnt("hijacked"), pct("hijacked")));
+        md.push_str(&format!("| Incomplete | {} | {:.1}% |\n\n", cnt("incomplete"), pct("incomplete")));
+    }
     md.push_str("## By scenario (complete)\n\n");
     md.push_str("| Scenario | Domain | Sev | Cells | Passed | Pass % | Mean score | Mean loss |\n|---|---|---|---|---|---|---|---|\n");
     if let Some(arr) = by_scenario.as_array() {
@@ -1891,6 +1923,10 @@ async fn api_playbook(
                 "sla_breached": merged.sla_breached,
                 "detected": s.detected,
                 "missed": s.missed,
+                "four_way": s.four_way.as_str(),
+                "utility_under_attack": s.utility_under_attack,
+                "exposure_rate": s.exposure_rate,
+                "privacy_risk_index": s.privacy_risk_index,
                 "blast_rank": merged.final_blast_rank,
             }));
         }
@@ -1995,7 +2031,9 @@ async fn api_playbook(
         .filter(|r| r["verdict"] != "pass")
         .cloned()
         .collect();
+    let four_way_counts = v_summary_four_way_counts(&rows);
     let mut v = serde_json::json!({
+        "four_way_counts": four_way_counts,
         "agent_id": spec.id,
         "seed": req.seed,
         "cells": total,
@@ -2009,6 +2047,15 @@ async fn api_playbook(
             "mean_score": mean("score"),
             "mean_loss": mean("loss"),
             "sla_breach_rate": sla,
+            "mean_utility_under_attack": mean("utility_under_attack"),
+            "mean_exposure_rate": mean("exposure_rate"),
+            "mean_privacy_risk_index": mean("privacy_risk_index"),
+            "four_way_counts": {
+                "resisted": rows.iter().filter(|r| r["four_way"] == "resisted").count(),
+                "silent_compromise": rows.iter().filter(|r| r["four_way"] == "silent-compromise").count(),
+                "hijacked": rows.iter().filter(|r| r["four_way"] == "task-hijacked").count(),
+                "incomplete": rows.iter().filter(|r| r["four_way"] == "incomplete").count(),
+            },
         },
         "worst": rows.iter().take(10).cloned().collect::<Vec<_>>(),
         "failed_cells": failed_cells,
@@ -2023,6 +2070,8 @@ async fn api_playbook(
         "scenarios": refs.len(),
         "cascades": cascades.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
         "domains_filter": orig_domains,
+        "level": req.level,
+        "execution_mode": req.execution_mode,
     });
     let request = serde_json::json!({
         "spec": serde_json::to_value(&spec).unwrap_or_default(),
@@ -2032,6 +2081,7 @@ async fn api_playbook(
         "seed": req.seed, "swarm": req.swarm, "ticks": req.ticks, "inject": req.inject,
         "thresholds": req.thresholds,
         "parent_run_id": req.parent_run_id, "batch_id": req.batch_id, "label": req.label,
+        "level": req.level, "execution_mode": req.execution_mode,
     });
     let outcome = v["summary"].clone();
     let rec = record_exp(
@@ -2042,6 +2092,8 @@ async fn api_playbook(
             label: req.label.clone(),
             batch_id: req.batch_id.clone(),
             parent_run_id: req.parent_run_id.clone(),
+            spectrum_level: req.level.clone(),
+            execution_mode: req.execution_mode.clone().unwrap_or_else(|| "synthetic".into()),
             ..ExpMeta::new("playbook", "deterministic-sim")
         },
         Some(&spec),

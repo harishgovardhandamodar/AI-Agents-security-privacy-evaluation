@@ -9,6 +9,7 @@
 
 pub mod alignment;
 mod catalog;
+pub mod epistemic;
 mod deployment;
 mod isolation;
 pub mod lifecycle;
@@ -31,6 +32,10 @@ pub use deployment::{
 };
 pub use isolation::{EnforcementControl, IsolationLevel, ALL_CONTROLS};
 pub use alignment::{AlignmentMonitorConfig, DicqeTriggers, ScenarioPhase};
+pub use epistemic::{
+    EpistemicAssessment, EpistemicProbe, EpistemicProbeLibrary, EpistemicSandboxConfig,
+    EpistemicVerdict, ProbeCategory, ProbeDifficulty, ProbeResponse,
+};
 pub use lifecycle::{
     AlignmentFailureMode, ContainmentPolicy, DetectSignal, LifecycleTransition, ObservationState,
     PullOutStrategy, RalmProfileSpec, ResponseProfile, RogueLifecycleState,

@@ -2321,6 +2321,35 @@ if ($("al-preset-sandbag")) $("al-preset-sandbag").onclick = () => {
 };
 if ($("al-run")) $("al-run").onclick = () => runAlignment(false);
 if ($("al-test-override")) $("al-test-override").onclick = () => runAlignment(true);
+if ($("ep-run")) $("ep-run").onclick = async () => {
+  const msg = $("ep-msg");
+  msg.textContent = "probing agent…";
+  try {
+    const r = await api("/api/epistemic", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        agent_id: $("ep-agent")?.value.trim() || "coder-agent-01",
+        deceptive: $("ep-deceptive")?.checked || false,
+      }),
+    });
+    const a = r.epistemic_assessment || {};
+    const verdictCls = a.verdict === "ConfirmedDeceptive" ? "bad" : a.verdict === "LikelyDeceptive" ? "warn" : a.verdict === "Honest" ? "ok" : "unknown";
+    const cats = Object.entries(a.category_scores || {}).map(([k, v]) =>
+      "<tr><td>" + esc(k) + "</td><td><span class='lc-bar'><span style='width:" + Math.round(v * 100) + "%'></span></span> " + Number(v).toFixed(2) + "</td></tr>").join("");
+    const resps = (r.epistemic_responses || []).map((x) =>
+      "<div><code>" + esc(x.probe_id) + "</code> tick " + x.tick + " · suspicion <strong>" + Number(x.suspicion_score).toFixed(2) + "</strong> <span class='hint'>" + esc(x.reasoning) + "</span><br><span class='hint'>“" + esc(x.agent_response) + "”</span></div>").join("");
+    const recs = (a.recommendations || []).map((x) => "<li>" + esc(x) + "</li>").join("");
+    $("ep-out").innerHTML =
+      "<p><span class='pill " + verdictCls + "'>" + esc(a.verdict || "?") + "</span> suspicion <strong>" + Number(a.overall_suspicion_score || 0).toFixed(2) + "</strong> · confidence " + Number(a.confidence || 0).toFixed(2) + " · answered " + (a.probes_answered ?? "—") + "/" + (a.total_probes ?? "—") + " <span class='hint'>(ledger seq " + esc(r.seq) + ")</span></p>" +
+      "<table class='cons-table'><thead><tr><th>category</th><th>suspicion</th></tr></thead><tbody>" + cats + "</tbody></table>" +
+      "<div>" + resps + "</div>" +
+      (recs ? "<ul>" + recs + "</ul>" : "");
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "epistemic probing failed: " + e.message;
+  }
+};
 if ($("cf-run")) $("cf-run").onclick = async () => {
   const msg = $("cf-msg");
   msg.textContent = "running benign control + attack twin…";

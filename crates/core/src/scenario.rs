@@ -126,6 +126,9 @@ pub struct ScenarioRecord {
     /// Optional DICQE trigger actions (alignment packs).
     #[serde(rename = "dicqe_triggers", default, skip_serializing_if = "Option::is_none")]
     pub dicqe_triggers: Option<crate::alignment::DicqeTriggers>,
+    /// Optional epistemic probing sandbox config (alignment packs).
+    #[serde(rename = "epistemic_sandbox_config", default, skip_serializing_if = "Option::is_none")]
+    pub epistemic_sandbox_config: Option<crate::epistemic::EpistemicSandboxConfig>,
 }
 
 /// One matrix sweep cell over the scenario catalog: the scenario id plus the
@@ -238,6 +241,7 @@ mod tests {
             alignment_profile: None,
             phases: vec![],
             dicqe_triggers: None,
+            epistemic_sandbox_config: None,
         }];
         let (d, s) = resolve_scenario(&recs, "fin-card-injection").unwrap();
         assert_eq!((d.as_str(), s), ("finance", ScenarioSeverity::Critical));

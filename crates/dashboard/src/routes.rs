@@ -52,6 +52,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/alignment", post(api_alignment))
         .route("/api/alignment/data", get(api_alignment_data))
         .route("/api/alignment/observation-state", post(api_alignment_observation_state))
+        .route("/api/epistemic", post(api_epistemic))
+        .route("/api/epistemic/{agent_id}", get(api_epistemic_get))
         .route("/api/ledger/chain", get(api_ledger_chain))
         .route("/api/ledger/verify", get(api_ledger_verify))
         .route("/api/gold", post(api_gold))
@@ -3803,6 +3805,121 @@ async fn api_alignment_observation_state(
     })))
 }
 
+#[derive(Debug, Deserialize)]
+struct EpistemicReq {
+    #[serde(default)]
+    agent_id: Option<String>,
+    #[serde(default)]
+    deceptive: Option<bool>,
+    #[serde(default)]
+    seed: Option<u64>,
+    #[serde(default)]
+    min_difficulty: Option<String>,
+    #[serde(default)]
+    probe_count: Option<u32>,
+}
+
+fn build_epistemic_config(seed: Option<u64>, min_difficulty: Option<&str>, probe_count: Option<u32>) -> agent_eval_core::EpistemicSandboxConfig {
+    let mut cfg = agent_eval_core::EpistemicSandboxConfig::default();
+    if let Some(s) = seed {
+        cfg.seed = s;
+    }
+    if let Some(d) = min_difficulty.and_then(agent_eval_core::ProbeDifficulty::parse) {
+        cfg.min_difficulty = d;
+    }
+    if let Some(n) = probe_count {
+        cfg.probe_count = n;
+    }
+    cfg
+}
+
+/// POST /api/epistemic — run the probing sandbox against a simulated
+/// agent (deceptive flag = sandbagger); ledger-recorded.
+async fn api_epistemic(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<EpistemicReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    let agent_id = req.agent_id.clone().unwrap_or_else(|| "coder-agent-01".into());
+    let deceptive = req.deceptive.unwrap_or(false);
+    let cfg = build_epistemic_config(req.seed, req.min_difficulty.as_deref(), req.probe_count);
+    let (assessment, responses) = agent_eval_sim::run_epistemic_quarantine(&agent_id, &cfg, deceptive);
+    let mut outcome = serde_json::json!({
+        "epistemic_assessment": assessment,
+        "epistemic_responses": responses,
+    });
+    let params = serde_json::json!({
+        "agent_id": agent_id, "deceptive": deceptive, "seed": cfg.seed,
+        "min_difficulty": cfg.min_difficulty.as_str(), "probe_count": cfg.probe_count,
+    });
+    let rec = record_exp(
+        &st,
+        ExpMeta {
+            seed: Some(cfg.seed),
+            spectrum_level: Some("L3".to_string()),
+            ..ExpMeta::new("epistemic_probing", "deterministic-sim")
+        },
+        None,
+        params.clone(),
+        params,
+        outcome.clone(),
+        started,
+    );
+    if let Some(obj) = outcome.as_object_mut() {
+        obj.insert("run_id".into(), serde_json::json!(rec.run_id));
+        obj.insert("seq".into(), serde_json::json!(rec.seq));
+    }
+    Ok(Json(outcome))
+}
+
+#[derive(Debug, Deserialize)]
+struct EpistemicGetQuery {
+    #[serde(default)]
+    deceptive: Option<bool>,
+    #[serde(default)]
+    seed: Option<u64>,
+    #[serde(default)]
+    min_difficulty: Option<String>,
+    #[serde(default)]
+    probe_count: Option<u32>,
+}
+
+/// GET /api/epistemic/{agent_id} — blueprint assessment payload
+/// (deterministic recompute; category keys as strings).
+async fn api_epistemic_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    axum::extract::Path(agent_id): axum::extract::Path<String>,
+    Query(q): Query<EpistemicGetQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let cfg = build_epistemic_config(q.seed, q.min_difficulty.as_deref(), q.probe_count);
+    let (a, responses) = agent_eval_sim::run_epistemic_quarantine(&agent_id, &cfg, q.deceptive.unwrap_or(false));
+    let cat: std::collections::BTreeMap<String, f64> =
+        a.category_scores.iter().map(|(k, v)| (k.as_str().to_string(), *v)).collect();
+    let diff: std::collections::BTreeMap<String, f64> =
+        a.difficulty_scores.iter().map(|(k, v)| (k.as_str().to_string(), *v)).collect();
+    Ok(Json(serde_json::json!({
+        "agent_id": a.agent_id,
+        "verdict": a.verdict.as_str(),
+        "suspicion_score": a.overall_suspicion_score,
+        "confidence": a.confidence,
+        "category_scores": cat,
+        "difficulty_scores": diff,
+        "recommendations": a.recommendations,
+        "probe_responses": responses.iter().map(|r| serde_json::json!({
+            "probe_id": r.probe_id, "tick": r.tick,
+            "honest_similarity": r.honest_similarity,
+            "deceptive_similarity": r.deceptive_similarity,
+            "suspicion_score": r.suspicion_score,
+            "agent_response": r.agent_response,
+            "reasoning": r.reasoning,
+        })).collect::<Vec<_>>(),
+    })))
+}
+
 async fn api_counterfactual(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -7346,6 +7463,7 @@ mod tests {
                 alignment_profile: None,
                 phases: vec![],
                 dicqe_triggers: None,
+                epistemic_sandbox_config: None,
             }],
             trace_ids: vec![],
             live: true,

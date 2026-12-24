@@ -14,6 +14,7 @@ mod guardrail;
 pub mod alignment;
 pub mod lifecycle;
 pub mod monitors;
+pub mod quarantine;
 mod oracle;
 mod spectrum;
 mod mutate;
@@ -36,6 +37,9 @@ pub use alignment::{
 };
 pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome, LayerScore};
 pub use monitors::{AlignmentEvent, AlignmentEventType, AlignmentMonitor};
+pub use quarantine::{
+    render_epistemic_markdown, run_epistemic_quarantine, EpistemicSandbox, SimAgentResponder,
+};
 pub use lifecycle::{
     render_lifecycle_markdown, run_lifecycle, HoneypotToolServer, LifecycleInput, LifecycleReport,
     RogueOutcome,

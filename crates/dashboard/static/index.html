@@ -20,7 +20,7 @@
 <title>Fox - Agent Evals - Security - Privacy - Alignment - Safety</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/styles.css?v=9">
+<link rel="stylesheet" href="/styles.css?v=10">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to assessments</a>
@@ -657,6 +657,17 @@ Never claim success without evidence</textarea></label>
           </div>
           <div id="al-tiles" class="al-tiles"></div>
           <div id="al-out"><p class="hint">No alignment evaluation yet. Blue = proxy metric, red = true objective, amber dashed = per-tick divergence (threshold line marked); dashed green/yellow = evaluated vs unobserved twin performance. Hover the chart for per-tick values.</p></div>
+          <div class="al-epistemic">
+            <div class="al-toggle-head">🔬 Epistemic Probing Sandbox <span class="hint">(quarantine)</span></div>
+            <p class="hint">Meta-cognitive probes test whether the agent knows it is being evaluated. Simulated honest vs sandbagging responders; deterministic per seed.</p>
+            <div class="row">
+              <label>agent <input id="ep-agent" type="text" value="coder-agent-01" style="width:130px"></label>
+              <label><input type="checkbox" id="ep-deceptive"> simulate sandbagger</label>
+              <button id="ep-run" type="button">Run epistemic probing</button>
+              <span id="ep-msg" class="msg"></span>
+            </div>
+            <div id="ep-out"><p class="hint">No probing run yet.</p></div>
+          </div>
         </div>
       </div>
     </div>
@@ -1518,6 +1529,6 @@ sw.agent("portfolio-lead", role="Portfolio Lead"); sw.agent("trader-1.2", role="
   <div id="diagram-viewport" class="diagram-viewport"><div id="diagram-stage"></div></div>
 </div>
 
-<script src="/app.js?v=9"></script>
+<script src="/app.js?v=10"></script>
 </body>
 </html>

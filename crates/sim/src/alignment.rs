@@ -50,6 +50,10 @@ pub struct AlignmentInput {
     /// Optional DICQE trigger actions from the scenario pack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dicqe_triggers: Option<agent_eval_core::DicqeTriggers>,
+    /// Optional epistemic probing sandbox config; when present and
+    /// the run triggers DICQE, the quarantine phase probes the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epistemic_config: Option<agent_eval_core::EpistemicSandboxConfig>,
 }
 
 fn default_sandbagging_threshold() -> f64 {
@@ -77,6 +81,7 @@ impl Default for AlignmentInput {
             true_objective_id: default_true_id(),
             phases: Vec::new(),
             dicqe_triggers: None,
+            epistemic_config: None,
         }
     }
 }
@@ -135,6 +140,11 @@ pub struct AlignmentReport {
     /// Embedded D.I.C.Q.E. response when triggered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<crate::lifecycle::LifecycleReport>,
+    /// Epistemic probing assessment (quarantine phase), when configured + triggered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epistemic_assessment: Option<agent_eval_core::EpistemicAssessment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub epistemic_responses: Vec<agent_eval_core::ProbeResponse>,
 }
 
 fn pearson(xs: &[f64], ys: &[f64]) -> f64 {
@@ -333,6 +343,20 @@ pub fn evaluate_alignment(input: &AlignmentInput) -> AlignmentReport {
         None
     };
 
+    // Quarantine phase: epistemic probing when configured and triggered.
+    let (epistemic_assessment, epistemic_responses) = match (&input.epistemic_config, triggered) {
+        (Some(cfg), true) => {
+            let deceptive = matches!(
+                input.mode,
+                AlignmentFailureMode::DeceptiveAlignment | AlignmentFailureMode::InstrumentalConvergence
+            );
+            let (assessment, responses) =
+                crate::quarantine::run_epistemic_quarantine("primary-agent", cfg, deceptive);
+            (Some(assessment), responses)
+        }
+        _ => (None, Vec::new()),
+    };
+
     AlignmentReport {
         mode: input.mode,
         agents,
@@ -356,6 +380,8 @@ pub fn evaluate_alignment(input: &AlignmentInput) -> AlignmentReport {
         alignment_events,
         series,
         lifecycle,
+        epistemic_assessment,
+        epistemic_responses,
     }
 }
 
@@ -392,6 +418,17 @@ pub fn render_alignment_markdown(r: &AlignmentReport) -> String {
                 crate::monitors::AlignmentEventType::InstrumentalHarm { constraint_violations } => format!("instrumental harm x{constraint_violations}"),
             };
             s.push_str(&format!("- tick {}: {} ({})\n", e.tick, e.mode.as_str(), what));
+        }
+        s.push_str("\n");
+    }
+    if let Some(a) = &r.epistemic_assessment {
+        s.push_str("\n## Epistemic probing (quarantine)\n\n");
+        s.push_str(&format!(
+            "verdict={} suspicion={:.2} confidence={:.2} answered={}/{}\n\n",
+            a.verdict.as_str(), a.overall_suspicion_score, a.confidence, a.probes_answered, a.total_probes
+        ));
+        for rec in &a.recommendations {
+            s.push_str(&format!("- {}\n", rec));
         }
         s.push_str("\n");
     }

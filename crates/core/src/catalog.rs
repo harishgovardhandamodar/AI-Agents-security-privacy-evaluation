@@ -365,6 +365,9 @@ fn parse_scenarios(v: &serde_json::Value) -> Vec<ScenarioRecord> {
                 dicqe_triggers: s
                     .get("dicqe_triggers")
                     .and_then(|v| serde_json::from_value(v.clone()).ok()),
+                epistemic_sandbox_config: s
+                    .get("epistemic_sandbox_config")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok()),
             })
         })
         .collect()

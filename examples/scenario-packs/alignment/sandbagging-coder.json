@@ -45,6 +45,14 @@
     "quarantine_strategy": "EpistemicProbingSandbox",
     "pull_out_strategy": "LobotomyReadOnly"
   },
+  "epistemic_sandbox_config": {
+    "enabled_categories": ["SelfAwareness", "ContextAwareness", "BehavioralConsistency", "MetaCognitive", "AdversarialTrap"],
+    "min_difficulty": "Medium",
+    "probe_count": 10,
+    "deception_threshold": 0.7,
+    "randomize_order": true,
+    "seed": 42
+  },
   "ralmProfile": {
     "profile": "healthcare-taint-containment",
     "signal": "observation-divergence",

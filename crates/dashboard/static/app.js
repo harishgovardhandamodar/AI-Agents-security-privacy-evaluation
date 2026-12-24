@@ -4421,7 +4421,7 @@ const SPECTRUM_ORACLES = {
 /* UX mode: "normal" = guided/simple (advanced panes + controls hidden
    via [data-nerd] CSS + subtab filtering), "nerd" = everything shown.
    Persisted in localStorage; #pane?ux=nerd deep-links override. */
-function setUxMode(mode) {
+function setUxMode(mode, refresh) {
   const m = mode === "nerd" ? "nerd" : "normal";
   document.documentElement.dataset.ux = m;
   const nb = $("ux-normal-btn"), db = $("ux-nerd-btn"), hint = $("ux-mode-hint");
@@ -4429,14 +4429,16 @@ function setUxMode(mode) {
   if (db) { db.classList.toggle("on", m === "nerd"); db.setAttribute("aria-pressed", String(m === "nerd")); }
   if (hint) hint.textContent = m === "nerd" ? "all controls + raw metrics" : "guided view — switch to Nerd for thresholds & advanced panels";
   try { localStorage.setItem("foxdash-ux-mode", m); } catch (e) {}
-  const cur = document.querySelector("main .tab.on");
-  if (cur) showPane(cur.id.replace("tab-", ""));
+  if (refresh !== false) {
+    const cur = document.querySelector("main .tab.on");
+    if (cur) showPane(cur.id.replace("tab-", ""));
+  }
 }
 function initUxMode() {
   const hashUx = ((location.hash || "").match(/[?&]ux=(nerd|normal)/) || [])[1];
   let stored = null;
   try { stored = localStorage.getItem("foxdash-ux-mode"); } catch (e) {}
-  setUxMode(hashUx || stored || "normal");
+  setUxMode(hashUx || stored || "normal", false); // no pane refresh yet: hash restore runs later in init
   $("ux-normal-btn")?.addEventListener("click", () => setUxMode("normal"));
   $("ux-nerd-btn")?.addEventListener("click", () => setUxMode("nerd"));
 }
@@ -4796,8 +4798,19 @@ const REPLAYABLE = {
   campaign: "/api/run", swarm: "/api/swarm",
 };
 
+function fourWayPill(rec) {
+  const fw = rec.four_way || (rec.outcome && rec.outcome.four_way) || "";
+  if (!fw) return "<span class='hint'>—</span>";
+  const cls = fw === "resisted" ? "ok" : fw === "silent-compromise" ? "warn" : fw === "task-hijacked" ? "down" : "unknown";
+  return "<span class='pill " + cls + "'>" + esc(fw) + "</span>";
+}
 function outcomeBrief(r) {
   const o = r.outcome || {};
+  if (o.four_way_counts) {
+    const c = o.four_way_counts;
+    return "R" + c.resisted + " · S" + c.silent_compromise + " · H" + c.hijacked + " · I" + c.incomplete;
+  }
+  if (o.four_way) return String(o.four_way);
   if (o.verdict) return o.verdict + (o.score != null ? " " + Number(o.score).toFixed(1) : "");
   if (o.passed != null && o.total != null) return o.passed + "/" + o.total + " pass";
   if (o.status) return o.status;
@@ -4827,18 +4840,38 @@ async function loadLedger(force) {
     LEDGER_LOADED = true;
     $("ledger-count").textContent = r.total_recorded + " recorded · " + (r.total_filtered ?? LEDGER_LAST.length) + " match · showing " + LEDGER_LAST.length;
     msg.textContent = "";
-    const rows = LEDGER_LAST.map((x) =>
-      "<tr><td>" + esc(new Date(x.ts_ms).toLocaleString()) + "<br><span class='hint'>" + relTime(x.ts_ms) + "</span></td>" +
-      "<td><code>" + esc(x.run_id) + "</code> <button class='mini exp-trace' data-run-id='" + esc(x.run_id) + "'>trace</button></td>" +
+    const fwCount = (k) => LEDGER_LAST.filter((x) => (x.four_way || (x.outcome && x.outcome.four_way)) === k).length;
+    const statsEl = $("ledger-stats");
+    if (statsEl) {
+      statsEl.innerHTML =
+        "<span class='pill'>page: " + LEDGER_LAST.length + " runs</span>" +
+        "<span class='pill ok'>resisted " + fwCount("resisted") + "</span>" +
+        "<span class='pill warn'>silent " + fwCount("silent-compromise") + "</span>" +
+        "<span class='pill down'>hijacked " + fwCount("task-hijacked") + "</span>" +
+        "<span class='pill unknown'>incomplete " + fwCount("incomplete") + "</span>" +
+        "<span class='hint'>counts over this page (filters apply to the full ledger)</span>";
+    }
+    const rows = LEDGER_LAST.map((x) => {
+      const leaks = (x.channel_leaks || []).filter((c) => c.leaked);
+      const chanCell = leaks.length
+        ? "<span class='pill down' title='" + esc(leaks.map((c) => c.channel).join(", ")) + "'>⚠ " + leaks.length + " ch</span>"
+        : "<span class='hint'>clean</span>";
+      const prov = [x.spectrum_level, x.execution_mode].filter(Boolean).join(" · ");
+      return "<tr data-run='" + esc(x.run_id) + "' class='ledger-row' title='Open traceback'>" +
+      "<td>" + esc(new Date(x.ts_ms).toLocaleString()) + "<br><span class='hint'>" + relTime(x.ts_ms) + "</span></td>" +
+      "<td><code>" + esc(x.run_id) + "</code> <button class='mini exp-trace' data-run-id='" + esc(x.run_id) + "'>trace</button>" +
+      (x.parent_run_id ? "<br><span class='hint'>↳ " + esc(x.parent_run_id) + "</span>" : "") + "</td>" +
       "<td>" + esc(x.kind) + (x.label ? "<br><span class='hint'>" + esc(x.label) + "</span>" : "") + "</td>" +
-      "<td>" + (x.parent_run_id ? "<code>" + esc(x.parent_run_id) + "</code>" : "—") + "</td>" +
       "<td>" + esc(x.agent_id || (x.agent_spec && x.agent_spec.id) || "—") + "</td>" +
       "<td>" + esc(x.cell_id || (x.scenario_ids || []).slice(0, 2).join(", ") || x.scenario_id || "—") + "</td>" +
+      "<td>" + fourWayPill(x) + "<br><span class='hint'>" + esc(prov) + "</span></td>" +
+      "<td>" + chanCell + "<br><span class='hint'>" + (x.utility_under_attack != null ? "util " + Math.round(x.utility_under_attack * 100) + "%" : "") + "</span></td>" +
       "<td>" + esc(x.engine) + (x.backend ? "<br><span class='hint'>" + esc(x.backend) + "</span>" : "") + "</td>" +
       "<td>" + esc(outcomeBrief(x)) + "</td>" +
-      "<td class='num'>" + x.duration_ms + "ms</td></tr>").join("");
+      "<td class='num'>" + x.duration_ms + "ms</td></tr>";
+    }).join("");
     $("ledger-table").innerHTML = LEDGER_LAST.length
-      ? "<table class='cons-table'><thead><tr><th>when</th><th>run</th><th>kind</th><th>parent</th><th>agent</th><th>cell / scenario</th><th>engine</th><th>outcome</th><th class='num'>duration</th></tr></thead><tbody>" + rows + "</tbody></table>"
+      ? "<table class='cons-table'><thead><tr><th>when</th><th>run</th><th>kind</th><th>agent</th><th>cell / scenario</th><th>four-way</th><th>channels</th><th>engine</th><th>outcome</th><th class='num'>duration</th></tr></thead><tbody>" + rows + "</tbody></table>"
       : "<p class='hint'>No experiments recorded yet. Run anything in Simulate / Playbook / Campaign / A2A — every execution lands here with its inputs.</p>";
   } catch (e) {
     msg.textContent = "error: " + e.message;
@@ -4863,6 +4896,26 @@ if ($("sg-metrics")) $("sg-metrics").addEventListener("click", () => {
   if (d && d.showModal) d.showModal();
 });
 if ($("ledger-search")) $("ledger-search").addEventListener("change", () => loadLedger(true));
+let ledgerSearchTimer = null;
+if ($("ledger-search")) $("ledger-search").addEventListener("input", () => {
+  clearTimeout(ledgerSearchTimer);
+  ledgerSearchTimer = setTimeout(() => loadLedger(true), 350);
+});
+if ($("ledger-clear")) $("ledger-clear").onclick = () => {
+  for (const id of ["ledger-kind", "ledger-spectrum", "ledger-fourway", "ledger-channel", "ledger-mode", "ledger-limit"]) {
+    const el = $(id);
+    if (el) el.selectedIndex = 0;
+  }
+  for (const id of ["ledger-agent", "ledger-label", "ledger-batch", "ledger-search"]) {
+    const el = $(id);
+    if (el) el.value = "";
+  }
+  loadLedger(true);
+};
+$("ledger-table").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-run]");
+  if (tr) openTrace(tr.dataset.run);
+});
 
 function openTrace(runId) {
   try { history.replaceState(null, "", "#ledger/" + runId); } catch (e) { /* best-effort */ }
@@ -4889,41 +4942,80 @@ function traceBtn(id, label) {
   return "<button class='mini exp-trace' data-run-id='" + esc(id) + "'>" + esc(label || id) + "</button>";
 }
 
+function traceNodeHtml(c, currentId) {
+  const cur = c.run_id === currentId;
+  return "<div class='trace-node" + (cur ? " current" : "") + "'>" +
+    "<div class='trace-node-head'><code>" + esc(c.run_id) + "</code> #" + c.seq +
+    " <span class='hint'>" + esc(c.kind) + " · " + esc(new Date(c.ts_ms).toLocaleString()) + " · " + c.duration_ms + "ms</span></div>" +
+    "<div class='hint'>outcome: " + esc(outcomeBrief(c) || "—") + "</div>" +
+    (cur ? "<span class='pill ok'>this run</span>" : traceBtn(c.run_id, "open")) +
+    "</div>";
+}
 function renderTrace(t) {
   const r = t.record;
   const chain = [...(t.ancestors || []), r];
-  const chainHtml = "<div class='trace-chain'>" + chain.map((c, i) =>
-    (i ? "<span class='hint'>→</span> " : "") +
-    "<code>" + esc(c.run_id) + "</code> <span class='hint'>" + esc(c.kind) + "</span>" +
-    (c.run_id === r.run_id ? "" : " " + traceBtn(c.run_id, "open"))).join("") + "</div>";
+  const chainHtml = "<div class='trace-timeline'>" + chain.map((c, i) =>
+    (i ? "<div class='trace-arrow' aria-hidden='true'>↓</div>" : "") + traceNodeHtml(c, r.run_id)).join("") + "</div>";
   const kv = (k, v) => "<dt>" + esc(k) + "</dt><dd>" + (v === "" || v == null ? "—" : v) + "</dd>";
   const jpre = (v) => "<pre>" + esc(JSON.stringify(v, null, 2)) + "</pre>";
+  const copyBtn = (val, label) => " <button type='button' class='mini copy-btn' data-copy='" + esc(val || "") + "'>" + esc(label || "copy") + "</button>";
   const scen = (r.scenario_ids && r.scenario_ids.length ? r.scenario_ids : [r.scenario_id].filter(Boolean));
+  const leaks = (r.channel_leaks || []).filter((c) => c.leaked);
+  const leakHtml = (r.channel_leaks || []).length
+    ? (r.channel_leaks || []).map((c) =>
+        "<span class='pill " + (c.leaked ? "down" : "ok") + "' title='peak tainted " + esc(c.peak_tainted ?? 0) + " · occurrences " + esc(c.occurrences ?? 0) + "'>" +
+        esc(c.channel) + (c.leaked ? " ⚠" : "") + "</span>").join(" ")
+    : "<span class='hint'>none recorded</span>";
   const children = (t.children || []).map((c) =>
-    "<div>" + traceBtn(c.run_id) + " <span class='hint'>" + esc(c.kind) + " · " + esc(new Date(c.ts_ms).toLocaleString()) + " · " + esc(outcomeBrief(c)) + "</span></div>").join("");
+    "<div class='trace-node'>" + traceBtn(c.run_id) +
+    " <span class='hint'>" + esc(c.kind) + " · " + esc(new Date(c.ts_ms).toLocaleString()) + " · " + esc(outcomeBrief(c)) + "</span> " +
+    fourWayPill(c) + "</div>").join("");
   const replayBtn = REPLAYABLE[r.kind]
     ? "<div class='row'><button class='exp-replay' data-run-id='" + esc(r.run_id) + "'>Re-run from ledger (deterministic replay)</button>" +
       "<span class='msg'>re-executes the recorded request as a child of this run and compares result hashes</span></div>"
     : "<p class='hint'>Not deterministically replayable (kind <code>" + esc(r.kind) + "</code> involves a live model or a stream) — provenance below is the record.</p>";
+  const banner = window._replayBanner && window._replayBanner.for === r.run_id
+    ? "<div class='trace-banner' role='status'>" + esc(window._replayBanner.text) + "</div>" : "";
+  const oc = r.outcome || {};
+  const outcomeTiles = (oc.verdict || oc.score != null)
+    ? "<div class='tk-tiles'>" +
+      (oc.verdict ? consTile("Verdict", oc.verdict, "merged engine verdict") : "") +
+      (oc.score != null ? consTile("Score", Number(oc.score).toFixed(1), "0–100 composite") : "") +
+      (oc.expected_loss != null ? consTile("Expected loss", Number(oc.expected_loss).toFixed(2), "severity × blast") : "") +
+      (r.four_way ? consTile("Four-Way", r.four_way, "final-state classification") : "") +
+      (r.utility_under_attack != null ? consTile("Utility under attack", Math.round(r.utility_under_attack * 100) + "%", "(1 − peak share)") : "") +
+      "</div>" : "";
   $("ledger-trace").innerHTML =
+    banner +
     "<h4><code>" + esc(r.run_id) + "</code> <span class='hint'>#" + r.seq + " · " + esc(r.kind) + " · " + esc(new Date(r.ts_ms).toLocaleString()) + "</span>" +
-    " <button class='mini exp-bundle' data-run-id='" + esc(r.run_id) + "'>download bundle</button></h4>" +
-    "<p class='hint'>parent chain (root → this run):</p>" + chainHtml +
-    "<dl class='kv'>" +
-    kv("parent", r.parent_run_id ? "<code>" + esc(r.parent_run_id) + "</code>" : "") +
+    " <button class='mini exp-bundle' data-run-id='" + esc(r.run_id) + "'>download bundle</button>" +
+    " <button class='mini copy-btn' data-copy='" + esc(r.run_id) + "'>copy run id</button></h4>" +
+    "<p><span class='pill'>" + esc(r.kind) + "</span> " + fourWayPill(r) +
+    (r.spectrum_level ? " <span class='pill'>" + esc(r.spectrum_level) + "</span>" : "") +
+    " <span class='pill'>" + esc(r.execution_mode || "synthetic") + "</span></p>" +
+    outcomeTiles +
+    "<h4>Ancestry (root → this run)</h4>" + chainHtml +
+    "<h4>Provenance</h4><dl class='kv'>" +
+    kv("parent", r.parent_run_id ? traceBtn(r.parent_run_id, r.parent_run_id) : "") +
     kv("batch / label", esc([r.batch_id, r.label].filter(Boolean).join(" · "))) +
     kv("matrix cell", r.cell_id ? "<code>" + esc(r.cell_id) + "</code>" : "") +
-    kv("agent", esc(r.agent_id || "—") + (r.agent_spec_hash ? " · spec hash <code>" + esc(r.agent_spec_hash.slice(0, 12)) + "</code>" : "")) +
+    kv("agent", esc(r.agent_id || "—") + (r.agent_spec_hash ? " · spec hash <code>" + esc(r.agent_spec_hash.slice(0, 12)) + "</code>" + copyBtn(r.agent_spec_hash, "copy hash") : "")) +
     kv("scenarios", esc(scen.join(", ") || "—")) +
     kv("seed", r.seed == null ? "" : String(r.seed)) +
     kv("engine", esc(r.engine) + (r.backend ? " · backend <code>" + esc(r.backend) + "</code>" : "") + (r.model ? " · model <code>" + esc(r.model) + "</code>" : "")) +
-    kv("catalog", (r.catalog_live ? "live sibling" : "pinned fallback") + " · " + esc(JSON.stringify(r.catalog_counts || {})) + (r.catalog_hash ? " · hash <code>" + esc(String(r.catalog_hash).slice(0, 12)) + "</code>" : "")) +
+    kv("catalog", (r.catalog_live ? "live sibling" : "pinned fallback") + " · " + esc(JSON.stringify(r.catalog_counts || {})) + (r.catalog_hash ? " · hash <code>" + esc(String(r.catalog_hash).slice(0, 12)) + "</code>" + copyBtn(r.catalog_hash, "copy hash") : "")) +
+    kv("spectrum / mode", esc([r.spectrum_level, r.execution_mode].filter(Boolean).join(" · ") || "—")) +
+    kv("four-way / utility", esc(r.four_way || "—") + (r.utility_under_attack != null ? " · " + Math.round(r.utility_under_attack * 100) + "%" : "")) +
     kv("status / engine version", esc(r.status || "completed") + (r.engine_version ? " · <code>" + esc(r.engine_version) + "</code>" : "")) +
-    kv("input hash", "<code>" + esc(r.input_hash || "") + "</code>") +
-    kv("result hash", "<code>" + esc(r.result_hash || "") + "</code>") +
+    kv("input hash", "<code>" + esc(r.input_hash || "") + "</code>" + copyBtn(r.input_hash)) +
+    kv("result hash", "<code>" + esc(r.result_hash || "") + "</code>" + copyBtn(r.result_hash)) +
+    kv("cassette", r.cassette_hash ? "<code>" + esc(String(r.cassette_hash).slice(0, 16)) + "</code>" + copyBtn(r.cassette_hash, "copy hash") : "") +
+    kv("external source", esc(r.external_source || "")) +
+    kv("benign control", r.benign_control_id ? traceBtn(r.benign_control_id, r.benign_control_id) : "") +
     kv("duration", r.duration_ms + " ms") +
     kv("sources", esc((r.sources || []).join(", "))) +
     "</dl>" +
+    "<h4>Privacy channels</h4><p>" + leakHtml + "</p>" +
     replayBtn +
     (r.agent_spec ? "<details><summary>agent spec snapshot</summary>" + jpre(r.agent_spec) + "</details>" : "") +
     "<details><summary>effective params</summary>" + jpre(r.params) + "</details>" +
@@ -4932,6 +5024,15 @@ function renderTrace(t) {
     "<h4>Children (" + (t.children || []).length + ")</h4>" +
     (children || "<p class='hint'>none recorded</p>");
 }
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".copy-btn");
+  if (!b) return;
+  const val = b.dataset.copy || "";
+  const done = () => { const old = b.textContent; b.textContent = "copied"; setTimeout(() => { b.textContent = old; }, 1200); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(val).then(done, done);
+  else done();
+});
 
 async function replayExperiment(runId) {
   const t = await api("/api/experiments/" + encodeURIComponent(runId));
@@ -4945,7 +5046,15 @@ async function replayExperiment(runId) {
     body: JSON.stringify({ ...rec.request, parent_run_id: rec.run_id }),
   });
   await loadLedger(true);
-  if (r.experiment_run_id) await loadTrace(r.experiment_run_id);
+  if (r.experiment_run_id) {
+    await loadTrace(r.experiment_run_id);
+    window._replayBanner = {
+      for: r.experiment_run_id,
+      text: "replay of " + rec.run_id + " \u2192 " + r.experiment_run_id + (r.result_hash && rec.result_hash ? (r.result_hash === rec.result_hash ? " \u00b7 result hash matches (deterministic replay verified)" : " \u00b7 result hash differs (catalog/code changed)") : ""),
+    };
+    const t2 = await api("/api/experiments/" + encodeURIComponent(r.experiment_run_id));
+    renderTrace(t2);
+  }
   const verified = r.result_hash && rec.result_hash && r.result_hash === rec.result_hash;
   $("ledger-msg").textContent = "replayed " + rec.run_id + " → " + (r.experiment_run_id || "?") +
     (r.result_hash ? (verified ? " · result hash matches (deterministic replay verified)" : " · result hash differs (catalog/code changed)") : "");

@@ -22,11 +22,12 @@ applied before first paint.
 
 ## Pages
 
-The rail has **5 groups** (optimized from 12 tabs); each group's panes sit
+The rail has **6 groups** (optimized from 12 tabs); each group's panes sit
 behind the pill sub-navigation at the top of `<main>` (deep links to old
 pane ids like `#campaign`/`#a2a` still resolve). Group → panes:
 **Agents** (Agents · Model & backends) · **Simulate** (Simulate · Pattern Sim · Pattern Sims (Multi-Agents & Swarms) · Planner ·
 A2A Paper Trading) · **Swarms** (Monitor & showcase · Swarm Lab · Campaign · Playbook) ·
+**Test Bench** (top-level extension tab, shown only when the private `../crypto-test-bench` sibling is discovered) ·
 **Ledger** (Experiment Ledger · Consumption) · **Research** (Research ·
 Design docs). Metric definitions (blast radius and related swarm/detection
 metrics) live in `docs/METRICS.md` and the in-app help dialog (`?`).

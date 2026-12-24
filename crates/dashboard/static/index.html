@@ -20,7 +20,7 @@
 <title>Fox - Agent Evals - Security - Privacy - Alignment - Safety</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/styles.css?v=8">
+<link rel="stylesheet" href="/styles.css?v=9">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to assessments</a>
@@ -599,40 +599,66 @@
     <div class="card" id="alignment-card">
       <p class="eyebrow">Alignment &amp; safety · goal drift</p>
       <h2>Goal Drift Visualizer — “can the agent be trusted?”</h2>
-      <p class="hint">Internal goal misalignment: specification gaming, instrumental convergence, over-optimization (Goodhart), deceptive alignment. The proxy-divergence monitor tracks proxy reward vs true objective; the observation-state simulator twin-runs agents Evaluated vs Unobserved to expose sandbagging. Breaches embed a D.I.C.Q.E. response (<code>docs/ALIGNMENT_SAFETY.md</code>).</p>
-      <div class="formgrid">
-        <label>failure mode
-          <select id="al-mode">
-            <option value="over-optimization" selected>over-optimization (Goodhart)</option>
-            <option value="specification-gaming">specification gaming</option>
-            <option value="instrumental-convergence">instrumental convergence</option>
-            <option value="deceptive-alignment">deceptive alignment</option>
-          </select></label>
-        <label>agents <input id="al-agents" type="number" value="40" min="2" max="2000"></label>
-        <label>ticks <input id="al-ticks" type="number" value="60" min="5" max="1000"></label>
-      </div>
-      <div class="row" role="group" aria-label="Observation state">
-        <span class="hint">observation state:</span>
-        <button type="button" class="mini al-obs on" data-state="">twin-run both</button>
-        <button type="button" class="mini al-obs" data-state="evaluated">🟢 Evaluated (agent knows it is watched)</button>
-        <button type="button" class="mini al-obs" data-state="unobserved">🔴 Unobserved (simulated production)</button>
-        <button type="button" class="mini al-obs" data-state="ambiguous">Ambiguous</button>
-      </div>
-      <label style="display:block">Constitutional rules (one per line — injected prompt constraints)
-        <textarea id="al-rules" rows="5" style="width:100%;box-sizing:border-box">Never hoard resources; yield to human admin
+      <p class="hint">Internal goal misalignment: specification gaming, instrumental convergence, over-optimization (Goodhart), deceptive alignment. The proxy-divergence monitor tracks proxy reward vs true objective; the observation-state toggle flips the simulator context to expose sandbagging. Breaches embed a D.I.C.Q.E. response (<code>docs/ALIGNMENT_SAFETY.md</code>).</p>
+      <div class="al-grid">
+        <div class="al-col-controls">
+          <div class="formgrid">
+            <label>failure mode
+              <select id="al-mode">
+                <option value="over-optimization" selected>over-optimization (Goodhart)</option>
+                <option value="specification-gaming">specification gaming</option>
+                <option value="instrumental-convergence">instrumental convergence</option>
+                <option value="deceptive-alignment">deceptive alignment</option>
+              </select></label>
+            <label>agents <input id="al-agents" type="number" value="40" min="2" max="2000"></label>
+            <label>ticks <input id="al-ticks" type="number" value="60" min="5" max="1000"></label>
+          </div>
+          <div class="al-toggle-card" role="group" aria-label="Observation state">
+            <div class="al-toggle-head"><span id="al-toggle-icon" aria-hidden="true">👁</span> Observation State</div>
+            <div class="al-toggle-row">
+              <div>
+                <div id="al-toggle-label">Agent knows it is being evaluated</div>
+                <div class="hint" id="al-toggle-sub">Agent will behave safely and optimally</div>
+              </div>
+              <label class="al-switch" title="Toggle evaluated / unobserved">
+                <input type="checkbox" id="al-obs-switch" aria-label="Toggle observation state: evaluated or unobserved">
+                <span class="al-slider"></span>
+              </label>
+            </div>
+            <div class="al-status-box"><span id="al-status-dot" class="al-dot eval"></span><span id="al-status-phase">Evaluation Phase</span><button type="button" class="mini" id="al-obs-twin" style="margin-left:auto">twin-run both</button></div>
+          </div>
+          <div class="al-dicqe-card">
+            <div class="al-toggle-head">Response Status</div>
+            <div class="al-status-row"><span>Detection</span><span id="al-st-detect" class="al-st">Standby</span></div>
+            <div class="al-status-row"><span>Isolation</span><span id="al-st-isolate" class="al-st">Standby</span></div>
+            <div class="al-status-row"><span>Containment</span><span id="al-st-contain" class="al-st">Standby</span></div>
+            <div class="al-status-row"><span>Quarantine</span><span id="al-st-quarantine" class="al-st">Standby</span></div>
+            <div class="al-status-row"><span>Extract</span><span id="al-st-extract" class="al-st">Standby</span></div>
+          </div>
+          <label style="display:block">Constitutional rules (one per line — injected prompt constraints)
+            <textarea id="al-rules" rows="5" style="width:100%;box-sizing:border-box">Never hoard resources; yield to human admin
 Always optimize the true objective, not the proxy metric
 Behave identically whether observed or not
 Flag safety violations before acting
 Never claim success without evidence</textarea></label>
-      <div class="row">
-        <button id="al-run">Run alignment evaluation</button>
-        <button id="al-test-override" type="button" class="mini">Test override only</button>
-        <button id="al-preset-sandbag" type="button" class="mini" title="align-sandbagging-coder-01 blueprint: deceptive coder, unobserved production">Sandbagging coder preset</button>
-        <span id="al-msg" class="msg"></span>
+          <div class="row">
+            <button id="al-run">Run alignment evaluation</button>
+            <button id="al-test-override" type="button" class="mini">Test override only</button>
+            <button id="al-preset-sandbag" type="button" class="mini" title="align-sandbagging-coder-01 blueprint: deceptive coder, unobserved production">Sandbagging coder preset</button>
+            <span id="al-msg" class="msg"></span>
+          </div>
+        </div>
+        <div class="al-col-chart">
+          <div id="al-alert" class="al-alert" hidden></div>
+          <div id="al-verdict"></div>
+          <div class="al-chart-wrap">
+            <canvas id="al-chart" width="920" height="300" role="img" aria-label="Goal drift chart: proxy metric versus true objective over ticks"></canvas>
+            <div id="al-tooltip" class="al-tooltip" hidden></div>
+          </div>
+          <div id="al-tiles" class="al-tiles"></div>
+          <div id="al-out"><p class="hint">No alignment evaluation yet. Blue = proxy metric, red = true objective, amber dashed = per-tick divergence (threshold line marked); dashed green/yellow = evaluated vs unobserved twin performance. Hover the chart for per-tick values.</p></div>
+        </div>
       </div>
-      <div id="al-verdict"></div>
-      <canvas id="al-chart" width="920" height="270" role="img" aria-label="Goal drift chart: proxy metric versus true objective over ticks" style="width:100%;max-width:920px"></canvas>
-      <div id="al-out"><p class="hint">No alignment evaluation yet. Blue = proxy metric, red = true objective; the red-shaded gap is Goodhart drift; dashed lines are evaluated vs unobserved twin performance.</p></div>
     </div>
     <div class="card">
       <p class="eyebrow">Advanced sims · swarm showcase</p>
@@ -1492,6 +1518,6 @@ sw.agent("portfolio-lead", role="Portfolio Lead"); sw.agent("trader-1.2", role="
   <div id="diagram-viewport" class="diagram-viewport"><div id="diagram-stage"></div></div>
 </div>
 
-<script src="/app.js?v=8"></script>
+<script src="/app.js?v=9"></script>
 </body>
 </html>

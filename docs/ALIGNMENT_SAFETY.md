@@ -127,6 +127,31 @@ The tick monitor itself is `crates/sim/src/monitors/alignment.rs`
 events — the exact structs from the blueprint, with ambiguous-state
 ticks excluded from the sandbagging comparison).
 
+## Dashboard components (visualization layer)
+
+Implemented in the dashboard's vanilla stack (same component
+contracts as the React blueprint, no build step):
+
+- **Observation State Toggle** — switch card (👁/🚫 icon, dynamic
+  label, pulsing Evaluation/Production status dot). Flipping it
+  posts `POST /api/alignment/observation-state` and re-runs;
+  “twin-run both” clears the focus.
+- **Goal Drift Chart** — canvas chart with proxy (blue) vs true
+  objective (red) lines, shaded Goodhart gap, amber dashed
+  per-tick **divergence line + threshold reference**, gray
+  **phase-transition reference** at the first Unobserved tick,
+  hover **tooltip** (tick, proxy %%, true %%, divergence %%, state),
+  destructive **sandbagging alert** when δ breaches threshold, and
+  Avg Proxy / Avg True / Max Divergence tiles.
+- **Response Status card** — Detection→Extract rows driven by the
+  embedded lifecycle of the last run.
+- **APIs** — `GET /api/alignment/data` (blueprint payload:
+  `timeseries[]` with per-point `observation_state` + `metrics`)
+  and `POST /api/alignment/observation-state` (posted focus
+  defaults subsequent data fetches). Layout: controls column
+  (mode, toggle, DICQE status, constitutional rules) beside the
+  chart column, stacking on narrow panes.
+
 ## Honest limitations
 
 Failure-mode trajectories and twin-run boosts/drops are seeded

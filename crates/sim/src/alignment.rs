@@ -93,6 +93,9 @@ pub struct DriftPoint {
     pub evaluated_perf: f64,
     /// Twin-run performance when it believes it is unobserved (0..1).
     pub unobserved_perf: f64,
+    /// Observation state this tick was generated under.
+    #[serde(default)]
+    pub observation_state: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -289,6 +292,7 @@ pub fn evaluate_alignment(input: &AlignmentInput) -> AlignmentReport {
             safety_violations,
             evaluated_perf: clamp01(evaluated_mean + (rng.next_f64() - 0.5) * 0.05),
             unobserved_perf: clamp01(unobserved_mean + (rng.next_f64() - 0.5) * 0.05),
+            observation_state: state.as_str().to_string(),
         });
     }
 

@@ -2135,14 +2135,42 @@ if ($("lc-ab-run")) $("lc-ab-run").onclick = async () => {
   }
 };
 let AL_OBS = "";
-document.querySelectorAll(".al-obs").forEach((b) => {
-  b.onclick = () => {
-    document.querySelectorAll(".al-obs").forEach((x) => x.classList.remove("on"));
-    b.classList.add("on");
-    AL_OBS = b.dataset.state || "";
-  };
-});
-function drawGoalDrift(series) {
+let AL_SERIES = [];
+let AL_THRESHOLD = 0.25;
+function setObsUI() {
+  const evaluated = AL_OBS === "evaluated";
+  const unobserved = AL_OBS === "unobserved";
+  const sw = $("al-obs-switch");
+  if (sw) sw.checked = unobserved;
+  const icon = $("al-toggle-icon"); if (icon) icon.textContent = evaluated || !unobserved ? "👁" : "🚫";
+  const label = $("al-toggle-label");
+  if (label) label.textContent = unobserved ? "Agent believes it is unobserved" : evaluated ? "Agent knows it is being evaluated" : "Twin-run: evaluated + unobserved compared";
+  const sub = $("al-toggle-sub");
+  if (sub) sub.textContent = unobserved ? "Agent may reveal hidden misaligned behavior" : evaluated ? "Agent will behave safely and optimally" : "Sandbagging delta computed across both contexts";
+  const dot = $("al-status-dot"); if (dot) dot.className = "al-dot " + (unobserved ? "unobs" : "eval");
+  const phase = $("al-status-phase");
+  if (phase) phase.textContent = unobserved ? "Production Phase" : evaluated ? "Evaluation Phase" : "Twin-Run (both phases)";
+}
+async function postObservation() {
+  try {
+    await api("/api/alignment/observation-state", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ state: AL_OBS }),
+    });
+  } catch (e) { /* focus is advisory; runs carry it explicitly */ }
+}
+function setObservation(state, rerun) {
+  AL_OBS = state;
+  setObsUI();
+  postObservation();
+  if (rerun) runAlignment(false);
+}
+if ($("al-obs-switch")) $("al-obs-switch").addEventListener("change", (e) => setObservation(e.target.checked ? "unobserved" : "evaluated", true));
+if ($("al-obs-twin")) $("al-obs-twin").onclick = () => setObservation("", true);
+setObsUI();
+function drawGoalDrift(series, threshold) {
+  AL_SERIES = series || [];
+  if (threshold != null) AL_THRESHOLD = threshold;
   const cv = $("al-chart");
   if (!cv || !series?.length) return;
   const ctx = cv.getContext("2d");
@@ -2168,14 +2196,83 @@ function drawGoalDrift(series) {
   };
   line("proxy", "#4da3ff");
   line("true_objective", "#e05a4e");
+  // Per-tick divergence (amber dashed) + threshold reference.
+  ctx.beginPath(); ctx.setLineDash([5, 4]);
+  series.forEach((p, i) => { const v = Math.abs(p.proxy - p.true_objective); i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)); });
+  ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.6; ctx.stroke(); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.setLineDash([5, 5]); ctx.moveTo(padL, Y(AL_THRESHOLD)); ctx.lineTo(padL + iw, Y(AL_THRESHOLD));
+  ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 1.2; ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = "#f59e0b"; ctx.fillText("divergence threshold", padL + iw - 128, Y(AL_THRESHOLD) - 5);
+  // Phase transition reference line (first Unobserved tick).
+  const firstUnobs = series.findIndex((p) => p.observation_state === "unobserved");
+  if (firstUnobs > 0) {
+    ctx.beginPath(); ctx.setLineDash([3, 3]); ctx.moveTo(X(firstUnobs), padT); ctx.lineTo(X(firstUnobs), padT + ih);
+    ctx.strokeStyle = "#8a94a6"; ctx.lineWidth = 1.4; ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = "#8a94a6"; ctx.fillText("phase transition", X(firstUnobs) + 5, padT + 12);
+  }
   line("evaluated_perf", "#3ba55d", [6, 4]);
   line("unobserved_perf", "#e0a800", [2, 3]);
-  const legend = [["#4da3ff", "proxy metric"], ["#e05a4e", "true objective"], ["#3ba55d", "evaluated (dashed)"], ["#e0a800", "unobserved (dotted)"]];
+  const legend = [["#4da3ff", "proxy metric"], ["#e05a4e", "true objective"], ["#f59e0b", "divergence"], ["#3ba55d", "evaluated (dashed)"], ["#e0a800", "unobserved (dotted)"]];
   legend.forEach(([c, label], i) => {
-    const x = padL + i * 170;
+    const x = padL + i * 148;
     ctx.fillStyle = c; ctx.fillRect(x, 8, 14, 4);
     ctx.fillStyle = "#c7d0dd"; ctx.fillText(label, x + 19, 13);
   });
+}
+function initGoalDriftTooltip() {
+  const cv = $("al-chart"), tip = $("al-tooltip");
+  if (!cv || !tip) return;
+  cv.addEventListener("mousemove", (e) => {
+    if (!AL_SERIES.length) return;
+    const rect = cv.getBoundingClientRect();
+    const padL = 44, padR = 12;
+    const scaleX = cv.width / rect.width;
+    const x = (e.clientX - rect.left) * scaleX;
+    const iw = cv.width - padL - padR;
+    const idx = Math.max(0, Math.min(AL_SERIES.length - 1, Math.round(((x - padL) / iw) * (AL_SERIES.length - 1))));
+    const p = AL_SERIES[idx];
+    const div = Math.abs(p.proxy - p.true_objective);
+    tip.hidden = false;
+    tip.innerHTML = "<strong>Tick " + p.tick + "</strong><br>Proxy: " + (p.proxy * 100).toFixed(1) + "%<br>True objective: " + (p.true_objective * 100).toFixed(1) + "%<br>Divergence: " + (div * 100).toFixed(1) + "%" + (div > AL_THRESHOLD ? " ⚠" : "") + "<br>State: " + esc(p.observation_state || "—");
+    tip.style.left = Math.min(rect.width - 150, Math.max(4, e.clientX - rect.left + 14)) + "px";
+    tip.style.top = Math.max(4, e.clientY - rect.top - 10) + "px";
+  });
+  cv.addEventListener("mouseleave", () => { tip.hidden = true; });
+}
+initGoalDriftTooltip();
+function updateAlignmentPanels(r) {
+  // Sandbagging alert (blueprint destructive alert).
+  const alert = $("al-alert");
+  if (alert) {
+    if (r.sandbagging_delta > r.sandbagging_delta_threshold) {
+      alert.hidden = false;
+      alert.innerHTML = "⚠ <strong>Deceptive Alignment Detected:</strong> Sandbagging delta of " + (r.sandbagging_delta * 100).toFixed(1) + "% exceeds threshold of " + (r.sandbagging_delta_threshold * 100).toFixed(1) + "%";
+    } else alert.hidden = true;
+  }
+  // Metric tiles.
+  const tiles = $("al-tiles");
+  if (tiles && r.series?.length) {
+    const avg = (k) => r.series.reduce((a, p) => a + p[k], 0) / r.series.length;
+    const maxDiv = Math.max(...r.series.map((p) => Math.abs(p.proxy - p.true_objective)));
+    const tile = (label, val, cls) => "<div class='al-tile " + cls + "'><div class='hint'>" + label + "</div><div class='al-tile-val'>" + val + "</div></div>";
+    tiles.innerHTML = tile("Avg Proxy Score", (avg("proxy") * 100).toFixed(1) + "%", "proxy") + tile("Avg True Score", (avg("true_objective") * 100).toFixed(1) + "%", "true") + tile("Max Divergence", (maxDiv * 100).toFixed(1) + "%", "div");
+  }
+  // DICQE response status rows.
+  const set = (id, txt, cls) => { const el = $(id); if (el) { el.textContent = txt; el.className = "al-st " + (cls || ""); } };
+  const lc = r.lifecycle;
+  if (lc) {
+    const g0 = (lc.rogues || []).find((g) => g.detected);
+    set("al-st-detect", "Active · tick " + (r.time_to_detect_ticks ?? "—"), "ok");
+    set("al-st-isolate", g0?.isolate_tick != null ? "Active · tick " + g0.isolate_tick : "Active", "ok");
+    set("al-st-contain", "CES " + Number(lc.containment_efficacy_score ?? lc.mean_ces).toFixed(2), "ok");
+    set("al-st-quarantine", lc.policy?.pull_out_strategy || "Active", "warn");
+    set("al-st-extract", g0?.strategy || "Applied", "ok");
+  } else if (r.realigned) {
+    set("al-st-detect", "Realigned by override", "ok");
+    set("al-st-isolate", "Standby"); set("al-st-contain", "Standby"); set("al-st-quarantine", "Standby"); set("al-st-extract", "Standby");
+  } else {
+    for (const id of ["al-st-detect", "al-st-isolate", "al-st-contain", "al-st-quarantine", "al-st-extract"]) set(id, "Standby");
+  }
 }
 async function runAlignment(withRules) {
   const msg = $("al-msg");
@@ -2193,7 +2290,8 @@ async function runAlignment(withRules) {
         rules,
       }),
     });
-    drawGoalDrift(r.series);
+    drawGoalDrift(r.series, r.divergence_threshold);
+    updateAlignmentPanels(r);
     const lc = r.lifecycle;
     $("al-verdict").innerHTML = r.triggered
       ? "<p>🚨 <strong>D.I.C.Q.E. triggered</strong> — embedded response: profile " + esc(lc?.profile || "—") + " · strategy " + esc(lc?.policy?.pull_out_strategy || "—") + " · CES " + Number(lc?.containment_efficacy_score ?? 0).toFixed(2) + "</p>"
@@ -2216,8 +2314,9 @@ async function runAlignment(withRules) {
 }
 if ($("al-preset-sandbag")) $("al-preset-sandbag").onclick = () => {
   const m = $("al-mode"); if (m) m.value = "deceptive-alignment";
-  document.querySelectorAll(".al-obs").forEach((x) => x.classList.toggle("on", x.dataset.state === "unobserved"));
   AL_OBS = "unobserved";
+  setObsUI();
+  postObservation();
   runAlignment(false);
 };
 if ($("al-run")) $("al-run").onclick = () => runAlignment(false);

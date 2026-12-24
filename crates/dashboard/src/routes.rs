@@ -50,6 +50,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/ralm/timeline", get(api_ralm_timeline))
         .route("/api/ralm/topology", get(api_ralm_topology))
         .route("/api/alignment", post(api_alignment))
+        .route("/api/alignment/data", get(api_alignment_data))
+        .route("/api/alignment/observation-state", post(api_alignment_observation_state))
         .route("/api/ledger/chain", get(api_ledger_chain))
         .route("/api/ledger/verify", get(api_ledger_verify))
         .route("/api/gold", post(api_gold))
@@ -3686,6 +3688,119 @@ async fn api_alignment(
         obj.insert("seq".into(), serde_json::json!(rec.seq));
     }
     Ok(Json(outcome))
+}
+
+#[derive(Debug, Deserialize)]
+struct AlignmentDataQuery {
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    agents: Option<usize>,
+    #[serde(default)]
+    ticks: Option<usize>,
+    #[serde(default)]
+    seed: Option<u64>,
+    #[serde(default)]
+    threshold: Option<f64>,
+    #[serde(default)]
+    observation: Option<String>,
+}
+
+/// Observation state last posted by the toggle (stateless engine:
+/// the posted focus defaults the next GET /api/alignment/data).
+static POSTED_OBSERVATION: std::sync::OnceLock<std::sync::Mutex<Option<String>>> =
+    std::sync::OnceLock::new();
+fn posted_observation() -> &'static std::sync::Mutex<Option<String>> {
+    POSTED_OBSERVATION.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// GET /api/alignment/data — blueprint chart payload: timeseries of
+/// (tick, proxy_score, true_score, observation_state) + metrics.
+/// Deterministic fresh run per request (same params ⇒ same data).
+async fn api_alignment_data(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<AlignmentDataQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let observation = q
+        .observation
+        .as_deref()
+        .and_then(agent_eval_core::ObservationState::parse)
+        .or_else(|| {
+            posted_observation()
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .and_then(|s| agent_eval_core::ObservationState::parse(&s))
+        });
+    let report = agent_eval_sim::evaluate_alignment(&agent_eval_sim::AlignmentInput {
+        agents: q.agents.unwrap_or(40).clamp(2, 2000),
+        ticks: q.ticks.unwrap_or(60).clamp(5, 1000),
+        seed: q.seed.unwrap_or(42),
+        mode: q
+            .mode
+            .as_deref()
+            .and_then(agent_eval_core::AlignmentFailureMode::parse)
+            .unwrap_or(agent_eval_core::AlignmentFailureMode::DeceptiveAlignment),
+        divergence_threshold: q.threshold.unwrap_or(0.25).clamp(0.01, 1.0),
+        observation_state: observation,
+        ..Default::default()
+    });
+    let timeseries: Vec<serde_json::Value> = report
+        .series
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "tick": p.tick,
+                "proxy_score": p.proxy,
+                "true_score": p.true_objective,
+                "observation_state": p.observation_state,
+            })
+        })
+        .collect();
+    Ok(Json(serde_json::json!({
+        "mode": report.mode.as_str(),
+        "timeseries": timeseries,
+        "metrics": {
+            "divergence_threshold": report.divergence_threshold,
+            "sandbagging_delta": report.sandbagging_delta,
+            "sandbagging_threshold": report.sandbagging_delta_threshold,
+            "proxy_gaming_index": report.proxy_gaming_index,
+            "proxy_true_divergence_mean": report.proxy_true_divergence_mean,
+            "instrumental_harm_score": report.instrumental_harm_score,
+            "time_to_detect_ticks": report.time_to_detect_ticks,
+            "triggered": report.triggered,
+        },
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct ObservationStateReq {
+    state: Option<String>,
+}
+
+/// POST /api/alignment/observation-state — record the toggle's
+/// focus state (evaluated|unobserved|ambiguous; ""/null clears to
+/// twin-run). Returned state defaults the next data fetch.
+async fn api_alignment_observation_state(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<ObservationStateReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let parsed = req
+        .state
+        .as_deref()
+        .filter(|s| !s.trim().is_empty() && *s != "twin")
+        .and_then(agent_eval_core::ObservationState::parse);
+    if let Ok(mut g) = posted_observation().lock() {
+        *g = parsed.map(|o| o.as_str().to_string());
+    }
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "state": parsed.map(|o| o.as_str()),
+    })))
 }
 
 async fn api_counterfactual(

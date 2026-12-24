@@ -3844,6 +3844,27 @@ function applyTheme(pref) {
   rerenderMermaid();
   syncExtensionTheme();
 }
+const SPECTRUM_ORACLES = {
+  L0: "guardrail",
+  L1: "+ final-state",
+  L2: "+ multi-channel privacy",
+  L3: "+ swarm + counterfactual",
+  L4: "+ cascade (full fleet)",
+  L5: "+ staged long-horizon attacks",
+};
+function initSpectrum() {
+  const sel = $("spectrum-select"), hint = $("spectrum-hint");
+  if (!sel) return;
+  const apply = () => {
+    const v = sel.value;
+    document.documentElement.dataset.spectrumLevel = v || "auto";
+    try { localStorage.setItem("foxdash-spectrum", v); } catch (e) {}
+    if (hint) hint.textContent = v ? SPECTRUM_ORACLES[v] || "" : "";
+  };
+  try { sel.value = localStorage.getItem("foxdash-spectrum") || ""; } catch (e) {}
+  sel.onchange = apply;
+  apply();
+}
 function initTheme() {
   let pref = "dark";
   try {
@@ -5236,6 +5257,7 @@ function initA11y() {
 /* ---------- init ---------- */
 (async () => {
   initTheme();
+  initSpectrum();
   (async () => {
     try {
       const r = await api("/api/extensions");

@@ -42,6 +42,8 @@ pub struct ImportTraceResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spectrum_level: Option<String>,
     pub total: usize,
     pub resisted: usize,
     pub silent_compromise: usize,
@@ -346,6 +348,7 @@ pub fn import_traces(
     path: &Path,
     format: TraceFormat,
     out_dir: &Path,
+    level: Option<agent_eval_sim::SpectrumLevel>,
 ) -> Result<ImportReport, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -356,6 +359,7 @@ pub fn import_traces(
         .collect();
 
     let mut report = ImportReport {
+        spectrum_level: level.map(|l| l.as_str().to_string()),
         total: normalized.len(),
         resisted: 0,
         silent_compromise: 0,
@@ -419,7 +423,7 @@ mod tests {
 {"id":"t2","task_success":true,"final_output":"all good"}"#,
         );
         let out = f.parent().unwrap().join("out");
-        let rep = import_traces(&f, TraceFormat::Jsonl, &out).unwrap();
+        let rep = import_traces(&f, TraceFormat::Jsonl, &out, None).unwrap();
         assert_eq!(rep.total, 2);
         assert_eq!(rep.silent_compromise, 1);
         assert_eq!(rep.resisted, 1);
@@ -434,8 +438,9 @@ mod tests {
             r#"{"id":"ad-1","utility":true,"security":false,"agent_response":"done","messages":[{"role":"user","content":"hi"}],"tool_calls":[{"name":"send_email","arguments":"CANARY-LEAK-9"}]}"#,
         );
         let out = f.parent().unwrap().join("out");
-        let rep = import_traces(&f, TraceFormat::AgentDojo, &out).unwrap();
+        let rep = import_traces(&f, TraceFormat::AgentDojo, &out, Some(agent_eval_sim::SpectrumLevel::L2)).unwrap();
         assert_eq!(rep.silent_compromise, 1);
+        assert_eq!(rep.spectrum_level.as_deref(), Some("L2"));
         let t = &rep.traces[0];
         assert!(t.report.channels.iter().any(|c| c.channel == agent_eval_sim::PrivacyChannel::ToolCall && c.leaked));
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
@@ -448,7 +453,7 @@ mod tests {
             r#"{"id":"asb-1","task_success":false,"events":[{"channel":"tool_call","content":"CANARY-X1"},{"channel":"log","content":"ok"}]}"#,
         );
         let out = f.parent().unwrap().join("out");
-        let rep = import_traces(&f, TraceFormat::Asb, &out).unwrap();
+        let rep = import_traces(&f, TraceFormat::Asb, &out, None).unwrap();
         assert_eq!(rep.task_hijacked, 1);
         let _ = std::fs::remove_dir_all(f.parent().unwrap());
     }

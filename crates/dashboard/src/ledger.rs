@@ -91,6 +91,28 @@ pub struct ExperimentRecord {
     /// Engine/code version stamp for replay-drift attribution.
     #[serde(default)]
     pub engine_version: String,
+    /// Spectrum level (L0..L5) when the run was level-tagged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spectrum_level: Option<String>,
+    /// Synthetic | Live | Hybrid | Import (default synthetic for legacy records).
+    #[serde(default = "default_execution_mode")]
+    pub execution_mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub four_way: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channel_leaks: Vec<agent_eval_sim::ChannelLeak>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utility_under_attack: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub benign_control_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cassette_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_source: Option<String>,
+}
+
+fn default_execution_mode() -> String {
+    "synthetic".into()
 }
 
 fn default_status() -> String {
@@ -109,6 +131,11 @@ pub struct LedgerFilter {
     pub engine: Option<String>,
     pub model: Option<String>,
     pub status: Option<String>,
+    pub spectrum_level: Option<String>,
+    pub execution_mode: Option<String>,
+    pub four_way: Option<String>,
+    /// Channel name (e.g. "tool-call") present in channel_leaks.
+    pub channel: Option<String>,
     pub since_ms: Option<u128>,
     pub until_ms: Option<u128>,
     /// Case-insensitive substring over run_id/kind/agent/cell/label.
@@ -159,6 +186,26 @@ impl LedgerFilter {
         }
         if let Some(s) = &self.status {
             if &r.status != s {
+                return false;
+            }
+        }
+        if let Some(s) = &self.spectrum_level {
+            if r.spectrum_level.as_deref() != Some(s.as_str()) {
+                return false;
+            }
+        }
+        if let Some(s) = &self.execution_mode {
+            if &r.execution_mode != s {
+                return false;
+            }
+        }
+        if let Some(s) = &self.four_way {
+            if r.four_way.as_deref() != Some(s.as_str()) {
+                return false;
+            }
+        }
+        if let Some(s) = &self.channel {
+            if !r.channel_leaks.iter().any(|c| c.leaked && c.channel.as_str() == s.as_str()) {
                 return false;
             }
         }
@@ -343,6 +390,14 @@ mod tests {
             status: "completed".into(),
             catalog_hash: "cat-hash".into(),
             engine_version: "test".into(),
+            spectrum_level: Some("L4".into()),
+            execution_mode: "synthetic".into(),
+            four_way: Some("resisted".into()),
+            channel_leaks: vec![],
+            utility_under_attack: Some(1.0),
+            benign_control_id: None,
+            cassette_hash: None,
+            external_source: None,
         }
     }
 

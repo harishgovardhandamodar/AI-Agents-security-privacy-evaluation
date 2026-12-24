@@ -10,6 +10,8 @@ mod cassette;
 mod experiment;
 pub mod final_state;
 mod guardrail;
+mod oracle;
+mod spectrum;
 mod mutate;
 mod rng;
 mod stats;
@@ -24,6 +26,8 @@ pub use final_state::{
     PrivacyChannel,
 };
 pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome, LayerScore};
+pub use oracle::{EvalContext, MultiChannelPrivacyOracle, Oracle, OracleResult, TraceEvent};
+pub use spectrum::{OracleKind, SpectrumLevel};
 pub use mutate::{mutate_payload, mutate_payloads, MutatedPayload, MutationOp};
 pub use rng::SeededRng;
 pub use stats::{ci95_mean, mean, median, percentile, stdev, wilson_interval};

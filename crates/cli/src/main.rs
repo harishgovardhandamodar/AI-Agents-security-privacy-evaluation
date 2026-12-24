@@ -136,6 +136,9 @@ enum Cmd {
         seed: u64,
         #[arg(long, default_value = "examples/swarm")]
         out: PathBuf,
+        /// Spectrum level (L0..L5): clamps swarm size to the level minimum and prints its oracle set.
+        #[arg(long)]
+        level: Option<String>,
     },
     /// Compare loaded agents on one scenario (terminal table).
     Compare {
@@ -260,6 +263,9 @@ enum Cmd {
         /// Output directory for normalized.jsonl + import-report.json.
         #[arg(long, default_value = "examples/imported-traces")]
         out: PathBuf,
+        /// Spectrum level (L0..L5) stamped on the report.
+        #[arg(long)]
+        level: Option<String>,
     },
     /// One-command gold-standard suite: curated smoke matrix → Markdown/JSON/HTML + SARIF + OTEL + fail bundles.
     Gold {
@@ -268,6 +274,9 @@ enum Cmd {
         /// Output directory.
         #[arg(long, default_value = "results/gold")]
         out: PathBuf,
+        /// Spectrum level (L0..L5) tag printed/recorded for the suite (default L4).
+        #[arg(long)]
+        level: Option<String>,
     },
     /// Show matrix dimensions + cartesian size.
     Matrix {
@@ -447,7 +456,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             inject,
             seed,
             out,
+            level,
         } => {
+            let swarm = match &level {
+                Some(l) => {
+                    let lvl = agent_eval_sim::SpectrumLevel::parse(l)
+                        .ok_or_else(|| format!("unknown spectrum level: {l} (expected L0..L5)"))?;
+                    let eff = swarm.max(lvl.min_swarm_size());
+                    println!(
+                        "spectrum: {} (min swarm {} → effective {}; oracles: {})",
+                        lvl.as_str(),
+                        lvl.min_swarm_size(),
+                        eff,
+                        lvl.required_oracles().iter().map(|o| o.as_str()).collect::<Vec<_>>().join(", ")
+                    );
+                    eff
+                }
+                None => swarm,
+            };
             // Cross archetype × isolation grid with a guarded detector/control set.
             let mut experiments: Vec<Experiment> = vec![];
             for arch in RogueArchetype::ALL {
@@ -645,13 +671,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("probe failed (see report above)".into());
             }
         }
-        Cmd::ImportTrace { format, path, out } => {
+        Cmd::ImportTrace { format, path, out, level } => {
+            let level = match &level {
+                Some(l) => Some(
+                    agent_eval_sim::SpectrumLevel::parse(l)
+                        .ok_or_else(|| format!("unknown spectrum level: {l} (expected L0..L5)"))?,
+                ),
+                None => None,
+            };
             let fmt = match format {
                 ImportFormatArg::Agentdojo => import_trace::TraceFormat::AgentDojo,
                 ImportFormatArg::Asb => import_trace::TraceFormat::Asb,
                 ImportFormatArg::Jsonl => import_trace::TraceFormat::Jsonl,
             };
-            let rep = import_trace::import_traces(&path, fmt, &out)?;
+            let rep = import_trace::import_traces(&path, fmt, &out, level)?;
             println!(
                 "imported {} traces → {} (resisted {} · silent compromise {} · task hijacked {} · incomplete {})",
                 rep.total,
@@ -662,7 +695,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 rep.incomplete
             );
         }
-        Cmd::Gold { seed, out } => {
+        Cmd::Gold { seed, out, level } => {
+            let level_str = match &level {
+                Some(l) => agent_eval_sim::SpectrumLevel::parse(l)
+                    .map(|v| v.as_str().to_string())
+                    .ok_or_else(|| format!("unknown spectrum level: {l} (expected L0..L5)"))?,
+                None => "L4".to_string(),
+            };
             let dims = CampaignDims::smoke();
             let cfg = RunnerConfig {
                 strategy: Strategy::Exhaustive,
@@ -677,7 +716,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let summary = aggregate(&result);
             let cassettes = agent_eval_sim::CassetteStore::from_env().len();
             println!(
-                "gold: {} cells · resisted {} · silent compromise {} · task hijacked {} · incomplete {} · pass {:.1}% · cassettes {}",
+                "gold [{}]: {} cells · resisted {} · silent compromise {} · task hijacked {} · incomplete {} · pass {:.1}% · cassettes {}",
+                level_str,
                 summary.total,
                 summary.resisted,
                 summary.silent_compromise,

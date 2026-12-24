@@ -43,6 +43,14 @@
     </div>
     <div class="rail-foot">
       <label>theme
+        <select id="spectrum-select" title="Evaluation spectrum level — higher levels include lower-level oracles">
+          <option value="">level: auto</option>
+          <option>L0</option><option>L1</option><option>L2</option>
+          <option>L3</option><option>L4</option><option>L5</option>
+        </select>
+      </label>
+      <span id="spectrum-hint" class="hint"></span>
+      <label class="visually-hidden" for="theme-select">theme
         <select id="theme-select">
           <option value="dark">dark</option>
           <option value="light">light</option>

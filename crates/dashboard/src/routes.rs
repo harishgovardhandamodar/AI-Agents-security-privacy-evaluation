@@ -642,6 +642,14 @@ struct ExpMeta<'a> {
     backend: Option<String>,
     model: Option<String>,
     status: &'a str,
+    spectrum_level: Option<String>,
+    execution_mode: String,
+    four_way: Option<String>,
+    channel_leaks: Vec<agent_eval_sim::ChannelLeak>,
+    utility_under_attack: Option<f64>,
+    benign_control_id: Option<String>,
+    cassette_hash: Option<String>,
+    external_source: Option<String>,
 }
 
 impl<'a> ExpMeta<'a> {
@@ -659,6 +667,14 @@ impl<'a> ExpMeta<'a> {
             backend: None,
             model: None,
             status: "completed",
+            spectrum_level: None,
+            execution_mode: "synthetic".into(),
+            four_way: None,
+            channel_leaks: Vec::new(),
+            utility_under_attack: None,
+            benign_control_id: None,
+            cassette_hash: None,
+            external_source: None,
         }
     }
 }
@@ -728,6 +744,14 @@ fn record_exp_in(
             "live": snap.live,
         })),
         engine_version: format!("sim-v2/dashboard-{}", env!("CARGO_PKG_VERSION")),
+        spectrum_level: meta.spectrum_level,
+        execution_mode: meta.execution_mode,
+        four_way: meta.four_way,
+        channel_leaks: meta.channel_leaks,
+        utility_under_attack: meta.utility_under_attack,
+        benign_control_id: meta.benign_control_id,
+        cassette_hash: meta.cassette_hash,
+        external_source: meta.external_source,
     })
 }
 
@@ -757,6 +781,14 @@ struct ExperimentsQuery {
     model: Option<String>,
     #[serde(default)]
     status: Option<String>,
+    #[serde(default)]
+    spectrum_level: Option<String>,
+    #[serde(default)]
+    execution_mode: Option<String>,
+    #[serde(default)]
+    four_way: Option<String>,
+    #[serde(default)]
+    channel: Option<String>,
     #[serde(default)]
     since_ms: Option<u128>,
     #[serde(default)]
@@ -788,6 +820,10 @@ async fn api_experiments_list(
         engine: q.engine.clone(),
         model: q.model.clone(),
         status: q.status.clone(),
+        spectrum_level: q.spectrum_level.clone(),
+        execution_mode: q.execution_mode.clone(),
+        four_way: q.four_way.clone(),
+        channel: q.channel.clone(),
         since_ms: q.since_ms,
         until_ms: q.until_ms,
         search: q.search.clone(),
@@ -2982,6 +3018,9 @@ struct SwarmFleetReq {
     inject: usize,
     #[serde(default = "default_seed")]
     seed: u64,
+    /// Spectrum level tag (L0..L5) recorded on the ledger entry.
+    #[serde(default)]
+    level: Option<String>,
     /// Fraction of slots carrying the guarded profile (0..=1), assigned by
     /// seeded shuffle — the guardrail-scaling treatment.
     #[serde(default)]
@@ -3095,6 +3134,14 @@ async fn api_swarm_fleet(
             label: req.label.clone(),
             batch_id: req.batch_id.clone(),
             parent_run_id: req.parent_run_id.clone(),
+            spectrum_level: Some(
+                req.level
+                    .clone()
+                    .unwrap_or_else(|| if size >= 50 { "L4".into() } else if size >= 4 { "L3".into() } else { "L1".into() }),
+            ),
+            four_way: Some(out.four_way.as_str().into()),
+            channel_leaks: out.channel_leaks.clone(),
+            utility_under_attack: Some(out.utility_under_attack),
             ..ExpMeta::new("swarm_fleet", "deterministic-sim")
         },
         Some(&spec),
@@ -4206,6 +4253,8 @@ async fn llm_chat(
                 label: req.label.clone(),
                 batch_id: req.batch_id.clone(),
                 parent_run_id: req.parent_run_id.clone(),
+                execution_mode: "hybrid".into(),
+                cassette_hash: Some(agent_eval_sim::cassette_hash(&body)),
                 ..ExpMeta::new("llm_chat", "llm-cassette")
             },
             None,

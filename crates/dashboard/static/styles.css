@@ -372,6 +372,12 @@ table.cons-table td.num, table.cons-table th.num { text-align: right; white-spac
 .stage-card textarea { width: 100%; min-height: 64px; }
 .stage-card .stage-meta { display: flex; gap: 0.6rem; margin-top: 0.5rem; flex-wrap: wrap; }
 .filter-bar { display: flex; gap: 0.75rem; margin-bottom: 1rem; flex-wrap: wrap; }
+/* UX modes: normal hides [data-nerd] advanced controls; nerd hides normal-only hints */
+html[data-ux="normal"] [data-nerd] { display: none !important; }
+html[data-ux="nerd"] .ux-normal-only { display: none !important; }
+.ux-mode { display: flex; gap: 0.35rem; }
+.ux-mode button { flex: 1; }
+.ux-mode button.on { background: var(--color-accent); color: var(--color-on-accent); font-weight: 700; }
 .docs-body h3 { margin-top: 1.2rem; }
 .docs-body pre { white-space: pre-wrap; background: var(--color-surface-elevated); border: 1px solid var(--color-border); border-radius: 8px; padding: 0.7rem 0.9rem; font-size: 0.8rem; overflow-x: auto; }
 .card[data-min-level] { position: relative; }

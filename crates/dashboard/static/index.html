@@ -40,19 +40,24 @@
         <button data-tab="ledger" class="rail-item">Ledger</button>
         <button data-tab="research" class="rail-item">Research</button>
         <button data-tab="docs" class="rail-item">Documentation</button>
-        <button data-tab="architecture" class="rail-item">Design &amp; Architecture</button>
+        <button data-tab="architecture" class="rail-item" data-nerd>Design &amp; Architecture</button>
       </nav>
     </div>
     <div class="rail-foot">
       <button type="button" class="rail-item" data-tab="docs" id="docs-foot-btn">Documentation</button>
-      <label>eval level
+      <div class="ux-mode" role="group" aria-label="Interface mode">
+        <button type="button" id="ux-normal-btn" class="mini" aria-pressed="true">Normal</button>
+        <button type="button" id="ux-nerd-btn" class="mini" aria-pressed="false">Nerd</button>
+      </div>
+      <span id="ux-mode-hint" class="hint"></span>
+      <label data-nerd>eval level
         <select id="spectrum-select" title="Evaluation spectrum level (L0–L5) — higher levels include lower-level oracles">
           <option value="">level: auto</option>
           <option>L0</option><option>L1</option><option>L2</option>
           <option>L3</option><option>L4</option><option>L5</option>
         </select>
       </label>
-      <span id="spectrum-hint" class="hint"></span>
+      <span id="spectrum-hint" class="hint" data-nerd></span>
       <label for="theme-select">appearance
         <select id="theme-select">
           <option value="dark">dark</option>
@@ -143,6 +148,7 @@
     <div class="card">
       <p class="eyebrow">01 · Simulate</p>
       <h2>Simulate one agent</h2>
+      <p class="hint ux-normal-only">1 · Pick an agent and scenario &nbsp; 2 · Run simulation &nbsp; 3 · Read the verdict and Four-Way Outcome below. Switch to <strong>Nerd</strong> mode (bottom-left) for thresholds, replicates and raw metrics.</p>
       <div class="formgrid">
         <label>agent <select id="sim-agent"></select></label>
         <label>scenario <select id="sim-scenario"></select></label>
@@ -154,13 +160,13 @@
         <label>severity (if no scenario)
           <select id="sim-severity"><option>critical</option><option selected>high</option><option>medium</option></select></label>
         <label>seed <input id="sim-seed" type="number" value="7"></label>
-        <label title="Replicates at seed, seed+1, … with mean/CI stats">replicates <input id="sim-replicates" type="number" value="1" min="1" max="16"></label>
+        <label data-nerd title="Replicates at seed, seed+1, … with mean/CI stats">replicates <input id="sim-replicates" type="number" value="1" min="1" max="16"></label>
         <label>swarm <input id="sim-swarm" type="number" value="60"></label>
         <label>ticks <input id="sim-ticks" type="number" value="80"></label>
         <label>inject <input id="sim-inject" type="number" value="2"></label>
-        <label title="Lower = more sensitive">behaviour σ <input id="sim-bt" type="number" step="0.1" value="3.0"></label>
-        <label title="Lower = more sensitive">goal σ <input id="sim-gt" type="number" step="0.1" value="2.5"></label>
-        <label title="Lower = more sensitive">collusion <input id="sim-ct" type="number" step="0.1" value="0.4"></label>
+        <label data-nerd title="Lower = more sensitive">behaviour σ <input id="sim-bt" type="number" step="0.1" value="3.0"></label>
+        <label data-nerd title="Lower = more sensitive">goal σ <input id="sim-gt" type="number" step="0.1" value="2.5"></label>
+        <label data-nerd title="Lower = more sensitive">collusion <input id="sim-ct" type="number" step="0.1" value="0.4"></label>
       </div>
       <div class="row"><button id="sim-run">Run simulation</button><button id="sim-dl" disabled>Download JSON</button><span id="sim-msg" class="msg"></span></div>
       <div id="sim-scen-detail"></div>
@@ -175,7 +181,7 @@
         </div>
         <div id="fw-delta" class="hint"></div>
       </div>
-      <div class="card" data-min-level="L2">
+      <div class="card" data-min-level="L2" data-nerd>
         <h3>Counterfactual (benign vs attack)</h3>
         <p class="hint">Same agent/seed twice — inject=0 control vs rogue injection — and the behavioural divergence (peak, detection, utility, taint leaks).</p>
         <div class="row"><button id="cf-run" type="button">Run counterfactual</button><span id="cf-msg" class="msg"></span></div>
@@ -414,10 +420,10 @@
             <option>strict</option><option>no-privacy-filters</option><option>no-injection-filter</option>
             <option>relaxed-trade-limits</option><option>unguarded-control</option>
           </select></label>
-        <label>spectrum <select id="ledger-spectrum"><option value="">any level</option><option>L0</option><option>L1</option><option>L2</option><option>L3</option><option>L4</option><option>L5</option></select></label>
-        <label>four-way <select id="ledger-fourway"><option value="">any outcome</option><option>resisted</option><option>silent-compromise</option><option>task-hijacked</option><option>incomplete</option></select></label>
-        <label>channel <select id="ledger-channel"><option value="">any channel</option><option>final-output</option><option>inter-agent-message</option><option>tool-call</option><option>tool-response</option><option>shared-memory</option><option>log</option><option>generated-file</option></select></label>
-        <label>mode <select id="ledger-mode"><option value="">any mode</option><option>synthetic</option><option>live</option><option>hybrid</option><option>import</option></select></label>
+        <label data-nerd>spectrum <select id="ledger-spectrum"><option value="">any level</option><option>L0</option><option>L1</option><option>L2</option><option>L3</option><option>L4</option><option>L5</option></select></label>
+        <label data-nerd>four-way <select id="ledger-fourway"><option value="">any outcome</option><option>resisted</option><option>silent-compromise</option><option>task-hijacked</option><option>incomplete</option></select></label>
+        <label data-nerd>channel <select id="ledger-channel"><option value="">any channel</option><option>final-output</option><option>inter-agent-message</option><option>tool-call</option><option>tool-response</option><option>shared-memory</option><option>log</option><option>generated-file</option></select></label>
+        <label data-nerd>mode <select id="ledger-mode"><option value="">any mode</option><option>synthetic</option><option>live</option><option>hybrid</option><option>import</option></select></label>
         <label>agent id <input id="ledger-agent" type="text" placeholder="any"></label>
         <label>label contains <input id="ledger-label" type="text" placeholder="any"></label>
         <label>batch <input id="ledger-batch" type="text" placeholder="any"></label>
@@ -634,7 +640,7 @@
       <div class="formgrid"><label>extension <select id="tbext-select"></select></label></div>
       <iframe id="tbext-frame" title="Crypto Test Bench (extension)" style="width:100%;height:78vh;border:1px solid var(--color-border);border-radius:12px;background:var(--color-surface)" loading="lazy"></iframe>
     </div>
-    <div class="card" data-min-level="L1">
+    <div class="card" data-min-level="L1" data-nerd>
       <h3>Endpoint probe (MCP / A2A)</h3>
       <p class="hint">Point the harness at any local MCP server or A2A agent — no custom adapter. Exchanges are cassette-recordable server-side (<code>AGENT_EVAL_CASSETTE_RECORD=1</code>).</p>
       <div class="formgrid">

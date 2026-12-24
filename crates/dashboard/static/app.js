@@ -121,13 +121,20 @@ function showPane(pane) {
   document.querySelectorAll("main .tab").forEach((sec) => sec.classList.toggle("on", sec.id === "tab-" + target));
   const sub = $("subtabs");
   if (sub) {
-    const panes = (TAB_GROUPS[group] || []).filter(([p]) => p !== "testbench" || EXT_ANY_OK);
+    const nerdMode = document.documentElement.dataset.ux === "nerd";
+    const NERD_PANES = new Set(["patternsim", "planner", "consumption", "design", "swarmlab", "model"]);
+    const panes = (TAB_GROUPS[group] || []).filter(([p]) =>
+      (p !== "testbench" || EXT_ANY_OK) && (nerdMode || !NERD_PANES.has(p)));
     sub.hidden = panes.length < 2;
     sub.innerHTML = panes.map(([p, label]) =>
       "<button role='tab' data-pane='" + p + "' class='" + (p === target ? "on" : "") + "' aria-selected='" + (p === target) + "'>" + esc(label) + "</button>").join("");
   }
   const lvl0 = document.documentElement.dataset.spectrumLevel;
-  try { history.replaceState(null, "", "#" + target + (lvl0 && lvl0 !== "auto" ? "?level=" + lvl0 : "")); } catch (err) { /* hash is best-effort */ }
+  const ux0 = document.documentElement.dataset.ux;
+  const hashQs = [];
+  if (lvl0 && lvl0 !== "auto") hashQs.push("level=" + lvl0);
+  if (ux0 === "nerd") hashQs.push("ux=nerd");
+  try { history.replaceState(null, "", "#" + target + (hashQs.length ? "?" + hashQs.join("&") : "")); } catch (err) { /* hash is best-effort */ }
   if (target === "architecture") activateMermaid("#tab-architecture").catch(() => {});
   if (target === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
   if (target === "ledger") { loadLedger(false); markJourney("verify"); }
@@ -4409,6 +4416,28 @@ const SPECTRUM_ORACLES = {
   L4: "+ cascade (full fleet)",
   L5: "+ staged long-horizon attacks",
 };
+/* UX mode: "normal" = guided/simple (advanced panes + controls hidden
+   via [data-nerd] CSS + subtab filtering), "nerd" = everything shown.
+   Persisted in localStorage; #pane?ux=nerd deep-links override. */
+function setUxMode(mode) {
+  const m = mode === "nerd" ? "nerd" : "normal";
+  document.documentElement.dataset.ux = m;
+  const nb = $("ux-normal-btn"), db = $("ux-nerd-btn"), hint = $("ux-mode-hint");
+  if (nb) { nb.classList.toggle("on", m === "normal"); nb.setAttribute("aria-pressed", String(m === "normal")); }
+  if (db) { db.classList.toggle("on", m === "nerd"); db.setAttribute("aria-pressed", String(m === "nerd")); }
+  if (hint) hint.textContent = m === "nerd" ? "all controls + raw metrics" : "guided view — switch to Nerd for thresholds & advanced panels";
+  try { localStorage.setItem("foxdash-ux-mode", m); } catch (e) {}
+  const cur = document.querySelector("main .tab.on");
+  if (cur) showPane(cur.id.replace("tab-", ""));
+}
+function initUxMode() {
+  const hashUx = ((location.hash || "").match(/[?&]ux=(nerd|normal)/) || [])[1];
+  let stored = null;
+  try { stored = localStorage.getItem("foxdash-ux-mode"); } catch (e) {}
+  setUxMode(hashUx || stored || "normal");
+  $("ux-normal-btn")?.addEventListener("click", () => setUxMode("normal"));
+  $("ux-nerd-btn")?.addEventListener("click", () => setUxMode("nerd"));
+}
 function initSpectrum() {
   const sel = $("spectrum-select"), hint = $("spectrum-hint");
   if (!sel) return;
@@ -5852,6 +5881,7 @@ function initA11y() {
 (async () => {
   initTheme();
   initSpectrum();
+  initUxMode();
   (async () => {
     try {
       const r = await api("/api/extensions");

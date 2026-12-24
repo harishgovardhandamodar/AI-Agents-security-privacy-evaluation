@@ -4451,7 +4451,7 @@ function setRailMode(mode) {
   document.documentElement.dataset.rail = m;
   const btn = $("rail-toggle");
   if (btn) {
-    btn.textContent = m === "iconic" ? "\u21e5 Normal" : "\u21e4 Iconic";
+    btn.textContent = m === "iconic" ? "\u21e5" : "\u21e4 Iconic";
     btn.setAttribute("aria-pressed", String(m === "iconic"));
   }
   try { localStorage.setItem("foxdash-rail", m); } catch (e) {}

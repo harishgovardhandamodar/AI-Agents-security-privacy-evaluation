@@ -545,7 +545,7 @@ tbody tr { transition: background 0.12s; }
 
 /* Left pane iconic mode: collapsed 64px monogram rail */
 .rail-ico { display: none; }
-html[data-rail="iconic"] .app-shell { grid-template-columns: 64px minmax(0, 1fr); }
+html[data-rail="iconic"] .app-shell { grid-template-columns: 72px minmax(0, 1fr); }
 html[data-rail="iconic"] .rail-ico { display: inline; font-weight: 700; font-size: 1rem; line-height: 1; }
 html[data-rail="iconic"] .rail-txt { display: none; }
 html[data-rail="iconic"] .app-side { padding: 14px 6px; align-items: center; }
@@ -562,6 +562,15 @@ html[data-rail="iconic"] .rail-foot select { font-size: 0.72rem; padding: 0.3rem
 html[data-rail="iconic"] .ux-mode { flex-direction: column; width: 100%; }
 .rail-toggle { width: 100%; }
 html[data-rail="iconic"] .rail-toggle { font-size: 0.55rem; padding: 0.35rem 0.05rem; white-space: nowrap; overflow: hidden; }
+/* Iconic rail polish: centered 44px icon buttons, larger glyphs */
+html[data-rail="iconic"] .app-side { gap: 14px; padding: 16px 8px; }
+html[data-rail="iconic"] .brand__mark { width: 36px; height: 36px; margin: 0 auto; }
+html[data-rail="iconic"] .tabs button.rail-item { width: 44px; height: 44px; margin: 0 auto; padding: 0; border-radius: 12px; }
+html[data-rail="iconic"] .rail-ico { font-size: 1.2rem; }
+html[data-rail="iconic"] .rail-item.on { color: var(--color-accent-text); }
+html[data-rail="iconic"] #docs-foot-btn { width: 44px; height: 44px; margin: 0 auto; padding: 0; border-radius: 12px; }
+html[data-rail="iconic"] .rail-toggle { font-size: 0.85rem; padding: 0.45rem 0; }
+html[data-rail="iconic"] .ux-mode button { font-size: 0.55rem; letter-spacing: -0.02em; padding: 0.35rem 0; }
 html[data-rail="iconic"] .ux-mode button { font-size: 0.6rem; padding: 0.3rem 0.1rem; }
 
 @media print {

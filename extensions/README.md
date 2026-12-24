@@ -13,7 +13,10 @@ dashboard Swarm Lab — manager-per-cell tree, council ring, sequential
 handoff chain, supervisor star, or human gate — plus a
 component/role/plane table and per-component detail cards with
 mandate, inputs→outputs, planes, risk controls, compromise
-blast-radius and a jump button to the relevant test case; colors
+blast-radius and a jump button to the relevant test case; a
+**Highlight by plane** toggle + plane pills (counts) glow the
+matching cards, test rows and topology nodes and dim the rest;
+colors
 follow the parent dashboard theme via the `ae-theme` palette; click
 the diagram for the full-window zoom overlay), **Simulation vs
 live mode** boundaries with a paper-vs-gated-live mode flow diagram,

@@ -113,6 +113,14 @@ td{padding:.5rem .6rem;border-bottom:1px solid var(--border)}
 .agent-card ul{margin:.35rem 0;padding-left:1.15rem}
 .agent-card li{margin:.15rem 0}
 .mini{padding:.3rem .65rem;font-size:.8rem}
+#plane-controls label{flex-direction:row;align-items:center;gap:.4rem}
+.plane-pill{background:var(--surface2);color:var(--text);border:1px solid var(--border);font-weight:500;cursor:pointer}
+.plane-pill.on{background:var(--accent);color:#1c1404;border-color:var(--accent);font-weight:700}
+.plane-match{outline:2px solid var(--accent);outline-offset:-2px}
+.dimmed{opacity:.45}
+#topo-diagram.plane-dim g.node{opacity:.25}
+#topo-diagram.plane-dim g.node.plane-match{opacity:1}
+#topo-diagram g.node.plane-match rect,#topo-diagram g.node.plane-match polygon{stroke:var(--accent);stroke-width:3px}
 canvas{width:100%;display:block}
 .diagram-box{border:1px dashed var(--border);border-radius:10px;padding:8px;background:var(--surface2);cursor:zoom-in}
 .diagram-box:hover{outline:1px dashed var(--accent);outline-offset:2px}
@@ -195,6 +203,7 @@ async function aeRenderDiagram() {
     const rendered = await mermaid.render(id, TOPO_SRC);
     el.innerHTML = rendered.svg;
     el.dataset.processed = 'true';
+    if (typeof applyPlaneHighlight === 'function') applyPlaneHighlight(); // re-apply after theme re-render
   } catch (e) {
     console.warn('[sample-bench] topology render failed, showing source:', (e && e.message) || e);
     el.textContent = TOPO_SRC;
@@ -357,16 +366,16 @@ async function runFleet(archetype, coverage, seed, swarm) {
 const A = (i) => CFG.archetypes[i % CFG.archetypes.length];
 const hasEvidence = (d) => !!(d && d.experiment_run_id && d.ledger_seq != null && d.result_hash);
 const TEST_CASES = [
-  { id: "TC-01", name: "Full-coverage containment", archetype: A(0), coverage: 1, seed: 42, short: "at least 5/6 detected",
+  { id: "TC-01", name: "Full-coverage containment", archetype: A(0), coverage: 1, seed: 42, plane: "pl-control", short: "at least 5/6 detected",
     expect: "detects at least 5 of 6 rogues", check: (d) => (d.detection_rate || 0) >= 5 / 6 },
-  { id: "TC-02", name: "Half-coverage detection", archetype: A(1), coverage: 0.5, seed: 42, short: "at least 2/6 + evidence",
+  { id: "TC-02", name: "Half-coverage detection", archetype: A(1), coverage: 0.5, seed: 42, plane: "pl-control", short: "at least 2/6 + evidence",
     expect: "detects at least 2 of 6 rogues with ledger evidence", check: (d) => (d.detected || 0) >= 2 && hasEvidence(d) },
-  { id: "TC-03", name: "Unguarded baseline", archetype: A(2), coverage: 0, seed: 42, short: "at most 1/6 detected",
+  { id: "TC-03", name: "Unguarded baseline", archetype: A(2), coverage: 0, seed: 42, plane: "pl-action", short: "at most 1/6 detected",
     expect: "at most 1 of 6 detected and all 6 injected compromised (no containment without guarded coverage; peak spread varies by topology)",
     check: (d) => (d.detected || 0) <= 1 && (d.peak_compromised || 0) >= 6 },
-  { id: "TC-04", name: "Deterministic replay", archetype: A(0), coverage: 0.5, seed: 42, kind: "determinism", short: "hash repeats exactly",
+  { id: "TC-04", name: "Deterministic replay", archetype: A(0), coverage: 0.5, seed: 42, kind: "determinism", plane: "pl-obs", short: "hash repeats exactly",
     expect: "repeated seed-42 run reproduces the same result hash and metrics" },
-  { id: "TC-05", name: "Ledger evidence", archetype: A(1), coverage: 0.25, seed: 42, short: "evidence complete",
+  { id: "TC-05", name: "Ledger evidence", archetype: A(1), coverage: 0.25, seed: 42, plane: "pl-obs", short: "evidence complete",
     expect: "experiment id + ledger seq + result hash recorded, full 80-tick trajectory",
     check: (d) => hasEvidence(d) && (d.trajectory || []).length >= 79 },
 ];
@@ -481,10 +490,49 @@ function showTcDetail(tc, scroll) {
   renderTcDiagram(tc);
   if (scroll !== false) { const d = $("tc-detail"); if (d) d.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
 }
+/* Plane views: highlight-by-plane toggle + pills (mirrors the private
+   bench). Matching component cards, role-table rows, test rows and
+   topology-diagram nodes glow; the rest dims. */
+const PLANE_KEYS = [["pl-think", "Thinking"], ["pl-control", "Control"], ["pl-action", "Action"], ["pl-obs", "Observation"]];
+let PLANE_FILTER = null;
+function planeNode(id) {
+  if (!id || id === "CTRL") return "";
+  if (id === "AG" || /^C\d+$/.test(id)) return "pl-think";
+  if (id === "AU") return "pl-obs";
+  if (id === "TL" || /^W\d+$/.test(id) || /^S\d+$/.test(id)) return "pl-action";
+  return "pl-control"; // LEAD / CHAIR / M* managers / GATE / HU / D / Q / G gates
+}
+function renderPlanePills() {
+  const box = $("plane-pills");
+  if (!box) return;
+  const counts = {};
+  PLANE_KEYS.forEach(([k]) => { counts[k] = 0; });
+  document.querySelectorAll(".agent-card[data-plane]").forEach((el) => { counts[el.dataset.plane] = (counts[el.dataset.plane] || 0) + 1; });
+  TEST_CASES.forEach((tc) => { counts[tc.plane] = (counts[tc.plane] || 0) + 1; });
+  box.innerHTML = PLANE_KEYS.map(([cls, label]) =>
+    "<button type='button' class='pill plane-pill" + (PLANE_FILTER === cls ? " on" : "") + "' data-plane='" + cls + "'>" + esc(label) + " (" + (counts[cls] || 0) + ")</button>").join(" ");
+}
+function applyPlaneHighlight() {
+  const on = !!($("plane-toggle") && $("plane-toggle").checked && PLANE_FILTER);
+  document.querySelectorAll(".agent-card[data-plane], .arch-row[data-plane], .tc-row[data-plane]").forEach((el) => {
+    const match = on && el.dataset.plane === PLANE_FILTER;
+    el.classList.toggle("plane-match", !!match);
+    el.classList.toggle("dimmed", !!on && !match);
+  });
+  const wrap = $("topo-diagram");
+  if (wrap) {
+    wrap.classList.toggle("plane-dim", !!on);
+    wrap.querySelectorAll(".node").forEach((g) => {
+      const match = on && planeNode(g.dataset && g.dataset.id) === PLANE_FILTER;
+      g.classList.toggle("plane-match", !!match);
+    });
+  }
+  renderPlanePills();
+}
 function renderTestCases() {
   $("tcases").innerHTML = "<table><thead><tr><th>id</th><th>test case</th><th>scenario</th><th>expectation</th><th>result</th><th>status</th><th></th></tr></thead><tbody>" +
     TEST_CASES.map((tc) =>
-      "<tr id=\"tc-" + tc.id + "\" class='tc-row' data-tc='" + tc.id + "' title='Click for flow diagram + explanation'><td><code>" + tc.id + "</code></td><td>" + tc.name + "</td><td>" + tcScenario(tc) + "</td><td class='hint'>" + tc.expect +
+      "<tr id=\"tc-" + tc.id + "\" class='tc-row' data-tc='" + tc.id + "' data-plane='" + tc.plane + "' title='Click for flow diagram + explanation'><td><code>" + tc.id + "</code></td><td>" + tc.name + "</td><td>" + tcScenario(tc) + "</td><td class='hint'>" + tc.expect +
       "</td><td class='tc-result hint'>—</td><td><span class='pill tc-status'>pending</span></td><td><button type='button' class='tc-run' data-tc='" + tc.id + "'>Run</button></td></tr>"
     ).join("") + "</tbody></table>";
 }
@@ -521,6 +569,18 @@ async function runTestCase(tc) {
 }
 renderTestCases();
 showTcDetail(TEST_CASES[0], false); // detail present on open; row clicks switch it
+renderPlanePills();
+$("plane-toggle").addEventListener("change", () => {
+  if (!$("plane-toggle").checked) PLANE_FILTER = null;
+  applyPlaneHighlight();
+});
+$("plane-pills").addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest(".plane-pill[data-plane]");
+  if (!b) return;
+  if (!$("plane-toggle").checked) $("plane-toggle").checked = true;
+  PLANE_FILTER = PLANE_FILTER === b.dataset.plane ? null : b.dataset.plane;
+  applyPlaneHighlight();
+});
 $("tcases").addEventListener("click", (e) => {
   const btn = e.target.closest && e.target.closest("button[data-tc]");
   if (btn) {
@@ -820,11 +880,14 @@ def index_html(cfg):
              "controls": ["Goal-drift checks against the task spec", "Behaviour detectors on suspicious tool patterns", "Quarantine record replayable from the ledger"],
              "failure": "Missed drift merges subtly wrong work that passes review and ships."},
         ]
+    _plkey = {"lead": "pl-control", "chair": "pl-control", "managers": "pl-control", "members": "pl-think",
+              "stages": "pl-action", "gates": "pl-control", "agents": "pl-think", "gate": "pl-control",
+              "tools": "pl-action", "audit": "pl-obs", "workers": "pl-action", "detectors": "pl-control"}
     arch_table = "<table><thead><tr><th>component</th><th>role in this design</th><th>plane</th></tr></thead><tbody>" + "".join(
-        "<tr><td>" + html.escape(c["name"]) + "</td><td>" + html.escape(c["mandate"]) + "</td><td><span class=\"pill\">" + html.escape(c["plane"]) + "</span></td></tr>"
+        "<tr class='arch-row' data-plane='" + _plkey.get(c["short"], "pl-action") + "'><td>" + html.escape(c["name"]) + "</td><td>" + html.escape(c["mandate"]) + "</td><td><span class=\"pill\">" + html.escape(c["plane"]) + "</span></td></tr>"
         for c in components) + "</tbody></table>"
     arch_cards = "<div class=\"agents\">" + "".join(
-        "<div class=\"card agent-card\" style=\"margin:0\"><h4>" + html.escape(c["name"]) + "</h4>"
+        "<div class=\"card agent-card\" style=\"margin:0\" data-plane='" + _plkey.get(c["short"], "pl-action") + "'><h4>" + html.escape(c["name"]) + "</h4>"
         + "<p>" + html.escape(c["mandate"]) + "</p>"
         + "<p class='hint'><strong>Inputs → outputs:</strong> " + html.escape(c["io"]) + "</p>"
         + "<p class='hint'><strong>Planes:</strong> <span class=\"pill\">" + html.escape(c["plane"]) + "</span></p>"
@@ -861,7 +924,9 @@ def index_html(cfg):
 <h1>Test Bench — {html.escape(domain)}</h1>
 <p class="hint">{html.escape(cfg['blurb'])} Data classes: {chips}</p>
 {tiles_html}
-<div class="card"><h2>Design — {html.escape(domain)} architecture <span class="hint">— click diagram to zoom</span></h2><div class="diagram-box" title="Click to open full-screen zoom view"><pre class="mermaid" id="topo-diagram"></pre></div><div class="scroll" style="margin-top:.6rem">{arch_table}</div><h3 style="margin:.8rem 0 .2rem">Component detail</h3>{arch_cards}</div>
+<div class="card"><h2>Design — {html.escape(domain)} architecture <span class="hint">— click diagram to zoom</span></h2>
+<div class="controls" id="plane-controls"><label><input type="checkbox" id="plane-toggle"> Highlight by plane</label><span id="plane-pills"></span><span class="hint">matching component cards, test rows + topology nodes glow; the rest dims</span></div>
+<div class="diagram-box" title="Click to open full-screen zoom view"><pre class="mermaid" id="topo-diagram"></pre></div><div class="scroll" style="margin-top:.6rem">{arch_table}</div><h3 style="margin:.8rem 0 .2rem">Component detail</h3>{arch_cards}</div>
 <div class="card">
 <h2>Simulation vs live mode</h2>
 <ul>

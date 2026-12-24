@@ -136,6 +136,7 @@ function showPane(pane) {
   const hashQs = [];
   if (lvl0 && lvl0 !== "auto") hashQs.push("level=" + lvl0);
   if (ux0 === "nerd") hashQs.push("ux=nerd");
+  if (document.documentElement.dataset.rail === "iconic") hashQs.push("rail=iconic");
   try { history.replaceState(null, "", "#" + target + (hashQs.length ? "?" + hashQs.join("&") : "")); } catch (err) { /* hash is best-effort */ }
   if (target === "architecture") activateMermaid("#tab-architecture").catch(() => {});
   if (target === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
@@ -4442,6 +4443,27 @@ function initUxMode() {
   $("ux-normal-btn")?.addEventListener("click", () => setUxMode("normal"));
   $("ux-nerd-btn")?.addEventListener("click", () => setUxMode("nerd"));
 }
+/* Left pane mode: "normal" = full labels (248px), "iconic" = collapsed
+   64px icon rail (monogram ::after glyphs via data-icon). Persisted in
+   localStorage; #pane?rail=iconic|normal deep-links override. */
+function setRailMode(mode) {
+  const m = mode === "iconic" ? "iconic" : "normal";
+  document.documentElement.dataset.rail = m;
+  const btn = $("rail-toggle");
+  if (btn) {
+    btn.textContent = m === "iconic" ? "\u21e5 Normal" : "\u21e4 Iconic";
+    btn.setAttribute("aria-pressed", String(m === "iconic"));
+  }
+  try { localStorage.setItem("foxdash-rail", m); } catch (e) {}
+}
+function initRailMode() {
+  const hashRail = ((location.hash || "").match(/[?&]rail=(iconic|normal)/) || [])[1];
+  let stored = null;
+  try { stored = localStorage.getItem("foxdash-rail"); } catch (e) {}
+  setRailMode(hashRail || stored || "normal");
+  $("rail-toggle")?.addEventListener("click", () =>
+    setRailMode(document.documentElement.dataset.rail === "iconic" ? "normal" : "iconic"));
+}
 function initSpectrum() {
   const sel = $("spectrum-select"), hint = $("spectrum-hint");
   if (!sel) return;
@@ -6043,6 +6065,7 @@ function initA11y() {
   initTheme();
   initSpectrum();
   initUxMode();
+  initRailMode();
   api("/api/health").then((h) => {
     const el = $("app-foot-right");
     if (el) el.textContent = "catalog " + (h.catalog && h.catalog.live ? "live" : "pinned") +

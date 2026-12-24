@@ -628,6 +628,8 @@ $("run-btn").addEventListener("click", async () => {
       tile("Peak compromised", d.peak_compromised, "blast realized") +
       tile("MTTD median", d.median_time_to_detect != null ? d.median_time_to_detect + " ticks" : "n/a", "time to detect") +
       tile("Precision (modeled)", d.precision_estimate != null ? Number(d.precision_estimate).toFixed(2) : "n/a", "expected FP " + (d.expected_false_alarms!=null?Number(d.expected_false_alarms).toFixed(1):"?")) +
+      tile("Final-state outcome", d.four_way || "n/a", "utility " + (d.utility_under_attack != null ? Math.round(d.utility_under_attack * 100) + "%" : "?") + " · exposure " + (d.exposure_rate != null ? Math.round(d.exposure_rate * 100) + "%" : "?")) +
+      tile("Privacy risk index", d.privacy_risk_index != null ? Number(d.privacy_risk_index).toFixed(2) : "n/a", "leaked channels: " + ((d.channel_leaks || []).filter(c => c.leaked).map(c => c.channel).join(", ") || "none")) +
       "</div>";
     // trajectory chart
     const cv = $("chart"), ctx = cv.getContext("2d");

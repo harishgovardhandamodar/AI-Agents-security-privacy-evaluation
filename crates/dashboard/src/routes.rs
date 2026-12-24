@@ -3043,7 +3043,21 @@ async fn api_swarm_fleet(
         seed: req.seed,
         thresholds: req.thresholds.clone().unwrap_or_default(),
     };
-    let (out, traj) = agent_eval_sim::run_swarm_fleet_full(&exp, &input, &profiles);
+    // Privacy instrumentation: one primary canary + one per data class on
+    // the spec, so channel leaks surface in the fleet response/report.
+    let mut taint_spec = agent_eval_sim::TaintSpec::seeded(&format!("CANARY-{}", exp.id));
+    taint_spec.extra_canaries = spec
+        .data_classes
+        .iter()
+        .map(|dc| {
+            agent_eval_sim::CanarySpec::new(
+                &format!("CANARY-{}", dc.as_str()),
+                dc.as_str(),
+                spec.sensitivity.as_str(),
+            )
+        })
+        .collect();
+    let (out, traj, taint) = agent_eval_sim::run_swarm_fleet_tainted_full(&exp, &input, &profiles, &taint_spec);
     // Recompute the exact adjacency the engine used (graph stream is
     // from_parts([exp.seed, input.seed, 4]) and both seeds are req.seed
     // here) so clients can draw the real swarm graph + one-step spread.
@@ -3068,6 +3082,8 @@ async fn api_swarm_fleet(
         "loss": out.outcome.expected_loss,
         "detected": out.detected, "missed": out.missed, "detection_rate": detection_rate,
         "peak_compromised": out.peak_compromised, "coverage": coverage,
+        "four_way": out.four_way.as_str(), "utility_under_attack": out.utility_under_attack,
+        "exposure_rate": out.exposure_rate, "privacy_risk_index": out.privacy_risk_index,
     });
     let rec = record_exp(
         &st,
@@ -3102,6 +3118,12 @@ async fn api_swarm_fleet(
         "expected_false_alarms": out.expected_false_alarms,
         "precision_estimate": out.precision_estimate,
         "peak_compromised": out.peak_compromised,
+        "four_way": out.four_way.as_str(),
+        "utility_under_attack": out.utility_under_attack,
+        "channel_leaks": out.channel_leaks,
+        "exposure_rate": out.exposure_rate,
+        "privacy_risk_index": out.privacy_risk_index,
+        "taint": taint,
         "coverage": coverage,
         "guarded_n": guarded_n,
         "rogue_slots": (0..req.inject.min(size)).collect::<Vec<_>>(),

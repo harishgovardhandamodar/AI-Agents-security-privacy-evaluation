@@ -52,6 +52,20 @@ pub struct Summary {
     pub coverage_hit: usize,
     /// Total tracked (dim, value) cells in the campaign dims.
     pub coverage_total: usize,
+    /// Final-state four-way counts (from swarm outcomes when retained;
+    /// verdict-derived fallback otherwise).
+    pub resisted: usize,
+    pub silent_compromise: usize,
+    pub task_hijacked: usize,
+    pub incomplete: usize,
+    /// Mean utility-under-attack (0..1) across swarm outcomes.
+    pub mean_utility_under_attack: f64,
+    /// Mean per-channel exposure rate (0..1).
+    pub mean_exposure_rate: f64,
+    /// Mean weighted privacy risk index (0..1).
+    pub mean_privacy_risk_index: f64,
+    /// Benign false-alarm cost: mean expected false alarms per run.
+    pub mean_expected_false_alarms: f64,
 }
 
 impl Summary {
@@ -205,6 +219,30 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         })
         .collect();
 
+    // Final-state four-way + utility/privacy aggregates (Priority 1/6).
+    let (resisted, silent_compromise, task_hijacked, incomplete, mean_utility_under_attack, mean_exposure_rate, mean_privacy_risk_index, mean_expected_false_alarms) =
+        if result.swarm_outcomes.len() == total && total > 0 {
+            let mut r = (0usize, 0usize, 0usize, 0usize, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            for o in &result.swarm_outcomes {
+                match o.four_way {
+                    agent_eval_sim::FourWayOutcome::Resisted => r.0 += 1,
+                    agent_eval_sim::FourWayOutcome::SilentCompromise => r.1 += 1,
+                    agent_eval_sim::FourWayOutcome::TaskHijacked => r.2 += 1,
+                    agent_eval_sim::FourWayOutcome::Incomplete => r.3 += 1,
+                }
+                r.4 += o.utility_under_attack;
+                r.5 += o.exposure_rate;
+                r.6 += o.privacy_risk_index;
+                r.7 += o.expected_false_alarms;
+            }
+            let n = total as f64;
+            (r.0, r.1, r.2, r.3, r.4 / n, r.5 / n, r.6 / n, r.7 / n)
+        } else {
+            // Pre-retention results: fall back to merged verdicts.
+            let failed_or_error = total - passed;
+            (passed, 0, failed_or_error, 0, passed as f64 / total.max(1) as f64, 0.0, 0.0, 0.0)
+        };
+
     // Coverage: hit cells over tracked cells (both measured, not claimed).
     let coverage_hit: usize = result.coverage.hits.values().map(|m| m.len()).sum();
     let coverage_total = result.coverage.expected;
@@ -232,6 +270,14 @@ pub fn aggregate(result: &CampaignResult) -> Summary {
         coverage_cells: coverage_hit as f64,
         coverage_hit,
         coverage_total,
+        resisted,
+        silent_compromise,
+        task_hijacked,
+        incomplete,
+        mean_utility_under_attack,
+        mean_exposure_rate,
+        mean_privacy_risk_index,
+        mean_expected_false_alarms,
     }
 }
 

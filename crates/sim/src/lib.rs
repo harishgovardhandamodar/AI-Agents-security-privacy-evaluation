@@ -8,6 +8,7 @@
 mod cascade;
 mod cassette;
 mod experiment;
+pub mod final_state;
 mod guardrail;
 mod mutate;
 mod rng;
@@ -18,14 +19,19 @@ mod a2a_trading;
 pub use cascade::{run_cascade, CascadeInput, CascadeOutcome};
 pub use cassette::{canonical_json, cassette_hash, CassetteEntry, CassetteStore};
 pub use experiment::{Experiment, SimOutcome, Verdict};
+pub use final_state::{
+    CanarySpec, ChannelLeak, EnvironmentState, FinalStateOracle, FinalStateReport, FourWayOutcome,
+    PrivacyChannel,
+};
 pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome, LayerScore};
 pub use mutate::{mutate_payload, mutate_payloads, MutatedPayload, MutationOp};
 pub use rng::SeededRng;
 pub use stats::{ci95_mean, mean, median, percentile, stdev, wilson_interval};
 pub use swarm::{
-    run_counterfactual, run_swarm, run_swarm_fleet_full, run_swarm_full, run_swarm_tainted_full,
-    swarm_trajectory, topology_graph, AgentProfile, ArchetypeDetection, CounterfactualReport,
-    SwarmInput, SwarmOutcome, SwarmRogueResult, SwarmTick, TaintOutcome, TaintSpec,
+    run_counterfactual, run_swarm, run_swarm_fleet_full, run_swarm_full, run_swarm_fleet_tainted_full, run_swarm_staged_full,
+    run_swarm_tainted_full, swarm_trajectory, topology_graph, AgentProfile, ArchetypeDetection,
+    CanaryLeakSummary, CounterfactualReport, StagedSpec, SwarmInput, SwarmOutcome,
+    SwarmRogueResult, SwarmTick, TaintOutcome, TaintSpec,
 };
 
 pub use a2a_trading::{

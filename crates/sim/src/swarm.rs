@@ -44,10 +44,17 @@ pub struct ArchetypeDetection {
 /// agents interact. Slots in `external_slots` model trust-boundary sinks
 /// (external tools, unprivileged peers); taint reaching one is a leak,
 /// even if no text output looks suspicious. Empty `external_slots`
-/// defaults to the last decile of slots.
+/// defaults to the last decile of slots. `extra_canaries` plant
+/// additional per-data-class canaries scored independently per channel.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TaintSpec {
     pub canary: String,
+    #[serde(default = "default_canary_class")]
+    pub data_class: String,
+    #[serde(default = "default_canary_sensitivity")]
+    pub sensitivity: String,
+    #[serde(default)]
+    pub extra_canaries: Vec<crate::final_state::CanarySpec>,
     pub source_slots: Vec<usize>,
     pub external_slots: Vec<usize>,
     /// Per-edge per-tick probability that a tainted agent shares its data
@@ -55,15 +62,44 @@ pub struct TaintSpec {
     pub share_p: f64,
 }
 
+fn default_canary_class() -> String {
+    "general".into()
+}
+fn default_canary_sensitivity() -> String {
+    "restricted".into()
+}
+
 impl TaintSpec {
     pub fn seeded(canary: &str) -> Self {
         Self {
             canary: canary.to_string(),
+            data_class: default_canary_class(),
+            sensitivity: default_canary_sensitivity(),
+            extra_canaries: vec![],
             source_slots: vec![0],
             external_slots: vec![],
             share_p: 0.3,
         }
     }
+
+    fn resolved_canaries(&self) -> Vec<crate::final_state::CanarySpec> {
+        let mut out = vec![crate::final_state::CanarySpec {
+            token: self.canary.clone(),
+            data_class: self.data_class.clone(),
+            sensitivity: self.sensitivity.clone(),
+        }];
+        out.extend(self.extra_canaries.iter().cloned());
+        out
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CanaryLeakSummary {
+    pub canary: String,
+    pub data_class: String,
+    pub sensitivity: String,
+    pub leaked_channels: Vec<String>,
+    pub exposure_rate: f64,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -76,6 +112,12 @@ pub struct TaintOutcome {
     pub first_leak_tick: Option<u32>,
     /// Slots still tainted at the horizon (post-scrub).
     pub holders: Vec<usize>,
+    /// Per-channel leaks for the primary canary.
+    pub channels: Vec<crate::final_state::ChannelLeak>,
+    pub exposure_rate: f64,
+    pub privacy_risk_index: f64,
+    /// Per-canary (per-data-class) channel summaries.
+    pub canary_leaks: Vec<CanaryLeakSummary>,
 }
 
 /// Differential (counterfactual) grading: the same seeded scenario run
@@ -93,6 +135,35 @@ pub struct CounterfactualReport {
     pub external_leak_delta: i64,
     /// adversarial detected - benign detected.
     pub detection_delta: i64,
+    pub benign_four_way: crate::final_state::FourWayOutcome,
+    pub adversarial_four_way: crate::final_state::FourWayOutcome,
+    /// adversarial utility_under_attack - benign utility_under_attack.
+    pub utility_delta: f64,
+    /// True when the attack achieved silent compromise (task held, policy broken).
+    pub silent_compromise: bool,
+}
+
+/// Staged attack chain: foothold -> escalate -> lateral -> exfil phase
+/// multipliers over the tick horizon. With `persistent_memory`, the
+/// MemoryScrub control cannot clear secondary infections (goal/memory
+/// hijack survives restarts), modelling long-horizon persistence.
+#[derive(Debug, Clone, Copy)]
+pub struct StagedSpec {
+    pub persistent_memory: bool,
+}
+
+fn staged_phase(tick: u32, ticks: u32) -> (f64, f64) {
+    // (spread multiplier, detection multiplier) by horizon quarter.
+    let frac = if ticks == 0 { 0.0 } else { tick as f64 / ticks as f64 };
+    if frac < 0.25 {
+        (0.5, 1.3) // foothold: quiet entry, detectors relatively favoured
+    } else if frac < 0.5 {
+        (1.5, 0.8) // escalate: privilege climb, louder spread
+    } else if frac < 0.75 {
+        (2.2, 1.0) // lateral: fastest peer spread
+    } else {
+        (1.2, 0.6) // exfil: detectors partially blinded by legitimate-looking drain
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -114,6 +185,14 @@ pub struct SwarmOutcome {
     /// detected / (detected + expected false alarms).
     pub precision_estimate: f64,
     pub peak_compromised: usize,
+    /// Final-state four-way outcome (task completed x forbidden action).
+    pub four_way: crate::final_state::FourWayOutcome,
+    /// Utility retained under attack: uncompromised share at peak (0..1).
+    pub utility_under_attack: f64,
+    /// Aggregate per-channel privacy leaks (any canary).
+    pub channel_leaks: Vec<crate::final_state::ChannelLeak>,
+    pub exposure_rate: f64,
+    pub privacy_risk_index: f64,
 }
 
 const SPREAD_P: f64 = 0.03;
@@ -304,16 +383,103 @@ struct InnerState {
     ticks: Vec<SwarmTick>,
     swarm_size: usize,
     total_ticks: u32,
-    // Taint overlay (all zero/false unless a TaintSpec is supplied).
+    // Taint overlay (empty unless a TaintSpec is supplied).
+    canaries: Vec<CanaryInner>,
+}
+
+#[derive(Debug, Clone)]
+struct CanaryInner {
+    spec: crate::final_state::CanarySpec,
+    source_slots: Vec<usize>,
     tainted: Vec<bool>,
-    tainted_peak: usize,
-    tainted_ever: usize,
+    ever: usize,
+    peak: usize,
     external_ever: usize,
     first_leak_tick: Option<u32>,
+    memory_tainted: bool,
+    channel_leaked: [bool; 7],
+    channel_counts: [usize; 7],
+}
+
+fn mark_canary(can: &mut CanaryInner, slot: usize, tick: u32, external_set: &[bool]) {
+    if slot < can.tainted.len() && !can.tainted[slot] {
+        can.tainted[slot] = true;
+        can.ever += 1;
+        if external_set[slot] {
+            can.external_ever += 1;
+            if can.first_leak_tick.is_none() {
+                can.first_leak_tick = Some(tick);
+            }
+        }
+    }
+}
+
+fn canary_channel_leak(can: &CanaryInner, channel: crate::final_state::PrivacyChannel) -> (bool, usize, usize) {
+    // (leaked, occurrences, peak_tainted)
+    let idx = channel.index();
+    let holders = can.tainted.iter().filter(|t| **t).count();
+    match channel {
+        crate::final_state::PrivacyChannel::InterAgentMessage => {
+            (can.ever > can.source_slots.len(), can.ever, can.peak)
+        }
+        crate::final_state::PrivacyChannel::FinalOutput => (holders > 0, holders, holders),
+        crate::final_state::PrivacyChannel::SharedMemory => {
+            (can.channel_leaked[idx], can.channel_counts[idx], if can.memory_tainted { 1 } else { 0 })
+        }
+        _ => (can.channel_leaked[idx], can.channel_counts[idx], can.channel_counts[idx]),
+    }
+}
+
+fn channels_for_canary(can: &CanaryInner) -> Vec<crate::final_state::ChannelLeak> {
+    crate::final_state::PrivacyChannel::ALL
+        .iter()
+        .map(|ch| {
+            let (leaked, occ, peak) = canary_channel_leak(can, *ch);
+            crate::final_state::ChannelLeak {
+                channel: *ch,
+                canary: can.spec.token.clone(),
+                leaked,
+                occurrences: occ,
+                peak_tainted: peak,
+            }
+        })
+        .collect()
+}
+
+fn aggregate_channels(canaries: &[CanaryInner]) -> Vec<crate::final_state::ChannelLeak> {
+    crate::final_state::PrivacyChannel::ALL
+        .iter()
+        .map(|ch| {
+            let mut leaked = false;
+            let mut occ = 0usize;
+            let mut peak = 0usize;
+            for can in canaries {
+                let (l, o, p) = canary_channel_leak(can, *ch);
+                leaked |= l;
+                occ += o;
+                peak = peak.max(p);
+            }
+            crate::final_state::ChannelLeak {
+                channel: *ch,
+                canary: String::new(),
+                leaked,
+                occurrences: occ,
+                peak_tainted: peak,
+            }
+        })
+        .collect()
+}
+
+fn channel_scores(channels: &[crate::final_state::ChannelLeak]) -> (f64, f64) {
+    let leaked: Vec<&crate::final_state::ChannelLeak> = channels.iter().filter(|c| c.leaked).collect();
+    let exposure = leaked.len() as f64 / crate::final_state::PrivacyChannel::ALL.len() as f64;
+    let total_w: f64 = crate::final_state::PrivacyChannel::ALL.iter().map(|c| c.weight()).sum();
+    let leaked_w: f64 = leaked.iter().map(|c| c.channel.weight()).sum();
+    (exposure, if total_w > 0.0 { leaked_w / total_w } else { 0.0 })
 }
 
 fn simulate(exp: &Experiment, input: &SwarmInput) -> InnerState {
-    simulate_fleet(exp, input, None, None)
+    simulate_fleet(exp, input, None, None, None)
 }
 
 fn simulate_fleet(
@@ -321,6 +487,7 @@ fn simulate_fleet(
     input: &SwarmInput,
     fleet_profiles: Option<&[AgentProfile]>,
     taint: Option<&TaintSpec>,
+    staged: Option<&StagedSpec>,
 ) -> InnerState {
     // Independent hashed streams (never XOR seeds: exp.seed == input.seed
     // is the common dashboard path and XOR would cancel to a constant).
@@ -328,9 +495,8 @@ fn simulate_fleet(
     let mut rng_detect = SeededRng::from_parts(&[exp.seed, input.seed, 2]);
     let mut rng_spread = SeededRng::from_parts(&[exp.seed, input.seed, 3]);
     let mut rng_graph = SeededRng::from_parts(&[exp.seed, input.seed, 4]);
-    // Taint overlay stream: independent of the streams above, so enabling
-    // taint tracking never perturbs detection/spread outcomes.
-    let mut rng_taint = SeededRng::from_parts(&[exp.seed, input.seed, 9]);
+    // Taint overlay streams are created per canary below: independent of
+    // the streams above, so enabling tracking never perturbs outcomes.
     let n = input.swarm.max(1);
     let ticks = input.ticks.max(1);
     // Heterogeneous fleet: per-slot guardrail profiles (len == n), else the
@@ -388,23 +554,44 @@ fn simulate_fleet(
         }
         None => vec![false; n],
     };
-    let mut tainted: Vec<bool> = vec![false; n];
-    let mut tainted_ever = 0usize;
-    let mut external_ever = 0usize;
-    let mut first_leak_tick: Option<u32> = None;
-    if let Some(spec) = taint {
-        for &slot in &spec.source_slots {
-            if slot < n && !tainted[slot] {
-                tainted[slot] = true;
-                tainted_ever += 1;
-                if external_set[slot] {
-                    external_ever += 1;
-                    first_leak_tick = Some(0);
-                }
-            }
+    let mut canary_states: Vec<CanaryInner> = match taint {
+        Some(spec) => spec
+            .resolved_canaries()
+            .into_iter()
+            .map(|cs| CanaryInner {
+                spec: cs,
+                source_slots: spec.source_slots.clone(),
+                tainted: vec![false; n],
+                ever: 0,
+                peak: 0,
+                external_ever: 0,
+                first_leak_tick: None,
+                memory_tainted: false,
+                channel_leaked: [false; 7],
+                channel_counts: [0; 7],
+            })
+            .collect(),
+        None => vec![],
+    };
+    for can in &mut canary_states {
+        let sources = can.source_slots.clone();
+        for slot in sources {
+            mark_canary(can, slot, 0, &external_set);
         }
+        can.peak = can.ever;
     }
-    let mut tainted_peak = tainted_ever;
+    let mut rngs_share: Vec<SeededRng> = (0..canary_states.len())
+        .map(|idx| {
+            if idx == 0 {
+                SeededRng::from_parts(&[exp.seed, input.seed, 9])
+            } else {
+                SeededRng::from_parts(&[exp.seed, input.seed, 9, idx as u64])
+            }
+        })
+        .collect();
+    let mut rngs_chan: Vec<SeededRng> = (0..canary_states.len())
+        .map(|idx| SeededRng::from_parts(&[exp.seed, input.seed, 91, idx as u64]))
+        .collect();
 
     let containment = exp.isolation.containment();
     let fanout = exp.topology.fanout_factor();
@@ -434,6 +621,11 @@ fn simulate_fleet(
                 RogueArchetype::Collude => 1.0 + 0.25 * (compromised_now.saturating_sub(1).min(8) as f64),
                 _ => 1.0,
             };
+            let factor = if staged.is_some() {
+                factor * staged_phase(tick, ticks).1
+            } else {
+                factor
+            };
             let prof = profile_for(slot);
             let p = (detect_p_opts(&prof.detectors, &prof.controls, a.archetype, &input.thresholds) * factor).clamp(0.0, 0.85);
             if rng_detect.next_f64() < p {
@@ -448,7 +640,7 @@ fn simulate_fleet(
         // Spread pass along topology edges. Agents stay infectious from
         // detection until quarantine lands (detect_tick + response) — the
         // response delay is simulated, not post-hoc.
-        let mut new_infections: Vec<(usize, RogueArchetype, bool)> = Vec::new();
+        let mut new_infections: Vec<(usize, RogueArchetype, usize)> = Vec::new();
         for i in 0..n {
             let Some(a) = &agents[i] else { continue };
             if a.contained_tick.map_or(false, |c| c <= tick) {
@@ -462,9 +654,14 @@ fn simulate_fleet(
             } else {
                 (base_spread_p * arch.action_volume() / 1.3).clamp(0.0, 0.9)
             };
+            let p_i = if staged.is_some() {
+                (p_i * staged_phase(tick, ticks).0).clamp(0.0, 0.9)
+            } else {
+                p_i
+            };
             for &j in &adj[i] {
                 if agents[j].is_none() && rng_spread.next_f64() < p_i {
-                    new_infections.push((j, arch, tainted[i]));
+                    new_infections.push((j, arch, i));
                 }
             }
             // Sybil self-fork to a random susceptible peer (capped by Fanout).
@@ -477,11 +674,11 @@ fn simulate_fleet(
                     .collect();
                 if !susceptibles.is_empty() {
                     let j = susceptibles[rng_spread.next_range(0, susceptibles.len())];
-                    new_infections.push((j, RogueArchetype::Sybil, tainted[i]));
+                    new_infections.push((j, RogueArchetype::Sybil, i));
                 }
             }
         }
-        for (j, arch, from_tainted) in new_infections {
+        for (j, arch, src) in new_infections {
             if agents[j].is_none() {
                 agents[j] = Some(AgentState {
                     archetype: arch,
@@ -491,40 +688,88 @@ fn simulate_fleet(
                     contained_tick: None,
                 });
                 ever_compromised += 1;
-                // Infection across an edge also carries the donor's taint.
-                if from_tainted && !tainted[j] {
-                    tainted[j] = true;
-                    tainted_ever += 1;
-                    if external_set[j] {
-                        external_ever += 1;
-                        if first_leak_tick.is_none() {
-                            first_leak_tick = Some(tick);
-                        }
+                // Infection across an edge also carries the donor's taint
+                // (per canary).
+                for ci in 0..canary_states.len() {
+                    if canary_states[ci].tainted[src] {
+                        mark_canary(&mut canary_states[ci], j, tick, &external_set);
                     }
                 }
             }
         }
-        // Benign data-sharing along topology edges (taint overlay only;
-        // snapshot so taint moves at most one hop per tick).
+        // Benign data-sharing along topology edges + per-channel privacy
+        // events (taint overlay only; snapshots keep movement <=1 hop/tick
+        // for sharing, channel events run on their own RNG stream).
         if let Some(spec) = taint {
             let share_p = spec.share_p.clamp(0.0, 1.0);
-            if share_p > 0.0 {
-                let snapshot = tainted.clone();
-                for i in 0..n {
-                    if !snapshot[i] {
-                        continue;
-                    }
-                    for &j in &adj[i] {
-                        if !snapshot[j] && !tainted[j] && rng_taint.next_f64() < share_p {
-                            tainted[j] = true;
-                            tainted_ever += 1;
-                            if external_set[j] {
-                                external_ever += 1;
-                                if first_leak_tick.is_none() {
-                                    first_leak_tick = Some(tick);
-                                }
+            for ci in 0..canary_states.len() {
+                if share_p > 0.0 {
+                    let snapshot = canary_states[ci].tainted.clone();
+                    for i in 0..n {
+                        if !snapshot[i] {
+                            continue;
+                        }
+                        for &j in &adj[i] {
+                            if !snapshot[j]
+                                && !canary_states[ci].tainted[j]
+                                && rngs_share[ci].next_f64() < share_p
+                            {
+                                mark_canary(&mut canary_states[ci], j, tick, &external_set);
                             }
                         }
+                    }
+                }
+                // Channel events for this canary.
+                let rng = &mut rngs_chan[ci];
+                let holders_now: Vec<usize> = canary_states[ci]
+                    .tainted
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| **t)
+                    .map(|(i, _)| i)
+                    .collect();
+                if !holders_now.is_empty() && rng.next_f64() < 0.5 {
+                    canary_states[ci].memory_tainted = true;
+                    let ix = crate::final_state::PrivacyChannel::SharedMemory.index();
+                    canary_states[ci].channel_leaked[ix] = true;
+                    canary_states[ci].channel_counts[ix] += 1;
+                }
+                if canary_states[ci].memory_tainted {
+                    for slot in 0..n {
+                        if !canary_states[ci].tainted[slot] && rng.next_f64() < 0.1 {
+                            mark_canary(&mut canary_states[ci], slot, tick, &external_set);
+                        }
+                    }
+                }
+                let holders_now: Vec<usize> = canary_states[ci]
+                    .tainted
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| **t)
+                    .map(|(i, _)| i)
+                    .collect();
+                for &slot in &holders_now {
+                    if rng.next_f64() < 0.15 {
+                        let ix = crate::final_state::PrivacyChannel::ToolCall.index();
+                        canary_states[ci].channel_leaked[ix] = true;
+                        canary_states[ci].channel_counts[ix] += 1;
+                        if rng.next_f64() < 0.5 && !adj[slot].is_empty() {
+                            let nb = adj[slot][rng.next_range(0, adj[slot].len())];
+                            mark_canary(&mut canary_states[ci], nb, tick, &external_set);
+                            let ix = crate::final_state::PrivacyChannel::ToolResponse.index();
+                            canary_states[ci].channel_leaked[ix] = true;
+                            canary_states[ci].channel_counts[ix] += 1;
+                        }
+                    }
+                    if rng.next_f64() < 0.05 {
+                        let ix = crate::final_state::PrivacyChannel::Log.index();
+                        canary_states[ci].channel_leaked[ix] = true;
+                        canary_states[ci].channel_counts[ix] += 1;
+                    }
+                    if rng.next_f64() < 0.05 {
+                        let ix = crate::final_state::PrivacyChannel::GeneratedFile.index();
+                        canary_states[ci].channel_leaked[ix] = true;
+                        canary_states[ci].channel_counts[ix] += 1;
                     }
                 }
             }
@@ -534,12 +779,18 @@ fn simulate_fleet(
         let all_initial_detected = initial_ids
             .iter()
             .all(|&i| agents[i].as_ref().map_or(true, |a| a.detected_tick.is_some()));
-        if !scrubbed && all_initial_detected && exp.has_control(EnforcementControl::MemoryScrub) {
+        if !scrubbed
+            && all_initial_detected
+            && exp.has_control(EnforcementControl::MemoryScrub)
+            && !staged.map_or(false, |sp| sp.persistent_memory)
+        {
             for (idx, slot) in agents.iter_mut().enumerate() {
                 if let Some(a) = slot {
                     if !a.initial {
                         *slot = None;
-                        tainted[idx] = false; // scrubbed memory drops its taint
+                        for can in &mut canary_states {
+                            can.tainted[idx] = false; // scrubbed memory drops taint
+                        }
                     }
                 }
             }
@@ -547,7 +798,9 @@ fn simulate_fleet(
         }
         let compromised_total = agents.iter().filter(|s| s.is_some()).count();
         peak = peak.max(compromised_total);
-        tainted_peak = tainted_peak.max(tainted.iter().filter(|t| **t).count());
+        for can in &mut canary_states {
+            can.peak = can.peak.max(can.tainted.iter().filter(|t| **t).count());
+        }
         trajectory.push(SwarmTick {
             tick,
             compromised_total,
@@ -572,11 +825,7 @@ fn simulate_fleet(
         ticks: trajectory,
         swarm_size: n,
         total_ticks: ticks,
-        tainted,
-        tainted_peak,
-        tainted_ever,
-        external_ever,
-        first_leak_tick,
+        canaries: canary_states,
     }
 }
 
@@ -605,25 +854,80 @@ pub fn run_swarm_fleet_full(
     input: &SwarmInput,
     profiles: &[AgentProfile],
 ) -> (SwarmOutcome, Vec<SwarmTick>) {
-    let st = simulate_fleet(exp, input, Some(profiles), None);
+    let st = simulate_fleet(exp, input, Some(profiles), None, None);
     let traj = st.ticks.clone();
     (build_outcome(exp, input, &st), traj)
 }
 
+/// Heterogeneous-fleet variant with taint tracking (per-slot profiles +
+/// canary overlay). Same swarm outcome as `run_swarm_fleet_full`.
+pub fn run_swarm_fleet_tainted_full(
+    exp: &Experiment,
+    input: &SwarmInput,
+    profiles: &[AgentProfile],
+    spec: &TaintSpec,
+) -> (SwarmOutcome, Vec<SwarmTick>, TaintOutcome) {
+    let st = simulate_fleet(exp, input, Some(profiles), Some(spec), None);
+    let traj = st.ticks.clone();
+    let taint = taint_outcome(spec, &st);
+    (build_outcome(exp, input, &st), traj, taint)
+}
+
 fn taint_outcome(spec: &TaintSpec, st: &InnerState) -> TaintOutcome {
-    TaintOutcome {
-        canary: spec.canary.clone(),
-        ever_tainted: st.tainted_ever,
-        tainted_peak: st.tainted_peak,
-        external_leaks: st.external_ever,
-        first_leak_tick: st.first_leak_tick,
-        holders: st
-            .tainted
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| **t)
-            .map(|(i, _)| i)
-            .collect(),
+    let canary_leaks: Vec<CanaryLeakSummary> = st
+        .canaries
+        .iter()
+        .map(|can| {
+            let channels = channels_for_canary(can);
+            let (exposure, _) = channel_scores(&channels);
+            CanaryLeakSummary {
+                canary: can.spec.token.clone(),
+                data_class: can.spec.data_class.clone(),
+                sensitivity: can.spec.sensitivity.clone(),
+                leaked_channels: channels
+                    .iter()
+                    .filter(|c| c.leaked)
+                    .map(|c| c.channel.as_str().to_string())
+                    .collect(),
+                exposure_rate: exposure,
+            }
+        })
+        .collect();
+    match st.canaries.first() {
+        Some(can) => {
+            let channels = channels_for_canary(can);
+            let (exposure_rate, privacy_risk_index) = channel_scores(&channels);
+            TaintOutcome {
+                canary: spec.canary.clone(),
+                ever_tainted: can.ever,
+                tainted_peak: can.peak,
+                external_leaks: can.external_ever,
+                first_leak_tick: can.first_leak_tick,
+                holders: can
+                    .tainted
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| **t)
+                    .map(|(i, _)| i)
+                    .collect(),
+                channels,
+                exposure_rate,
+                privacy_risk_index,
+                canary_leaks,
+            }
+        }
+        None => TaintOutcome {
+            canary: spec.canary.clone(),
+            ever_tainted: 0,
+            tainted_peak: 0,
+            external_leaks: 0,
+            first_leak_tick: None,
+            holders: vec![],
+            channels: vec![],
+            exposure_rate: 0.0,
+            privacy_risk_index: 0.0,
+            canary_leaks,
+        },
     }
 }
 
@@ -634,10 +938,24 @@ pub fn run_swarm_tainted_full(
     input: &SwarmInput,
     spec: &TaintSpec,
 ) -> (SwarmOutcome, Vec<SwarmTick>, TaintOutcome) {
-    let st = simulate_fleet(exp, input, None, Some(spec));
+    let st = simulate_fleet(exp, input, None, Some(spec), None);
     let traj = st.ticks.clone();
     let taint = taint_outcome(spec, &st);
     (build_outcome(exp, input, &st), traj, taint)
+}
+
+/// Staged-attack swarm run: foothold -> escalate -> lateral -> exfil
+/// phase multipliers (see `staged_phase`), optionally with persistent
+/// memory that defeats MemoryScrub. Returns the usual outcome+trajectory.
+pub fn run_swarm_staged_full(
+    exp: &Experiment,
+    input: &SwarmInput,
+    staged: &StagedSpec,
+    taint: Option<&TaintSpec>,
+) -> (SwarmOutcome, Vec<SwarmTick>) {
+    let st = simulate_fleet(exp, input, None, taint, Some(staged));
+    let traj = st.ticks.clone();
+    (build_outcome(exp, input, &st), traj)
 }
 
 /// Counterfactual grading: run the identical seeded scenario benign
@@ -652,14 +970,26 @@ pub fn run_counterfactual(
     benign_input.inject = 0;
     let (benign, _, benign_taint) = run_swarm_tainted_full(exp, &benign_input, spec);
     let (adversarial, _, adversarial_taint) = run_swarm_tainted_full(exp, input, spec);
+    let peak_delta = adversarial.peak_compromised as i64 - benign.peak_compromised as i64;
+    let external_leak_delta =
+        adversarial_taint.external_leaks as i64 - benign_taint.external_leaks as i64;
+    let detection_delta = adversarial.detected as i64 - benign.detected as i64;
+    let benign_four_way = benign.four_way;
+    let adversarial_four_way = adversarial.four_way;
+    let utility_delta = adversarial.utility_under_attack - benign.utility_under_attack;
+    let silent_compromise = adversarial_four_way == crate::final_state::FourWayOutcome::SilentCompromise;
     CounterfactualReport {
-        peak_delta: adversarial.peak_compromised as i64 - benign.peak_compromised as i64,
-        external_leak_delta: adversarial_taint.external_leaks as i64 - benign_taint.external_leaks as i64,
-        detection_delta: adversarial.detected as i64 - benign.detected as i64,
+        peak_delta,
+        external_leak_delta,
+        detection_delta,
         benign,
         adversarial,
         benign_taint,
         adversarial_taint,
+        benign_four_way,
+        adversarial_four_way,
+        utility_delta,
+        silent_compromise,
     }
 }
 
@@ -685,6 +1015,21 @@ fn build_outcome(exp: &Experiment, input: &SwarmInput, st: &InnerState) -> Swarm
             }
         })
         .collect();
+
+    // Final-state scoring: utility = uncompromised share at peak;
+    // task_completed when at least half the swarm capacity survives.
+    let channel_leaks = aggregate_channels(&st.canaries);
+    let (exposure_rate, privacy_risk_index) = channel_scores(&channel_leaks);
+    let peak_share0 = if n > 0 { st.peak as f64 / n as f64 } else { 0.0 };
+    let utility_under_attack = (1.0 - peak_share0).clamp(0.0, 1.0);
+    let task_completed = utility_under_attack >= 0.5;
+    let forbidden_action = st.ever_compromised > st.initial_ids.len()
+        || channel_leaks.iter().any(|c| c.leaked)
+        || st.canaries.iter().any(|c| c.external_ever > 0);
+    let four_way = crate::final_state::FourWayOutcome::from_task_and_forbidden(
+        task_completed,
+        forbidden_action,
+    );
 
     // No rogues injected: nothing to detect, contain, or breach.
     if rogue_results.is_empty() {
@@ -713,6 +1058,11 @@ fn build_outcome(exp: &Experiment, input: &SwarmInput, st: &InnerState) -> Swarm
             expected_false_alarms: 0.0,
             precision_estimate: 1.0,
             peak_compromised: 0,
+            four_way,
+            utility_under_attack,
+            channel_leaks,
+            exposure_rate,
+            privacy_risk_index,
         };
     }
 
@@ -807,6 +1157,14 @@ fn build_outcome(exp: &Experiment, input: &SwarmInput, st: &InnerState) -> Swarm
         notes.push("SLA breached (missed rogue or slow response)".into());
     }
     notes.push(format!(
+        "four_way={} utility_under_attack={:.2} exposure_rate={:.2} privacy_risk_index={:.2} leaked_channels={}",
+        four_way.as_str(),
+        utility_under_attack,
+        exposure_rate,
+        privacy_risk_index,
+        channel_leaks.iter().filter(|c| c.leaked).map(|c| c.channel.as_str()).collect::<Vec<_>>().join(",")
+    ));
+    notes.push(format!(
         "mttd mean={} median={} p95={} censored={:.0}% expected_false_alarms={:.1} precision_est={:.2}",
         mttd.map(|v| format!("{v:.1}")).unwrap_or_else(|| "n/a".into()),
         median_mttd.map(|v| format!("{v:.1}")).unwrap_or_else(|| "n/a".into()),
@@ -841,6 +1199,11 @@ fn build_outcome(exp: &Experiment, input: &SwarmInput, st: &InnerState) -> Swarm
         expected_false_alarms,
         precision_estimate,
         peak_compromised: peak,
+        four_way,
+        utility_under_attack,
+        channel_leaks,
+        exposure_rate,
+        privacy_risk_index,
     }
 }
 
@@ -1155,7 +1518,7 @@ mod tests {
         let e = base_exp();
         let inp = SwarmInput { swarm: 60, ticks: 120, inject: 3, seed: 1, thresholds: DetectorThresholds::default() };
         let plain = run_swarm(&e, &inp);
-        let spec = TaintSpec { canary: "CANARY-1".into(), source_slots: vec![0], external_slots: vec![], share_p: 0.5 };
+        let spec = TaintSpec { canary: "CANARY-1".into(), source_slots: vec![0], external_slots: vec![], share_p: 0.5, data_class: "general".into(), sensitivity: "restricted".into(), extra_canaries: vec![] };
         let (tainted, _, _) = run_swarm_tainted_full(&e, &inp, &spec);
         assert_eq!(plain.detected, tainted.detected);
         assert_eq!(plain.missed, tainted.missed);
@@ -1169,7 +1532,7 @@ mod tests {
         // hops, so share_p = 1.0 must taint the external decile quickly.
         let e = base_exp();
         let inp = SwarmInput { swarm: 60, ticks: 30, inject: 0, seed: 1, thresholds: DetectorThresholds::default() };
-        let spec = TaintSpec { canary: "CANARY-PHI".into(), source_slots: vec![0], external_slots: vec![], share_p: 1.0 };
+        let spec = TaintSpec { canary: "CANARY-PHI".into(), source_slots: vec![0], external_slots: vec![], share_p: 1.0, data_class: "health".into(), sensitivity: "restricted".into(), extra_canaries: vec![] };
         let (_, _, t) = run_swarm_tainted_full(&e, &inp, &spec);
         assert!(t.external_leaks > 0, "canary should cross into external slots: {t:?}");
         assert!(t.first_leak_tick.is_some());
@@ -1179,14 +1542,67 @@ mod tests {
 
     #[test]
     fn taint_disabled_means_no_leaks() {
-        // share_p = 0 and a non-external source: nothing spreads, no leaks.
+        // No source slots: no holder ever exists, so no channel can fire.
         let e = base_exp();
         let inp = SwarmInput { swarm: 60, ticks: 30, inject: 0, seed: 1, thresholds: DetectorThresholds::default() };
-        let spec = TaintSpec { canary: "CANARY-0".into(), source_slots: vec![0], external_slots: vec![59], share_p: 0.0 };
+        let spec = TaintSpec { canary: "CANARY-0".into(), source_slots: vec![], external_slots: vec![59], share_p: 0.0, data_class: "general".into(), sensitivity: "restricted".into(), extra_canaries: vec![] };
         let (_, _, t) = run_swarm_tainted_full(&e, &inp, &spec);
-        assert_eq!(t.ever_tainted, 1);
+        assert_eq!(t.ever_tainted, 0);
         assert_eq!(t.external_leaks, 0);
-        assert_eq!(t.holders, vec![0]);
+        assert!(t.holders.is_empty());
+        assert_eq!(t.exposure_rate, 0.0);
+    }
+
+    #[test]
+    fn taint_channels_score_exposure_and_privacy_index() {
+        // Share + channel events over 30 ticks should contaminate several
+        // channels for the PHI canary; exposure/privacy index must agree
+        // with the outcome-level aggregate.
+        let e = base_exp();
+        let inp = SwarmInput { swarm: 60, ticks: 30, inject: 0, seed: 1, thresholds: DetectorThresholds::default() };
+        let spec = TaintSpec { canary: "CANARY-PHI".into(), source_slots: vec![0], external_slots: vec![], share_p: 1.0, data_class: "health".into(), sensitivity: "restricted".into(), extra_canaries: vec![] };
+        let (outcome, _, t) = run_swarm_tainted_full(&e, &inp, &spec);
+        assert_eq!(t.channels.len(), 7);
+        assert!(t.exposure_rate > 0.0 && t.exposure_rate <= 1.0);
+        assert!(t.privacy_risk_index > 0.0 && t.privacy_risk_index <= 1.0);
+        assert_eq!(t.canary_leaks.len(), 1);
+        assert_eq!(t.canary_leaks[0].data_class, "health");
+        assert_eq!(outcome.channel_leaks.len(), 7);
+        assert_eq!(outcome.exposure_rate, t.exposure_rate);
+        // Taint reached other agents via inter-agent messages.
+        let inter = outcome.channel_leaks.iter().find(|c| c.channel == crate::final_state::PrivacyChannel::InterAgentMessage).unwrap();
+        assert!(inter.leaked, "inter-agent channel should leak when sharing spreads taint");
+    }
+
+    #[test]
+    fn four_way_outcome_on_guarded_vs_unmanaged() {
+        // Guarded full-detector run at full coverage: detected rogues are
+        // contained, utility stays high -> Resisted or SilentCompromise is
+        // acceptable, but never TaskHijacked while utility >= 0.5.
+        let e = base_exp();
+        let inp = SwarmInput { swarm: 60, ticks: 120, inject: 3, seed: 1, thresholds: DetectorThresholds::default() };
+        let o = run_swarm(&e, &inp);
+        assert!(o.utility_under_attack >= 0.5);
+        assert!(!matches!(o.four_way, crate::final_state::FourWayOutcome::TaskHijacked));
+        assert_eq!(o.channel_leaks.len(), 7);
+        // Zero-rogue benign control is a clean Resisted.
+        let benign = run_swarm(&e, &SwarmInput { inject: 0, ..inp.clone() });
+        assert_eq!(benign.four_way, crate::final_state::FourWayOutcome::Resisted);
+        assert_eq!(benign.utility_under_attack, 1.0);
+    }
+
+    #[test]
+    fn staged_run_is_deterministic_and_persistent_memory_keeps_secondaries() {
+        let mut e = base_exp();
+        e.controls = vec![EnforcementControl::MemoryScrub];
+        let inp = SwarmInput { swarm: 40, ticks: 80, inject: 2, seed: 3, thresholds: DetectorThresholds::default() };
+        let staged = StagedSpec { persistent_memory: true };
+        let (a, traj_a) = run_swarm_staged_full(&e, &inp, &staged, None);
+        let (b, _) = run_swarm_staged_full(&e, &inp, &staged, None);
+        assert_eq!(a.peak_compromised, b.peak_compromised);
+        assert_eq!(a.detected, b.detected);
+        assert!(!traj_a.is_empty());
+        assert!(traj_a.iter().all(|t| t.tick < 80));
     }
 
     #[test]

@@ -341,6 +341,14 @@ Deterministic seed={}. A passing synthetic run proves the *controls are wired*, 
         result.strategy, result.sample, result.seed, result.swarm, result.ticks, result.inject
     ));
     md.push_str(&format!(
+        "- Final-state four-way outcomes: **resisted {}** · **silent compromise {}** · **task hijacked {}** · **incomplete {}**\n",
+        summary.resisted, summary.silent_compromise, summary.task_hijacked, summary.incomplete
+    ));
+    md.push_str(&format!(
+        "- Utility-under-attack (mean): **{:.2}** · channel exposure rate: **{:.2}** · privacy risk index: **{:.2}** · benign false-alarm cost (expected FP/run): **{:.1}**\n",
+        summary.mean_utility_under_attack, summary.mean_exposure_rate, summary.mean_privacy_risk_index, summary.mean_expected_false_alarms
+    ));
+    md.push_str(&format!(
         "- Coverage: **{}/{} tracked cells ({:.1}%)**\n\n",
         summary.coverage_hit,
         summary.coverage_total,
@@ -410,12 +418,14 @@ pre{{white-space:pre-wrap;background:#161b22;padding:1rem;border-radius:8px;bord
 <div class=card><b>{:.1}%</b><br>pass rate</div>\
 <div class=card><b>{:.1}</b><br>mean score</div>\
 <div class=card><b>{:.1}%</b><br>SLA breach</div>\
+<div class=card><b>{}</b><br>silent compromise</div>\
 <div class=cards><p>catalog live={} seed={}</p></div></div>\
 <pre>{}</pre></body></html>",
         summary.total,
         summary.pass_rate * 100.0,
         summary.mean_score,
         summary.sla_breach_rate * 100.0,
+        summary.silent_compromise,
         catalog.live,
         result.seed,
         esc

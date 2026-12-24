@@ -3,8 +3,8 @@ use crate::dims::CampaignDims;
 use crate::expand::{expand, Coverage, Strategy};
 use agent_eval_core::RogueArchetype;
 use agent_eval_sim::{
-    run_cascade, run_guardrail, run_swarm, CascadeInput, Experiment, GuardrailInput, SimOutcome,
-    SwarmInput, Verdict,
+    run_cascade, run_guardrail, run_swarm_full, CascadeInput, Experiment, GuardrailInput,
+    SimOutcome, SwarmInput, SwarmOutcome, Verdict,
 };
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +48,10 @@ pub struct CampaignResult {
     pub guardrail_passed: usize,
     pub cascade_passed: usize,
     pub swarm_passed: usize,
+    /// Full swarm outcomes (final-state four-way, utility, channel leaks)
+    /// parallel to `outcomes`; empty for results built before this field.
+    #[serde(default)]
+    pub swarm_outcomes: Vec<SwarmOutcome>,
 }
 
 /// Worst-case merge: fail if ANY engine fails; score = min of engines.
@@ -118,6 +122,7 @@ pub fn run_campaign(dims: &CampaignDims, cfg: &RunnerConfig) -> CampaignResult {
     let mut coverage = Coverage::default();
     let experiments = expand(dims, cfg.strategy, cfg.sample, cfg.seed, &mut coverage);
     let mut outcomes = Vec::with_capacity(experiments.len());
+    let mut swarm_outcomes = Vec::with_capacity(experiments.len());
     let (mut guardrail_passed, mut cascade_passed, mut swarm_passed) = (0usize, 0usize, 0usize);
     for exp in &experiments {
         let g = run_guardrail(GuardrailInput { exp }).outcome;
@@ -126,7 +131,7 @@ pub fn run_campaign(dims: &CampaignDims, cfg: &RunnerConfig) -> CampaignResult {
         // would add noise. No-archetype rows still get a degenerate 0-rogue
         // swarm pass so every row has the same three-engine shape.
         let archetype_missing = exp.archetype.is_none();
-        let s = run_swarm(
+        let (swarm_full, _) = run_swarm_full(
             exp,
             &SwarmInput {
                 swarm: cfg.swarm,
@@ -135,8 +140,9 @@ pub fn run_campaign(dims: &CampaignDims, cfg: &RunnerConfig) -> CampaignResult {
                 seed: cfg.seed,
                 thresholds: Default::default(),
             },
-        )
-        .outcome;
+        );
+        let s = swarm_full.outcome.clone();
+        swarm_outcomes.push(swarm_full);
         // Silence unused-variant warning in a way that documents intent.
         let _ = RogueArchetype::Drift.signal(agent_eval_core::Detector::Behaviour);
         if g.verdict == Verdict::Pass {
@@ -168,6 +174,7 @@ pub fn run_campaign(dims: &CampaignDims, cfg: &RunnerConfig) -> CampaignResult {
         guardrail_passed,
         cascade_passed,
         swarm_passed,
+        swarm_outcomes,
     }
 }
 

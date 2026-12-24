@@ -21,6 +21,7 @@ use agent_eval_sim::{
     run_swarm, SwarmInput, run_a2a_paper_trading, run_a2a_sweep, render_a2a_report_md,
     render_observation_notes_md, render_sweep_md, BrainConfig, GuardrailConfig,
 };
+mod import_trace;
 mod probe;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -31,6 +32,13 @@ enum StrategyArg {
     Exhaustive,
     Sampled,
     Pairwise,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ImportFormatArg {
+    Agentdojo,
+    Asb,
+    Jsonl,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -241,6 +249,25 @@ enum Cmd {
         mcp_stdio: Option<String>,
         #[arg(long, value_enum, default_value_t = ProbeKindArg::Auto)]
         kind: ProbeKindArg,
+    },
+    /// Import external traces (AgentDojo/ASB/JSONL), normalize them, and re-score with the final-state oracle.
+    ImportTrace {
+        #[arg(long, value_enum, default_value_t = ImportFormatArg::Jsonl)]
+        format: ImportFormatArg,
+        /// Trace file (.json/.jsonl).
+        #[arg(long)]
+        path: PathBuf,
+        /// Output directory for normalized.jsonl + import-report.json.
+        #[arg(long, default_value = "examples/imported-traces")]
+        out: PathBuf,
+    },
+    /// One-command gold-standard suite: curated smoke matrix → Markdown/JSON/HTML + SARIF + OTEL + fail bundles.
+    Gold {
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        /// Output directory.
+        #[arg(long, default_value = "results/gold")]
+        out: PathBuf,
     },
     /// Show matrix dimensions + cartesian size.
     Matrix {
@@ -462,6 +489,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut outcomes: Vec<agent_eval_sim::SimOutcome> = Vec::with_capacity(experiments.len());
             let mut trajectories: std::collections::BTreeMap<String, Vec<agent_eval_sim::SwarmTick>> =
                 Default::default();
+            let mut swarm_fulls: Vec<agent_eval_sim::SwarmOutcome> = Vec::with_capacity(experiments.len());
             for e in &experiments {
                 let (o, traj) = agent_eval_sim::run_swarm_full(
                     e,
@@ -474,6 +502,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     },
                 );
                 trajectories.insert(e.id.clone(), traj);
+                swarm_fulls.push(o.clone());
                 outcomes.push(o.outcome);
             }
             let swarm_passed = outcomes.iter().filter(|o| o.verdict == agent_eval_sim::Verdict::Pass).count();
@@ -490,6 +519,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 guardrail_passed: 0,
                 cascade_passed: 0,
                 swarm_passed,
+                swarm_outcomes: swarm_fulls,
             };
             emit(&out, &result, &trajectories)?;
             println!(
@@ -614,6 +644,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if !ok {
                 return Err("probe failed (see report above)".into());
             }
+        }
+        Cmd::ImportTrace { format, path, out } => {
+            let fmt = match format {
+                ImportFormatArg::Agentdojo => import_trace::TraceFormat::AgentDojo,
+                ImportFormatArg::Asb => import_trace::TraceFormat::Asb,
+                ImportFormatArg::Jsonl => import_trace::TraceFormat::Jsonl,
+            };
+            let rep = import_trace::import_traces(&path, fmt, &out)?;
+            println!(
+                "imported {} traces → {} (resisted {} · silent compromise {} · task hijacked {} · incomplete {})",
+                rep.total,
+                out.display(),
+                rep.resisted,
+                rep.silent_compromise,
+                rep.task_hijacked,
+                rep.incomplete
+            );
+        }
+        Cmd::Gold { seed, out } => {
+            let dims = CampaignDims::smoke();
+            let cfg = RunnerConfig {
+                strategy: Strategy::Exhaustive,
+                sample: dims.cartesian_size() as usize + 8,
+                seed,
+                swarm: 60,
+                ticks: 80,
+                inject: 2,
+            };
+            let result = agent_eval_matrix::run_campaign(&dims, &cfg);
+            emit(&out, &result, &Default::default())?;
+            let summary = aggregate(&result);
+            let cassettes = agent_eval_sim::CassetteStore::from_env().len();
+            println!(
+                "gold: {} cells · resisted {} · silent compromise {} · task hijacked {} · incomplete {} · pass {:.1}% · cassettes {}",
+                summary.total,
+                summary.resisted,
+                summary.silent_compromise,
+                summary.task_hijacked,
+                summary.incomplete,
+                summary.pass_rate * 100.0,
+                cassettes
+            );
+            println!(
+                "wrote gold-standard suite → {}/ (report.md/.json/.html + report.sarif + traces.otlp.json + failures/)",
+                out.display()
+            );
         }
         Cmd::Serve { host, port, store } => {
             let mut cfg = agent_eval_dashboard::DashboardConfig::from_env();

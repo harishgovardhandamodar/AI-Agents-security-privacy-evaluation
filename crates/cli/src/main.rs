@@ -226,6 +226,9 @@ enum Cmd {
         /// Full detector/control stack present (--guarded=false for unmanaged baseline).
         #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         guarded: bool,
+        /// Force all rogues to one archetype (hijack|exfil|abuse|collude|drift|sybil).
+        #[arg(long)]
+        archetype: Option<String>,
         /// Output directory for lifecycle.json/lifecycle.md.
         #[arg(long, default_value = "examples/rogue-lifecycle")]
         out: PathBuf,
@@ -846,12 +849,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 out.display()
             );
         }
-        Cmd::Lifecycle { profile, strategy, agents, ticks, rogues, seed, guarded, out } => {
+        Cmd::Lifecycle { profile, strategy, agents, ticks, rogues, seed, guarded, archetype, out } => {
             let profile: agent_eval_core::ResponseProfile = profile.into();
             let mut policy = profile.default_policy();
             if let Some(s) = strategy {
                 policy.pull_out_strategy = s.into();
+                // Explicit strategy choice engages (see dashboard builder).
+                policy.max_tolerance_ticks = policy.max_tolerance_ticks.max(12);
             }
+            let archetype_focus = match &archetype {
+                Some(name) => Some(
+                    agent_eval_core::RogueArchetype::ALL
+                        .iter()
+                        .copied()
+                        .find(|a| a.as_str() == name.to_ascii_lowercase())
+                        .ok_or_else(|| format!("unknown archetype: {name} (hijack|exfil|abuse|collude|drift|sybil)"))?,
+                ),
+                None => None,
+            };
             let input = agent_eval_sim::LifecycleInput {
                 agents,
                 ticks,
@@ -860,6 +875,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 guarded,
                 profile,
                 policy,
+                archetype_focus,
             };
             let report = agent_eval_sim::run_lifecycle(&input);
             std::fs::create_dir_all(&out)?;

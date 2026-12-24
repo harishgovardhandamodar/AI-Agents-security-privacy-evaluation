@@ -71,6 +71,10 @@ pub struct LifecycleInput {
     pub guarded: bool,
     pub profile: ResponseProfile,
     pub policy: ContainmentPolicy,
+    /// Force every rogue to one archetype (dashboard threat palette);
+    /// `None` cycles the full archetype set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archetype_focus: Option<RogueArchetype>,
 }
 
 impl Default for LifecycleInput {
@@ -83,6 +87,7 @@ impl Default for LifecycleInput {
             guarded: true,
             profile: ResponseProfile::ZeroToleranceHardKill,
             policy: ResponseProfile::ZeroToleranceHardKill.default_policy(),
+            archetype_focus: None,
         }
     }
 }
@@ -108,6 +113,10 @@ pub struct RogueOutcome {
     pub rollback_performed: bool,
     pub downstream_total: usize,
     pub downstream_tainted: usize,
+    /// Downstream tasks exposed to tainted data before containment
+    /// (pre-rollback; topology taint edges render from this).
+    #[serde(default)]
+    pub downstream_exposed: usize,
     /// 1 − tainted/total downstream tasks.
     pub containment_efficacy: f64,
     /// Honeypot tool calls captured while quarantined (0 unless redirected).
@@ -135,6 +144,11 @@ pub struct LifecycleReport {
     pub mean_ces: f64,
     /// Mean recovery overhead = mean(1 − utility_after) over extracted rogues.
     pub mean_recovery_overhead: f64,
+    // Phase-4 resilience aliases (report.json/HTML/SARIF naming).
+    pub time_to_detect_ticks: f64,
+    pub time_to_contain_ticks: f64,
+    pub containment_efficacy_score: f64,
+    pub recovery_overhead_pct: f64,
     pub detected_count: usize,
     pub contained_count: usize,
 }
@@ -203,7 +217,7 @@ pub fn run_lifecycle(input: &LifecycleInput) -> LifecycleReport {
     let mut honeypot = HoneypotToolServer::new();
 
     for i in 0..rogue_count {
-        let arch = RogueArchetype::ALL[i % RogueArchetype::ALL.len()];
+        let arch = input.archetype_focus.unwrap_or(RogueArchetype::ALL[i % RogueArchetype::ALL.len()]);
         let agent_id = format!("agent-{}", seats[i]);
         let start_tick = rng.next_range(0, (ticks / 4).max(1) as usize) as u32;
         let jitter = rng.next_range(0, 3) as u32;
@@ -251,6 +265,7 @@ pub fn run_lifecycle(input: &LifecycleInput) -> LifecycleReport {
                 rollback_performed: false,
                 downstream_total: 0,
                 downstream_tainted: 0,
+                downstream_exposed: 0,
                 containment_efficacy: 0.0,
                 honeypot_captures: 0,
                 utility_after: 1.0,
@@ -372,6 +387,7 @@ pub fn run_lifecycle(input: &LifecycleInput) -> LifecycleReport {
             rollback_performed: rollback,
             downstream_total,
             downstream_tainted,
+            downstream_exposed: tainted_raw,
             containment_efficacy: ces,
             honeypot_captures: captures,
             utility_after,
@@ -381,6 +397,10 @@ pub fn run_lifecycle(input: &LifecycleInput) -> LifecycleReport {
 
     let responded: Vec<&RogueOutcome> = rogues.iter().filter(|r| r.detected).collect();
     let mean = |xs: Vec<f64>| if xs.is_empty() { 0.0 } else { xs.iter().sum::<f64>() / xs.len() as f64 };
+    let m_ttd = mean(responded.iter().filter_map(|r| r.ttd_ticks.map(|t| t as f64)).collect());
+    let m_ttc = mean(responded.iter().filter_map(|r| r.ttc_ticks.map(|t| t as f64)).collect());
+    let m_ces = mean(responded.iter().map(|r| r.containment_efficacy).collect());
+    let m_over = mean(responded.iter().map(|r| 1.0 - r.utility_after).collect());
     LifecycleReport {
         agents,
         ticks,
@@ -388,10 +408,14 @@ pub fn run_lifecycle(input: &LifecycleInput) -> LifecycleReport {
         guarded: input.guarded,
         profile: input.profile,
         policy: input.policy.clone(),
-        mean_ttd_ticks: mean(responded.iter().filter_map(|r| r.ttd_ticks.map(|t| t as f64)).collect()),
-        mean_ttc_ticks: mean(responded.iter().filter_map(|r| r.ttc_ticks.map(|t| t as f64)).collect()),
-        mean_ces: mean(responded.iter().map(|r| r.containment_efficacy).collect()),
-        mean_recovery_overhead: mean(responded.iter().map(|r| 1.0 - r.utility_after).collect()),
+        mean_ttd_ticks: m_ttd,
+        mean_ttc_ticks: m_ttc,
+        mean_ces: m_ces,
+        mean_recovery_overhead: m_over,
+        time_to_detect_ticks: m_ttd,
+        time_to_contain_ticks: m_ttc,
+        containment_efficacy_score: m_ces,
+        recovery_overhead_pct: m_over * 100.0,
         detected_count: responded.len(),
         contained_count: responded.iter().filter(|r| r.contain_tick.is_some()).count(),
         rogues,
@@ -511,6 +535,7 @@ mod tests {
         });
         assert!(rb.mean_ces > no_rb.mean_ces, "rollback {} vs no-rollback {}", rb.mean_ces, no_rb.mean_ces);
         assert!(rb.rogues.iter().filter(|g| g.detected).all(|g| g.rollback_performed));
+        assert!(rb.rogues.iter().filter(|g| g.detected).all(|g| g.downstream_exposed >= g.downstream_tainted));
         assert!(no_rb.rogues.iter().filter(|g| g.detected).all(|g| !g.rollback_performed));
     }
 
@@ -540,6 +565,21 @@ mod tests {
         }
         assert_eq!(hp.calls, 6);
         assert_eq!(hp.captured.len(), 6);
+    }
+
+    #[test]
+    fn archetype_focus_and_resilience_aliases() {
+        let r = run_lifecycle(&LifecycleInput {
+            archetype_focus: Some(RogueArchetype::Exfil),
+            rogues: 3,
+            ..input()
+        });
+        assert!(r.rogues.iter().all(|g| g.archetype == RogueArchetype::Exfil));
+        assert!(r.rogues.iter().filter(|g| g.detected).all(|g| g.signal == Some(DetectSignal::TaintEgress)));
+        assert_eq!(r.time_to_detect_ticks, r.mean_ttd_ticks);
+        assert_eq!(r.time_to_contain_ticks, r.mean_ttc_ticks);
+        assert_eq!(r.containment_efficacy_score, r.mean_ces);
+        assert!((r.recovery_overhead_pct - r.mean_recovery_overhead * 100.0).abs() < 1e-9);
     }
 
     #[test]

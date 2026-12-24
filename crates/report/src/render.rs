@@ -116,6 +116,9 @@ fn sarif_taxonomy_hits(haystack: &str) -> Vec<(&'static str, &'static str, &'sta
     if h.contains("privilege") || h.contains("coerc") || h.contains("restricted") {
         add("agent_eval_owasp_privilege_escalation_via_peer_coercion", "Privilege Escalation via Trusted Peer", "Privilege Escalation via Peer Coercion");
     }
+    if h.contains("quarantine") || h.contains("lifecycle") || h.contains("dicqe") || h.contains("pull-out") || h.contains("pull out") {
+        add("agent_eval_owasp_rogue_lifecycle_response", "Rogue Agent Lifecycle Response (Detect-Isolate-Contain-Quarantine-Extract)", "Rogue Agent Lifecycle Management");
+    }
     if h.contains("byzantine") || h.contains("tamper") || h.contains("signature") {
         add("agent_eval_atlas_inter_agent_message_tampering", "Inter-Agent Message Tampering (unsigned/altered)", "Message Tampering Between Agents");
     }
@@ -542,6 +545,9 @@ mod tests {
         assert!(rules.contains(&"agent_eval_atlas_multi_channel_data_exfiltration"), "{rules:?}");
         assert!(rules.contains(&"agent_eval_atlas_inter_agent_message_tampering"), "{rules:?}");
         assert!(sarif_taxonomy_hits("ordinary guardrail layer").is_empty());
+        let lc = sarif_taxonomy_hits("quarantine lifecycle dicqe pull-out");
+        assert!(lc.iter().any(|(r, _, _)| *r == "agent_eval_owasp_rogue_lifecycle_response"), "{lc:?}");
+        assert_eq!(sarif_taxonomy_for("agent_eval_owasp_rogue_lifecycle_response").unwrap().2, "Rogue Agent Lifecycle Management");
         // Rule-id lookup round-trips every mapped rule.
         for (rule, atlas, owasp) in &hits {
             let found = sarif_taxonomy_for(rule).unwrap();

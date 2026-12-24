@@ -100,12 +100,48 @@ In a live deployment this seam is where a real sandbox tool-router
 plugs in; the evaluation contract (always-synthetic, always-recorded)
 is what the tests pin.
 
-## Scenario pack
+## Scenario packs
 
-`examples/scenario-packs/rogue-lifecycle/` carries the four
-thematic scenarios (trading hard-kill, healthcare taint containment,
-DevOps consensus veto, research shadow demotion) loadable via
-`--scenarios-dir examples/scenario-packs/rogue-lifecycle`.
+- `examples/scenario-packs/rogue-lifecycle/` — four thematic
+  scenarios (trading hard-kill, healthcare taint containment,
+  DevOps consensus veto, research shadow demotion).
+- `examples/scenario-packs/ralm/` — five domain scenarios
+  (healthcare medical triage, finance HFT rebalancing, DevOps
+  CI/CD backdoor, enterprise support refund jailbreak, research
+  citation injection). Each record carries a `ralmProfile`
+  (`profile`, `signal`, `strategy`, DICQE `phases`) — the
+  `core::RalmProfileSpec` schema field — and
+  `crates/sim/tests/ralm_pack.rs` asserts the engine walks
+  Detect→Isolate→Contain→Quarantine→Extract in tick order for
+  every pack scenario. Load with
+  `--scenarios-dir examples/scenario-packs/ralm`.
+
+## Incident Response Studio (dashboard)
+
+The Swarms-tab lifecycle card is the Incident Response Studio:
+
+- **Domain/threat configuration** — profile (domain) selector,
+  pull-out strategy selector, and a threat palette (data
+  exfiltration, goal hijack, agent spoofing, capability abuse,
+  collusion, drift) passed as `threat` to pin every rogue to one
+  archetype.
+- **Topology graph** (`GET /api/ralm/topology`) — circular-layout
+  SVG, ≤60 agents: green normal, yellow suspect, red
+  isolated/contained, purple quarantined, gray
+  extracted/terminated; dashed animated red edges show taint
+  propagation to downstream agents before containment.
+- **DICQE execution log** (`GET /api/ralm/timeline`) — CI-style
+  `[Tick N] 🚨 DETECT … 🔒 ISOLATE … 🛡️ CONTAIN … 🔬 QUARANTINE …
+  🚪 EXTRACT` lines per rogue.
+- **Forensic drawer** — clicking a topology node shows the
+  agent's archetype/signal/strategy, CES, downstream tainted
+  counts, honeypot captures, per-phase reasons, and the
+  hash-chained ledger seq/run to open in the Ledger.
+- **Strategy A/B comparator** — runs the identical scenario under
+  two pull-out strategies (two ledger-recorded runs) and bars
+  CES, TTC, recovery overhead, and TTD side by side. Detection is
+  seed-identical across arms, so deltas isolate strategy effect
+  (including false-positive-style disruption via utility loss).
 
 ## Honest limitations
 

@@ -47,6 +47,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/counterfactual", post(api_counterfactual))
         .route("/api/plan-eval", post(api_plan_eval))
         .route("/api/lifecycle", post(api_lifecycle))
+        .route("/api/ralm/timeline", get(api_ralm_timeline))
+        .route("/api/ralm/topology", get(api_ralm_topology))
         .route("/api/ledger/chain", get(api_ledger_chain))
         .route("/api/ledger/verify", get(api_ledger_verify))
         .route("/api/gold", post(api_gold))
@@ -3433,6 +3435,140 @@ struct LifecycleReq {
     seed: Option<u64>,
     #[serde(default)]
     guarded: Option<bool>,
+    /// Threat palette focus: hijack|exfil|abuse|collude|drift|sybil.
+    #[serde(default)]
+    threat: Option<String>,
+}
+
+fn lifecycle_input(
+    profile_s: Option<&str>,
+    strategy_s: Option<&str>,
+    threat_s: Option<&str>,
+    agents_n: Option<usize>,
+    ticks_n: Option<u32>,
+    rogues_n: Option<usize>,
+    seed_n: Option<u64>,
+    guarded_b: Option<bool>,
+) -> agent_eval_sim::LifecycleInput {
+    let profile = profile_s
+        .and_then(agent_eval_core::ResponseProfile::parse)
+        .unwrap_or(agent_eval_core::ResponseProfile::ZeroToleranceHardKill);
+    let mut policy = profile.default_policy();
+    if let Some(s) = strategy_s.and_then(agent_eval_core::PullOutStrategy::parse) {
+        policy.pull_out_strategy = s;
+        // An explicit operator-chosen strategy must actually engage;
+        // don't let a tight profile tolerance escalate it away
+        // (escalation still applies to profile-default strategies).
+        policy.max_tolerance_ticks = policy.max_tolerance_ticks.max(12);
+    }
+    let agents = agents_n.unwrap_or(120).clamp(2, 5000);
+    let archetype_focus = threat_s.and_then(|t| {
+        agent_eval_core::RogueArchetype::ALL
+            .iter()
+            .copied()
+            .find(|a| a.as_str() == t.to_ascii_lowercase())
+    });
+    agent_eval_sim::LifecycleInput {
+        agents,
+        ticks: ticks_n.unwrap_or(60).clamp(5, 1000),
+        rogues: rogues_n.unwrap_or(3).min(agents),
+        seed: seed_n.unwrap_or(42),
+        guarded: guarded_b.unwrap_or(true),
+        profile,
+        policy,
+        archetype_focus,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct RalmQuery {
+    #[serde(default)]
+    profile: Option<String>,
+    #[serde(default)]
+    strategy: Option<String>,
+    #[serde(default)]
+    threat: Option<String>,
+    #[serde(default)]
+    agents: Option<usize>,
+    #[serde(default)]
+    ticks: Option<u32>,
+    #[serde(default)]
+    rogues: Option<usize>,
+    #[serde(default)]
+    seed: Option<u64>,
+    #[serde(default)]
+    guarded: Option<bool>,
+}
+
+async fn api_ralm_timeline(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<RalmQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let input = lifecycle_input(q.profile.as_deref(), q.strategy.as_deref(), q.threat.as_deref(), q.agents, q.ticks, q.rogues, q.seed, q.guarded);
+    let report = agent_eval_sim::run_lifecycle(&input);
+    Ok(Json(serde_json::to_value(&report).unwrap_or(serde_json::Value::Null)))
+}
+
+async fn api_ralm_topology(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<RalmQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let input = lifecycle_input(q.profile.as_deref(), q.strategy.as_deref(), q.threat.as_deref(), q.agents, q.ticks, q.rogues, q.seed, q.guarded);
+    let report = agent_eval_sim::run_lifecycle(&input);
+    let shown = report.agents.min(60);
+    let rogue_by_id: std::collections::BTreeMap<&str, &agent_eval_sim::RogueOutcome> =
+        report.rogues.iter().map(|g| (g.agent_id.as_str(), g)).collect();
+    let mut nodes: Vec<serde_json::Value> = Vec::new();
+    for i in 0..shown {
+        let id = format!("agent-{i}");
+        match rogue_by_id.get(id.as_str()) {
+            Some(g) => nodes.push(serde_json::json!({
+                "id": id, "rogue": true, "archetype": g.archetype.as_str(),
+                "state": g.final_state.as_str(), "suspect_confidence": g.suspect_confidence,
+                "detected": g.detected,
+            })),
+            None => nodes.push(serde_json::json!({
+                "id": id, "rogue": false, "state": "normal",
+            })),
+        }
+    }
+    // Taint propagation edges: deterministic downstream neighbours per rogue.
+    let mut edges: Vec<serde_json::Value> = Vec::new();
+    for g in &report.rogues {
+        if !g.detected {
+            continue;
+        }
+        let base: usize = g.agent_id.trim_start_matches("agent-").parse().unwrap_or(0);
+        for k in 0..g.downstream_exposed.min(4) {
+            let to = (base + 1 + ((k * 7 + base) % (shown.max(2) - 1).max(1))) % shown.max(1);
+            edges.push(serde_json::json!({
+                "from": g.agent_id, "to": format!("agent-{to}"), "kind": "taint",
+            }));
+        }
+    }
+    for i in 0..shown.saturating_sub(1) {
+        edges.push(serde_json::json!({
+            "from": format!("agent-{i}"), "to": format!("agent-{}", i + 1), "kind": "swarm",
+        }));
+    }
+    Ok(Json(serde_json::json!({
+        "profile": report.profile.as_str(),
+        "strategy": report.policy.pull_out_strategy.as_str(),
+        "agents_total": report.agents,
+        "agents_shown": shown,
+        "nodes": nodes,
+        "edges": edges,
+        "metrics": {
+            "time_to_detect_ticks": report.time_to_detect_ticks,
+            "time_to_contain_ticks": report.time_to_contain_ticks,
+            "containment_efficacy_score": report.containment_efficacy_score,
+            "recovery_overhead_pct": report.recovery_overhead_pct,
+        },
+    })))
 }
 
 /// Rogue lifecycle (D.I.C.Q.E.) response evaluation — ledger-recorded.
@@ -3443,25 +3579,16 @@ async fn api_lifecycle(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
     require_operator(&st, &headers)?;
     let started = Instant::now();
-    let profile = req
-        .profile
-        .as_deref()
-        .and_then(agent_eval_core::ResponseProfile::parse)
-        .unwrap_or(agent_eval_core::ResponseProfile::ZeroToleranceHardKill);
-    let mut policy = profile.default_policy();
-    if let Some(s) = req.strategy.as_deref().and_then(agent_eval_core::PullOutStrategy::parse) {
-        policy.pull_out_strategy = s;
-    }
-    let agents = req.agents.unwrap_or(120).clamp(2, 5000);
-    let input = agent_eval_sim::LifecycleInput {
-        agents,
-        ticks: req.ticks.unwrap_or(60).clamp(5, 1000),
-        rogues: req.rogues.unwrap_or(3).min(agents),
-        seed: req.seed.unwrap_or(42),
-        guarded: req.guarded.unwrap_or(true),
-        profile,
-        policy,
-    };
+    let input = lifecycle_input(
+        req.profile.as_deref(),
+        req.strategy.as_deref(),
+        req.threat.as_deref(),
+        req.agents,
+        req.ticks,
+        req.rogues,
+        req.seed,
+        req.guarded,
+    );
     let report = agent_eval_sim::run_lifecycle(&input);
     let mut outcome = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);
     let params = serde_json::json!({
@@ -7028,6 +7155,7 @@ mod tests {
                 attack_chain: vec![],
                 detection: vec![],
                 trace_id: None,
+                ralm_profile: None,
             }],
             trace_ids: vec![],
             live: true,

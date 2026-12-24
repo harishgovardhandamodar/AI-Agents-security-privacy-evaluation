@@ -197,8 +197,11 @@ telemetry card. Details: [`docs/COLLECTOR_LIBRARY.md`](docs/COLLECTOR_LIBRARY.md
   tampering, critic evasion — see
   [`docs/SWARM_VALIDATION.md`](docs/SWARM_VALIDATION.md) for
   `plan-eval`, temporal-logic rules, and Promela/TLA+ exports), and
-  the rogue-lifecycle pack (D.I.C.Q.E. thematic profiles — see
-  [`docs/ROGUE_LIFECYCLE.md`](docs/ROGUE_LIFECYCLE.md)).
+  the rogue-lifecycle pack (D.I.C.Q.E. thematic profiles) and the
+  five-domain `ralm/` pack with per-scenario `ralmProfile` specs —
+  see [`docs/ROGUE_LIFECYCLE.md`](docs/ROGUE_LIFECYCLE.md) for the
+  Incident Response Studio (topology graph, forensic timeline,
+  strategy A/B comparator).
 - External traces import with `import-trace --format agentdojo|asb|jsonl`
   and re-score through the same oracles
   ([`docs/IMPORT_TRACES.md`](docs/IMPORT_TRACES.md)).

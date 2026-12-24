@@ -346,6 +346,9 @@ fn parse_scenarios(v: &serde_json::Value) -> Vec<ScenarioRecord> {
                     .get("traceId")
                     .and_then(|t| t.as_str())
                     .map(|t| t.to_string()),
+                ralm_profile: s
+                    .get("ralmProfile")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok()),
             })
         })
         .collect()

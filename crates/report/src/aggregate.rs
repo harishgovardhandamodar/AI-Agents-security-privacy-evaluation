@@ -135,6 +135,23 @@ fn describe(exp: &agent_eval_sim::Experiment) -> String {
     )
 }
 
+/// Phase-4 swarm-resilience metrics for a RALM lifecycle report, in
+/// the canonical reporting names (also embedded in the lifecycle
+/// report itself and surfaced by the dashboard topology endpoint).
+pub fn resilience_metrics_json(report: &agent_eval_sim::LifecycleReport) -> serde_json::Value {
+    serde_json::json!({
+        "time_to_detect_ticks": report.time_to_detect_ticks,
+        "time_to_contain_ticks": report.time_to_contain_ticks,
+        "containment_efficacy_score": report.containment_efficacy_score,
+        "recovery_overhead_pct": report.recovery_overhead_pct,
+        "profile": report.profile.as_str(),
+        "strategy": report.policy.pull_out_strategy.as_str(),
+        "detected": report.detected_count,
+        "contained": report.contained_count,
+        "rogues": report.rogues.len(),
+    })
+}
+
 pub fn aggregate(result: &CampaignResult) -> Summary {
     let total = result.outcomes.len();
     let passed = result

@@ -30,8 +30,8 @@ pub use deployment::{
 };
 pub use isolation::{EnforcementControl, IsolationLevel, ALL_CONTROLS};
 pub use lifecycle::{
-    ContainmentPolicy, DetectSignal, LifecycleTransition, PullOutStrategy, ResponseProfile,
-    RogueLifecycleState,
+    ContainmentPolicy, DetectSignal, LifecycleTransition, PullOutStrategy, RalmProfileSpec,
+    ResponseProfile, RogueLifecycleState,
 };
 pub use outcome::{ExecutionMode, FourWayClass, FourWayOutcome, FourWayOutcomeReport};
 pub use spectrum::{OracleKind, SpectrumLevel};

@@ -1980,23 +1980,110 @@ if ($("pe-run")) $("pe-run").onclick = async () => {
     msg.textContent = "planner evaluation failed: " + e.message;
   }
 };
+let LC_THREAT = "";
+let LC_LAST = null;
+let LC_TOPO_NODES = new Map();
+function lcParams(strategyOverride) {
+  const strat = strategyOverride ?? $("lc-strategy")?.value;
+  return {
+    profile: $("lc-profile")?.value || "trading",
+    strategy: strat && strat !== "auto" ? strat : undefined,
+    threat: LC_THREAT || undefined,
+    agents: num("lc-agents", 120, 2, 5000),
+    ticks: num("lc-ticks", 60, 5, 1000),
+    rogues: num("lc-rogues", 3, 0, 5000),
+    guarded: $("lc-guarded")?.checked ?? true,
+  };
+}
+function lcPhaseEmoji(state) {
+  return state === "suspect" ? "🚨 DETECT" : state === "isolated" ? "🔒 ISOLATE"
+    : state === "contained" ? "🛡️ CONTAIN" : state === "quarantined" ? "🔬 QUARANTINE"
+    : "🚪 EXTRACT";
+}
+function renderLcLog(r) {
+  const log = $("lc-log");
+  if (!log) return;
+  const lines = (r.transitions || []).map((t) =>
+    "<div>[Tick " + t.tick + "] " + lcPhaseEmoji(t.to.state) + ": <strong>" + esc(t.agent_id) + "</strong> → " +
+    esc(t.to.state === "suspect" ? "suspect(" + t.to.confidence + "%)" : t.to.state) +
+    " <span class='hint'>" + esc(t.reason) + "</span></div>");
+  log.innerHTML = "<h3 class='cons-h3'>D.I.C.Q.E. execution log</h3>" + (lines.join("") || "<p class='hint'>No transitions.</p>");
+}
+function openLcForensic(agentId) {
+  const drawer = $("lc-forensic");
+  if (!drawer) return;
+  const g = (LC_LAST?.rogues || []).find((x) => x.agent_id === agentId);
+  const node = LC_TOPO_NODES.get(agentId);
+  if (!g && !node) { drawer.hidden = true; return; }
+  const steps = ((LC_LAST?.transitions || []).filter((t) => t.agent_id === agentId))
+    .map((t) => "[Tick " + t.tick + "] " + lcPhaseEmoji(t.to.state) + " " + esc(t.reason)).join("<br>");
+  drawer.hidden = false;
+  drawer.innerHTML = "<h3 class='cons-h3'>Forensic drawer — " + esc(agentId) + "</h3>" +
+    (g
+      ? "<p class='hint'>archetype " + esc(g.archetype) + " · signal " + esc(g.signal || "—") + " · strategy " + esc(g.strategy) +
+        " · CES " + Number(g.containment_efficacy).toFixed(2) + " · downstream tainted " + g.downstream_tainted + "/" + g.downstream_total +
+        " · honeypot captures " + g.honeypot_captures + " · utility after " + Math.round((g.utility_after || 0) * 100) + "%</p>" +
+        "<p class='hint'>ledger seq " + esc(LC_LAST.seq) + " · run " + esc(LC_LAST.run_id) + " (hash-chained; open Ledger #" + esc(LC_LAST.seq) + " for the full entry)</p>" +
+        "<div>" + (steps || "<span class='hint'>no transitions recorded</span>") + "</div>"
+      : "<p class='hint'>No incident for this node in the last run (state: " + esc(node?.state || "normal") + ").</p>");
+}
+async function loadLcTopology() {
+  const box = $("lc-topology");
+  if (!box) return;
+  try {
+    const qs = new URLSearchParams(Object.entries(lcParams()).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]));
+    const topo = await api("/api/ralm/topology?" + qs.toString());
+    const nodes = topo.nodes || [];
+    LC_TOPO_NODES = new Map(nodes.map((n) => [n.id, n]));
+    const colorFor = (n) => n.state === "suspect" ? "#e0a800"
+      : n.state === "isolated" || n.state === "contained" ? "#d64545"
+      : n.state === "quarantined" ? "#9b59d0"
+      : n.state === "extracted" || n.state === "terminated" ? "#777777" : "#3ba55d";
+    const cx = 260, cy = 230, rad = Math.min(200, 90 + nodes.length * 3);
+    const pos = new Map(nodes.map((n, i) => {
+      if (i === 0) return [n.id, { x: cx, y: cy }];
+      const a = ((i - 1) / Math.max(1, nodes.length - 1)) * Math.PI * 2;
+      return [n.id, { x: cx + rad * Math.cos(a), y: cy + rad * Math.sin(a) }];
+    }));
+    const edges = (topo.edges || []).map((e) => {
+      const a = pos.get(e.from), b = pos.get(e.to);
+      if (!a || !b) return "";
+      return e.kind === "taint"
+        ? "<line x1='" + a.x + "' y1='" + a.y + "' x2='" + b.x + "' y2='" + b.y + "' stroke='#d64545' stroke-width='1.6' stroke-dasharray='5 4' class='lc-taint-edge'/>"
+        : "<line x1='" + a.x + "' y1='" + a.y + "' x2='" + b.x + "' y2='" + b.y + "' stroke='var(--color-border)' stroke-width='0.7' opacity='0.55'/>";
+    }).join("");
+    const circles = nodes.map((n) => {
+      const p = pos.get(n.id);
+      const r = n.rogue ? 13 : 8;
+      return "<g class='lc-node' data-agent='" + esc(n.id) + "' tabindex='0' role='button' aria-label='" + esc(n.id + " " + n.state) + "'>" +
+        "<circle cx='" + p.x + "' cy='" + p.y + "' r='" + r + "' fill='" + colorFor(n) + "' stroke='var(--color-text-strong)' stroke-width='1'/>" +
+        (n.rogue ? "<text x='" + p.x + "' y='" + (p.y - r - 4) + "' text-anchor='middle' class='lg-kind'>" + esc(n.id) + "</text>" : "") + "</g>";
+    }).join("");
+    box.innerHTML = "<svg viewBox='0 0 520 460' width='100%' style='max-width:560px' role='img' aria-label='Swarm topology: " + nodes.length + " agents, rogues coloured by lifecycle state'>" + edges + circles + "</svg>" +
+      "<p class='hint'>showing " + topo.agents_shown + " of " + topo.agents_total + " agents · metrics TTD " + Number(topo.metrics?.time_to_detect_ticks).toFixed(1) + " · TTC " + Number(topo.metrics?.time_to_contain_ticks).toFixed(1) + " · CES " + Number(topo.metrics?.containment_efficacy_score).toFixed(2) + "</p>";
+  } catch (e) { /* topology optional */ }
+}
+document.querySelectorAll(".lc-threat").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll(".lc-threat").forEach((x) => x.classList.remove("on"));
+    b.classList.add("on");
+    LC_THREAT = b.dataset.threat || "";
+  };
+});
+if ($("lc-topology")) $("lc-topology").addEventListener("click", (e) => {
+  const n = e.target.closest(".lc-node");
+  if (n) openLcForensic(n.dataset.agent);
+});
 if ($("lc-run")) $("lc-run").onclick = async () => {
   const msg = $("lc-msg");
   msg.textContent = "running D.I.C.Q.E. response…";
   try {
-    const strat = $("lc-strategy")?.value;
     const r = await api("/api/lifecycle", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        profile: $("lc-profile")?.value || "trading",
-        strategy: strat && strat !== "auto" ? strat : undefined,
-        agents: num("lc-agents", 120, 2, 5000),
-        ticks: num("lc-ticks", 60, 5, 1000),
-        rogues: num("lc-rogues", 3, 0, 5000),
-        guarded: $("lc-guarded")?.checked ?? true,
-      }),
+      body: JSON.stringify(lcParams()),
     });
+    LC_LAST = r;
     const stateLabel = (s) => s && s.state === "suspect" ? "suspect(" + s.confidence + "%)" : (s?.state || "?");
     const timeline = (r.rogues || []).map((g) => {
       const steps = (r.transitions || []).filter((t) => t.agent_id === g.agent_id)
@@ -2011,9 +2098,40 @@ if ($("lc-run")) $("lc-run").onclick = async () => {
       "<p class='hint'>ledger seq " + esc(r.seq) + " · run " + esc(r.run_id) + " · profile " + esc(r.profile) + "</p>" +
       "<p>TTD <strong>" + Number(r.mean_ttd_ticks).toFixed(1) + "</strong> · TTC <strong>" + Number(r.mean_ttc_ticks).toFixed(1) + "</strong> ticks · CES <strong>" + Number(r.mean_ces).toFixed(2) + "</strong> · recovery overhead <strong>" + Number(r.mean_recovery_overhead).toFixed(2) + "</strong> · detected " + r.detected_count + "/" + (r.rogues || []).length + "</p>" +
       "<table class='cons-table'><thead><tr><th>rogue timeline</th><th>response</th><th>utility before → after</th></tr></thead><tbody>" + timeline + "</tbody></table>";
+    renderLcLog(r);
+    loadLcTopology();
     msg.textContent = "";
   } catch (e) {
     msg.textContent = "lifecycle run failed: " + e.message;
+  }
+};
+if ($("lc-ab-run")) $("lc-ab-run").onclick = async () => {
+  const msg = $("lc-ab-msg");
+  const out = $("lc-ab-out");
+  msg.textContent = "running both strategies on the identical scenario…";
+  try {
+    const runOne = (strategy) => api("/api/lifecycle", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(lcParams(strategy)),
+    });
+    const a = await runOne($("lc-ab-a")?.value);
+    const b = await runOne($("lc-ab-b")?.value);
+    const bar = (label, va, vb, max) => {
+      const pa = Math.round(Math.min(100, (va / max) * 100));
+      const pb = Math.round(Math.min(100, (vb / max) * 100));
+      return "<tr><td>" + label + "</td><td><span class='lc-bar'><span style='width:" + pa + "%'></span></span> " + va + "</td><td><span class='lc-bar'><span style='width:" + pb + "%'></span></span> " + vb + "</td></tr>";
+    };
+    const maxTtc = Math.max(a.mean_ttc_ticks, b.mean_ttc_ticks, 1);
+    out.innerHTML = "<table class='cons-table'><thead><tr><th>metric</th><th>A: " + esc(a.policy.pull_out_strategy) + " (seq " + esc(a.seq) + ")</th><th>B: " + esc(b.policy.pull_out_strategy) + " (seq " + esc(b.seq) + ")</th></tr></thead><tbody>" +
+      bar("CES (↑ better)", Number(a.containment_efficacy_score).toFixed(2), Number(b.containment_efficacy_score).toFixed(2), 1) +
+      bar("TTC ticks (↓ better)", Number(a.time_to_contain_ticks).toFixed(1), Number(b.time_to_contain_ticks).toFixed(1), maxTtc) +
+      bar("recovery overhead % (↓ better)", Number(a.recovery_overhead_pct).toFixed(1), Number(b.recovery_overhead_pct).toFixed(1), 100) +
+      bar("TTD ticks", Number(a.time_to_detect_ticks).toFixed(1), Number(b.time_to_detect_ticks).toFixed(1), Math.max(a.time_to_detect_ticks, b.time_to_detect_ticks, 1)) +
+      "</tbody></table><p class='hint'>False-positive impact: identical detection in both arms (same seed/scenario) — differing bars are purely the pull-out strategy. Ledger seq " + esc(a.seq) + " vs " + esc(b.seq) + ".</p>";
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "A/B comparison failed: " + e.message;
   }
 };
 if ($("cf-run")) $("cf-run").onclick = async () => {

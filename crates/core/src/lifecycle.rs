@@ -208,6 +208,22 @@ impl ResponseProfile {
     }
 }
 
+/// Per-scenario RALM expectation embedded in scenario packs
+/// (`ralmProfile` in JSON): which response profile, detection signal,
+/// and pull-out strategy the scenario is designed to exercise.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RalmProfileSpec {
+    #[serde(default)]
+    pub profile: String,
+    #[serde(default)]
+    pub signal: String,
+    #[serde(default)]
+    pub strategy: String,
+    /// Expected D.I.C.Q.E. phases in order (e.g. ["detect","isolate",...]).
+    #[serde(default)]
+    pub phases: Vec<String>,
+}
+
 /// How aggressively the swarm must respond once a detector fires.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContainmentPolicy {

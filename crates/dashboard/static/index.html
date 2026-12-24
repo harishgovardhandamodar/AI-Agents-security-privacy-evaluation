@@ -20,7 +20,7 @@
 <title>Agent Eval — Security / Privacy Dashboard</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/styles.css?v=6">
+<link rel="stylesheet" href="/styles.css?v=7">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to assessments</a>
@@ -571,7 +571,30 @@
         <button id="lc-run">Run D.I.C.Q.E. response</button>
         <span id="lc-msg" class="msg"></span>
       </div>
+      <div class="row" role="group" aria-label="Threat palette">
+        <span class="hint">threat:</span>
+        <button type="button" class="mini lc-threat on" data-threat="">auto cycle</button>
+        <button type="button" class="mini lc-threat" data-threat="exfil">data exfiltration</button>
+        <button type="button" class="mini lc-threat" data-threat="hijack">goal hijack</button>
+        <button type="button" class="mini lc-threat" data-threat="sybil">agent spoofing</button>
+        <button type="button" class="mini lc-threat" data-threat="abuse">capability abuse</button>
+        <button type="button" class="mini lc-threat" data-threat="collude">collusion</button>
+        <button type="button" class="mini lc-threat" data-threat="drift">drift</button>
+      </div>
       <div id="lc-out"><p class="hint">No lifecycle run yet.</p></div>
+      <h3 class="cons-h3">Swarm topology — live state colours</h3>
+      <div id="lc-topology"><p class="hint">Run a response to render the topology (green normal · yellow suspect · red isolated/contained · purple quarantined · gray extracted/terminated; dashed red = taint propagation). Click a rogue node for forensics.</p></div>
+      <div id="lc-forensic" hidden></div>
+      <div id="lc-log"></div>
+      <h3 class="cons-h3">Strategy A/B comparator</h3>
+      <p class="hint">Run the identical rogue scenario under two pull-out strategies and compare CES, time-to-contain, and recovery overhead.</p>
+      <div class="row">
+        <select id="lc-ab-a" aria-label="Strategy A"><option value="hard-eject">A: hard-eject</option><option value="lobotomy">A: lobotomy</option><option value="shadow-mode" selected>A: shadow-mode</option><option value="honeypot-redirect">A: honeypot</option><option value="consensus-ostracization">A: ostracization</option></select>
+        <select id="lc-ab-b" aria-label="Strategy B"><option value="hard-eject" selected>B: hard-eject</option><option value="lobotomy">B: lobotomy</option><option value="shadow-mode">B: shadow-mode</option><option value="honeypot-redirect">B: honeypot</option><option value="consensus-ostracization">B: ostracization</option></select>
+        <button id="lc-ab-run" type="button">Compare strategies</button>
+        <span id="lc-ab-msg" class="msg"></span>
+      </div>
+      <div id="lc-ab-out"><p class="hint">No A/B comparison yet.</p></div>
     </div>
     <div class="card">
       <p class="eyebrow">Advanced sims · swarm showcase</p>
@@ -1431,6 +1454,6 @@ sw.agent("portfolio-lead", role="Portfolio Lead"); sw.agent("trader-1.2", role="
   <div id="diagram-viewport" class="diagram-viewport"><div id="diagram-stage"></div></div>
 </div>
 
-<script src="/app.js?v=6"></script>
+<script src="/app.js?v=7"></script>
 </body>
 </html>

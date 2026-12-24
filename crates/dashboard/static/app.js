@@ -103,6 +103,35 @@ function attachExtensionDiagramOverlay() {
     });
   } catch (err) { /* cross-origin extension: its own internal overlay (if any) remains the fallback */ }
 }
+let DOCS_SUB = "overview";
+function setDocsSub(name, updateHash) {
+  const valid = ["overview", "oracles", "schemes", "modes", "cli", "dashboard", "collector", "packs", "reporting", "safety"];
+  DOCS_SUB = valid.includes(name) ? name : "overview";
+  document.querySelectorAll(".docs-subtab").forEach((b) => {
+    const on = b.dataset.docsSub === DOCS_SUB;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  document.querySelectorAll(".docs-subpanel").forEach((el) => { el.hidden = el.dataset.docsPanel !== DOCS_SUB; });
+  try { localStorage.setItem("foxdash-docs-sub", DOCS_SUB); } catch (e) { /* private mode */ }
+  if (updateHash && document.documentElement.dataset && (location.hash || "").includes("docs")) {
+    try {
+      const qs = new URLSearchParams((location.hash.split("?")[1] || ""));
+      if (DOCS_SUB === "overview") qs.delete("sub"); else qs.set("sub", DOCS_SUB);
+      const q = qs.toString();
+      history.replaceState(null, "", "#docs" + (q ? "?" + q : ""));
+    } catch (e) { /* hash is best-effort */ }
+  }
+}
+function initDocsSubtabs() {
+  const hashSub = ((location.hash || "").match(/[?&]sub=([a-z]+)/) || [])[1];
+  let stored = null;
+  try { stored = localStorage.getItem("foxdash-docs-sub"); } catch (e) { /* ignore */ }
+  document.querySelectorAll(".docs-subtab").forEach((b) => {
+    b.onclick = () => setDocsSub(b.dataset.docsSub, true);
+  });
+  setDocsSub(hashSub || stored || "overview", false);
+}
 function showPane(pane) {
   if (pane === "testbench" && !EXT_ANY_OK) return false;
   const group = PANE_GROUP[pane] || (TAB_GROUPS[pane] ? pane : null);
@@ -137,6 +166,11 @@ function showPane(pane) {
   if (lvl0 && lvl0 !== "auto") hashQs.push("level=" + lvl0);
   if (ux0 === "nerd") hashQs.push("ux=nerd");
   if (document.documentElement.dataset.rail === "iconic") hashQs.push("rail=iconic");
+  if (target === "docs") {
+    const hashSub = ((location.hash || "").match(/[?&]sub=([a-z]+)/) || [])[1];
+    if (hashSub) setDocsSub(hashSub, false);
+    if (DOCS_SUB && DOCS_SUB !== "overview") hashQs.push("sub=" + DOCS_SUB);
+  }
   try { history.replaceState(null, "", "#" + target + (hashQs.length ? "?" + hashQs.join("&") : "")); } catch (err) { /* hash is best-effort */ }
   if (target === "architecture") activateMermaid("#tab-architecture").catch(() => {});
   if (target === "consumption" && (!CONS_LOADED || CONS_STALE)) loadConsumption(false);
@@ -6568,7 +6602,7 @@ function initA11y() {
     if (j != null) { e.preventDefault(); btns[j].focus(); btns[j].click(); }
   });
   // Restore tab (and ledger trace deep-link) from the URL hash.
-  const h = decodeURIComponent(location.hash.replace(/^#/, ""));
+  const h = decodeURIComponent((location.hash.replace(/^#/, "").split("?")[0] || ""));
   if (h) {
     const [tab, arg] = h.split("/", 2);
     if (showPane(tab)) {
@@ -6583,6 +6617,7 @@ function initA11y() {
   initSpectrum();
   initUxMode();
   initRailMode();
+  initDocsSubtabs();
   api("/api/health").then((h) => {
     const el = $("app-foot-right");
     if (el) el.textContent = "catalog " + (h.catalog && h.catalog.live ? "live" : "pinned") +

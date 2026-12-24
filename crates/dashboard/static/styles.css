@@ -573,6 +573,8 @@ html[data-rail="iconic"] .rail-toggle { font-size: 0.85rem; padding: 0.45rem 0; 
 html[data-rail="iconic"] .ux-mode button { font-size: 0.55rem; letter-spacing: -0.02em; padding: 0.35rem 0; }
 html[data-rail="iconic"] .ux-mode button { font-size: 0.6rem; padding: 0.3rem 0.1rem; }
 
+.lc-bar { display: inline-block; width: 72px; height: 8px; vertical-align: middle; background: var(--color-surface-elevated); border: 1px solid var(--color-border); border-radius: 4px; overflow: hidden; }
+.lc-bar > span { display: block; height: 100%; background: var(--color-accent); }
 .ledger-graph { overflow: auto; height: min(74vh, 780px); border: 1px solid var(--color-border); border-radius: 12px; padding: 0.5rem; background: var(--color-surface); margin-bottom: 0.8rem; }
 .ledger-graph[hidden] { display: none; }
 .ledger-graph:fullscreen { height: 100%; border-radius: 0; background: var(--color-surface); }

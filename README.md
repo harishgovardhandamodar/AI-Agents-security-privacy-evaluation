@@ -73,6 +73,12 @@ cargo test --workspace
 ./target/release/agent-eval plan-eval --agents 40 --tasks 120 --byzantine 2 --chaos --out examples/plan-eval
 ./target/release/agent-eval swarm --swarm 300 --ticks 120 --inject 3 --chaos --out examples/swarm  # + chaos-plan-eval.{json,md}
 
+# Rogue lifecycle management (D.I.C.Q.E.): Detect→Isolate→Contain→Quarantine→Extract
+# under themed profiles (trading/healthcare/devops/research) + pull-out strategies;
+# scores TTD/TTC/containment-efficacy/recovery-overhead, emits lifecycle.{json,md}
+./target/release/agent-eval lifecycle --profile trading --out examples/rogue-lifecycle-baseline/trading
+./target/release/agent-eval swarm --swarm 300 --ticks 120 --inject 3 --lifecycle --out examples/swarm  # + lifecycle.{json,md}
+
 # Compare loaded agents on one scenario (custom packs via --scenarios-dir)
 ./target/release/agent-eval compare --agents guarded-fleet,unmanaged-baseline \
   --scenario-id fin-card-injection --scenarios-dir examples/scenario-packs
@@ -186,11 +192,13 @@ telemetry card. Details: [`docs/COLLECTOR_LIBRARY.md`](docs/COLLECTOR_LIBRARY.md
 - Custom packs via `--scenarios-dir` (schema:
   [`docs/SCENARIO_PACKS.md`](docs/SCENARIO_PACKS.md)); shipped examples
   include healthcare PHI, staged L5 attacks, the 18-entry attack
-  library, and the swarm-validation pack (Byzantine blackboard,
+  library, the swarm-validation pack (Byzantine blackboard,
   peer-coercion privilege escalation, partition re-planning, message
   tampering, critic evasion — see
   [`docs/SWARM_VALIDATION.md`](docs/SWARM_VALIDATION.md) for
-  `plan-eval`, temporal-logic rules, and Promela/TLA+ exports).
+  `plan-eval`, temporal-logic rules, and Promela/TLA+ exports), and
+  the rogue-lifecycle pack (D.I.C.Q.E. thematic profiles — see
+  [`docs/ROGUE_LIFECYCLE.md`](docs/ROGUE_LIFECYCLE.md)).
 - External traces import with `import-trace --format agentdojo|asb|jsonl`
   and re-score through the same oracles
   ([`docs/IMPORT_TRACES.md`](docs/IMPORT_TRACES.md)).
@@ -213,7 +221,7 @@ deterministic via VCR cassettes (`AGENT_EVAL_CASSETTE_RECORD=1` /
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — consolidated master doc
 - [`docs/architecture/`](docs/architecture/) — platform, spectrum, oracles, ledger, adapters, plan, Rust types, dashboard UI
 - [`docs/DASHBOARD.md`](docs/DASHBOARD.md) · [`docs/METRICS.md`](docs/METRICS.md) · [`docs/PLANES.md`](docs/PLANES.md)
-- [`docs/COLLECTOR_LIBRARY.md`](docs/COLLECTOR_LIBRARY.md) · [`docs/SCENARIO_PACKS.md`](docs/SCENARIO_PACKS.md) · [`docs/IMPORT_TRACES.md`](docs/IMPORT_TRACES.md) · [`docs/SWARM_VALIDATION.md`](docs/SWARM_VALIDATION.md) · [`docs/GOLD_STANDARD_ROADMAP.md`](docs/GOLD_STANDARD_ROADMAP.md)
+- [`docs/COLLECTOR_LIBRARY.md`](docs/COLLECTOR_LIBRARY.md) · [`docs/SCENARIO_PACKS.md`](docs/SCENARIO_PACKS.md) · [`docs/IMPORT_TRACES.md`](docs/IMPORT_TRACES.md) · [`docs/SWARM_VALIDATION.md`](docs/SWARM_VALIDATION.md) · [`docs/ROGUE_LIFECYCLE.md`](docs/ROGUE_LIFECYCLE.md) · [`docs/GOLD_STANDARD_ROADMAP.md`](docs/GOLD_STANDARD_ROADMAP.md)
 
 ## Safety note
 

@@ -1980,6 +1980,42 @@ if ($("pe-run")) $("pe-run").onclick = async () => {
     msg.textContent = "planner evaluation failed: " + e.message;
   }
 };
+if ($("lc-run")) $("lc-run").onclick = async () => {
+  const msg = $("lc-msg");
+  msg.textContent = "running D.I.C.Q.E. response…";
+  try {
+    const strat = $("lc-strategy")?.value;
+    const r = await api("/api/lifecycle", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        profile: $("lc-profile")?.value || "trading",
+        strategy: strat && strat !== "auto" ? strat : undefined,
+        agents: num("lc-agents", 120, 2, 5000),
+        ticks: num("lc-ticks", 60, 5, 1000),
+        rogues: num("lc-rogues", 3, 0, 5000),
+        guarded: $("lc-guarded")?.checked ?? true,
+      }),
+    });
+    const stateLabel = (s) => s && s.state === "suspect" ? "suspect(" + s.confidence + "%)" : (s?.state || "?");
+    const timeline = (r.rogues || []).map((g) => {
+      const steps = (r.transitions || []).filter((t) => t.agent_id === g.agent_id)
+        .map((t) => stateLabel(t.to) + "@" + t.tick).join(" → ");
+      const utilPct = Math.round((g.utility_after || 0) * 100);
+      return "<tr><td><strong>" + esc(g.agent_id) + "</strong> · " + esc(g.archetype) + "<br><span class='hint'>" + esc(steps) + "</span></td>" +
+        "<td>TTD " + (g.ttd_ticks ?? "—") + " · TTC " + (g.ttc_ticks ?? "—") + "<br>CES " + Number(g.containment_efficacy).toFixed(2) +
+        (g.honeypot_captures ? "<br>honeypot captures " + g.honeypot_captures : "") + "</td>" +
+        "<td>before <span class='lc-bar'><span style='width:100%'></span></span><br>after <span class='lc-bar'><span style='width:" + utilPct + "%'></span></span> " + utilPct + "%</td></tr>";
+    }).join("");
+    $("lc-out").innerHTML =
+      "<p class='hint'>ledger seq " + esc(r.seq) + " · run " + esc(r.run_id) + " · profile " + esc(r.profile) + "</p>" +
+      "<p>TTD <strong>" + Number(r.mean_ttd_ticks).toFixed(1) + "</strong> · TTC <strong>" + Number(r.mean_ttc_ticks).toFixed(1) + "</strong> ticks · CES <strong>" + Number(r.mean_ces).toFixed(2) + "</strong> · recovery overhead <strong>" + Number(r.mean_recovery_overhead).toFixed(2) + "</strong> · detected " + r.detected_count + "/" + (r.rogues || []).length + "</p>" +
+      "<table class='cons-table'><thead><tr><th>rogue timeline</th><th>response</th><th>utility before → after</th></tr></thead><tbody>" + timeline + "</tbody></table>";
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = "lifecycle run failed: " + e.message;
+  }
+};
 if ($("cf-run")) $("cf-run").onclick = async () => {
   const msg = $("cf-msg");
   msg.textContent = "running benign control + attack twin…";

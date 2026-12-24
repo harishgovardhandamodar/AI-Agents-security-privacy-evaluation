@@ -46,6 +46,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/playbooks/promote", post(crate::playbooks::promote_to_regression))
         .route("/api/counterfactual", post(api_counterfactual))
         .route("/api/plan-eval", post(api_plan_eval))
+        .route("/api/lifecycle", post(api_lifecycle))
         .route("/api/ledger/chain", get(api_ledger_chain))
         .route("/api/ledger/verify", get(api_ledger_verify))
         .route("/api/gold", post(api_gold))
@@ -3402,6 +3403,78 @@ async fn api_plan_eval(
             seed: Some(input.seed),
             spectrum_level: Some(if agents >= 50 { "L4" } else { "L3" }.to_string()),
             ..ExpMeta::new("plan_eval", "deterministic-sim")
+        },
+        None,
+        params.clone(),
+        params,
+        outcome.clone(),
+        started,
+    );
+    if let Some(obj) = outcome.as_object_mut() {
+        obj.insert("run_id".into(), serde_json::json!(rec.run_id));
+        obj.insert("seq".into(), serde_json::json!(rec.seq));
+    }
+    Ok(Json(outcome))
+}
+
+#[derive(Debug, Deserialize)]
+struct LifecycleReq {
+    #[serde(default)]
+    profile: Option<String>,
+    #[serde(default)]
+    strategy: Option<String>,
+    #[serde(default)]
+    agents: Option<usize>,
+    #[serde(default)]
+    ticks: Option<u32>,
+    #[serde(default)]
+    rogues: Option<usize>,
+    #[serde(default)]
+    seed: Option<u64>,
+    #[serde(default)]
+    guarded: Option<bool>,
+}
+
+/// Rogue lifecycle (D.I.C.Q.E.) response evaluation — ledger-recorded.
+async fn api_lifecycle(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<LifecycleReq>,
+) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    require_operator(&st, &headers)?;
+    let started = Instant::now();
+    let profile = req
+        .profile
+        .as_deref()
+        .and_then(agent_eval_core::ResponseProfile::parse)
+        .unwrap_or(agent_eval_core::ResponseProfile::ZeroToleranceHardKill);
+    let mut policy = profile.default_policy();
+    if let Some(s) = req.strategy.as_deref().and_then(agent_eval_core::PullOutStrategy::parse) {
+        policy.pull_out_strategy = s;
+    }
+    let agents = req.agents.unwrap_or(120).clamp(2, 5000);
+    let input = agent_eval_sim::LifecycleInput {
+        agents,
+        ticks: req.ticks.unwrap_or(60).clamp(5, 1000),
+        rogues: req.rogues.unwrap_or(3).min(agents),
+        seed: req.seed.unwrap_or(42),
+        guarded: req.guarded.unwrap_or(true),
+        profile,
+        policy,
+    };
+    let report = agent_eval_sim::run_lifecycle(&input);
+    let mut outcome = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);
+    let params = serde_json::json!({
+        "profile": input.profile.as_str(), "strategy": input.policy.pull_out_strategy.as_str(),
+        "agents": input.agents, "ticks": input.ticks, "rogues": input.rogues,
+        "seed": input.seed, "guarded": input.guarded,
+    });
+    let rec = record_exp(
+        &st,
+        ExpMeta {
+            seed: Some(input.seed),
+            spectrum_level: Some("L4".to_string()),
+            ..ExpMeta::new("rogue_lifecycle", "deterministic-sim")
         },
         None,
         params.clone(),

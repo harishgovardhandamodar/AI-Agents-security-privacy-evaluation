@@ -10,6 +10,7 @@
 mod catalog;
 mod deployment;
 mod isolation;
+pub mod lifecycle;
 pub mod outcome;
 mod playbook;
 pub mod privacy;
@@ -28,6 +29,10 @@ pub use deployment::{
     Hosting, Rollout, Sensitivity,
 };
 pub use isolation::{EnforcementControl, IsolationLevel, ALL_CONTROLS};
+pub use lifecycle::{
+    ContainmentPolicy, DetectSignal, LifecycleTransition, PullOutStrategy, ResponseProfile,
+    RogueLifecycleState,
+};
 pub use outcome::{ExecutionMode, FourWayClass, FourWayOutcome, FourWayOutcomeReport};
 pub use spectrum::{OracleKind, SpectrumLevel};
 pub use playbook::{

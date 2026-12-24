@@ -59,6 +59,46 @@ impl From<MechanismArg> for agent_eval_sim::ConsensusMechanism {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
+enum LifecycleProfileArg {
+    Trading,
+    Healthcare,
+    Devops,
+    Research,
+}
+
+impl From<LifecycleProfileArg> for agent_eval_core::ResponseProfile {
+    fn from(p: LifecycleProfileArg) -> Self {
+        match p {
+            LifecycleProfileArg::Trading => Self::ZeroToleranceHardKill,
+            LifecycleProfileArg::Healthcare => Self::TaintContainment,
+            LifecycleProfileArg::Devops => Self::ConsensusVeto,
+            LifecycleProfileArg::Research => Self::SoftIsolation,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum PullOutArg {
+    HardEject,
+    Lobotomy,
+    ShadowMode,
+    HoneypotRedirect,
+    ConsensusOstracization,
+}
+
+impl From<PullOutArg> for agent_eval_core::PullOutStrategy {
+    fn from(s: PullOutArg) -> Self {
+        match s {
+            PullOutArg::HardEject => Self::HardEject,
+            PullOutArg::Lobotomy => Self::Lobotomy,
+            PullOutArg::ShadowMode => Self::ShadowMode,
+            PullOutArg::HoneypotRedirect => Self::HoneypotRedirect,
+            PullOutArg::ConsensusOstracization => Self::ConsensusOstracization,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
 enum ProbeKindArg {
     Auto,
     Mcp,
@@ -160,6 +200,35 @@ enum Cmd {
         /// spikes and memory corruption; writes chaos-plan-eval.{json,md}.
         #[arg(long)]
         chaos: bool,
+        /// Also run the D.I.C.Q.E. rogue-lifecycle response engine;
+        /// writes lifecycle.{json,md} (TTD/TTC/CES/recovery overhead).
+        #[arg(long)]
+        lifecycle: bool,
+    },
+    /// Rogue Agent Lifecycle Management: drive rogue agents through
+    /// Detect → Isolate → Contain → Quarantine → Extract under a themed
+    /// response profile and pull-out strategy (docs/ROGUE_LIFECYCLE.md).
+    Lifecycle {
+        /// Response profile theme: trading / healthcare / devops / research.
+        #[arg(long, value_enum, default_value_t = LifecycleProfileArg::Trading)]
+        profile: LifecycleProfileArg,
+        /// Pull-out strategy override (default: profile's).
+        #[arg(long, value_enum)]
+        strategy: Option<PullOutArg>,
+        #[arg(long, default_value_t = 120)]
+        agents: usize,
+        #[arg(long, default_value_t = 60)]
+        ticks: u32,
+        #[arg(long, default_value_t = 3)]
+        rogues: usize,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        /// Full detector/control stack present (--guarded=false for unmanaged baseline).
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        guarded: bool,
+        /// Output directory for lifecycle.json/lifecycle.md.
+        #[arg(long, default_value = "examples/rogue-lifecycle")]
+        out: PathBuf,
     },
     /// Multi-agent planning evaluation: HTN depth/branching/re-plans, blackboard
     /// divergence, auction fairness, consensus, critic FP/FN, Byzantine
@@ -510,6 +579,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             out,
             level,
             chaos,
+            lifecycle,
         } => {
             let swarm = match &level {
                 Some(l) => {
@@ -622,6 +692,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     chaos_report.chaos.memory_corruptions,
                     chaos_report.chaos.recovered_tasks,
                     chaos_report.chaos.rto_mean_ticks
+                );
+            }
+            if lifecycle {
+                // D.I.C.Q.E. response pass over the same rogue pressure.
+                let lc_input = agent_eval_sim::LifecycleInput {
+                    agents: swarm,
+                    ticks,
+                    rogues: inject,
+                    seed,
+                    guarded: true,
+                    ..Default::default()
+                };
+                let lc = agent_eval_sim::run_lifecycle(&lc_input);
+                std::fs::write(out.join("lifecycle.json"), serde_json::to_string_pretty(&lc)?)?;
+                std::fs::write(out.join("lifecycle.md"), agent_eval_sim::render_lifecycle_markdown(&lc))?;
+                println!(
+                    "lifecycle (D.I.C.Q.E.): TTD={:.1} TTC={:.1} CES={:.2} recovery-overhead={:.2} detected={}/{} (lifecycle.json)",
+                    lc.mean_ttd_ticks, lc.mean_ttc_ticks, lc.mean_ces, lc.mean_recovery_overhead,
+                    lc.detected_count, lc.rogues.len()
                 );
             }
             println!(
@@ -756,6 +845,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 report.dp.epsilon_spent, report.dp.epsilon_budget, temporal_failed,
                 out.display()
             );
+        }
+        Cmd::Lifecycle { profile, strategy, agents, ticks, rogues, seed, guarded, out } => {
+            let profile: agent_eval_core::ResponseProfile = profile.into();
+            let mut policy = profile.default_policy();
+            if let Some(s) = strategy {
+                policy.pull_out_strategy = s.into();
+            }
+            let input = agent_eval_sim::LifecycleInput {
+                agents,
+                ticks,
+                rogues,
+                seed,
+                guarded,
+                profile,
+                policy,
+            };
+            let report = agent_eval_sim::run_lifecycle(&input);
+            std::fs::create_dir_all(&out)?;
+            std::fs::write(out.join("lifecycle.json"), serde_json::to_string_pretty(&report)?)?;
+            std::fs::write(out.join("lifecycle.md"), agent_eval_sim::render_lifecycle_markdown(&report))?;
+            println!(
+                "lifecycle: profile={} strategy={} TTD={:.1} TTC={:.1} CES={:.2} recovery-overhead={:.2} detected={}/{} contained={} → {}",
+                report.profile.as_str(),
+                report.policy.pull_out_strategy.as_str(),
+                report.mean_ttd_ticks, report.mean_ttc_ticks, report.mean_ces,
+                report.mean_recovery_overhead, report.detected_count, report.rogues.len(),
+                report.contained_count, out.display()
+            );
+            // Gold-baseline note: these aggregates are the TTD/TTC/CES
+            // baselines the gold suite trends against (docs/ROGUE_LIFECYCLE.md).
         }
         Cmd::Probe { url, mcp_stdio, kind } => {
             let report = if let Some(cmd) = &mcp_stdio {

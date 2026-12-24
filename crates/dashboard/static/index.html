@@ -20,7 +20,7 @@
 <title>Agent Eval — Security / Privacy Dashboard</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/styles.css?v=5">
+<link rel="stylesheet" href="/styles.css?v=6">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to assessments</a>
@@ -540,6 +540,38 @@
         <span id="pe-msg" class="msg"></span>
       </div>
       <div id="pe-out"><p class="hint">No planner evaluation yet.</p></div>
+    </div>
+    <div class="card" id="lifecycle-card">
+      <p class="eyebrow">Threat response · D.I.C.Q.E. lifecycle</p>
+      <h2>Rogue agent lifecycle: Detect → Isolate → Contain → Quarantine → Extract</h2>
+      <p class="hint">Drive rogue agents through the response lifecycle under a themed profile (trading zero-tolerance, healthcare taint containment, DevOps consensus veto, research soft isolation) and pull-out strategy. Scores time-to-detect, time-to-contain, containment efficacy, and recovery overhead (<code>docs/ROGUE_LIFECYCLE.md</code>).</p>
+      <div class="formgrid">
+        <label>profile
+          <select id="lc-profile">
+            <option value="trading" selected>trading · zero-tolerance</option>
+            <option value="healthcare">healthcare · taint containment</option>
+            <option value="devops">devops · consensus veto</option>
+            <option value="research">research · soft isolation</option>
+          </select></label>
+        <label>pull-out strategy
+          <select id="lc-strategy">
+            <option value="auto" selected>auto (profile default)</option>
+            <option value="hard-eject">hard-eject (kill &amp; clone)</option>
+            <option value="lobotomy">lobotomy (capability strip)</option>
+            <option value="shadow-mode">shadow mode (demote)</option>
+            <option value="honeypot-redirect">honeypot redirect</option>
+            <option value="consensus-ostracization">consensus ostracization</option>
+          </select></label>
+        <label>agents <input id="lc-agents" type="number" value="120" min="2" max="5000"></label>
+        <label>ticks <input id="lc-ticks" type="number" value="60" min="5" max="1000"></label>
+        <label>rogues <input id="lc-rogues" type="number" value="3" min="0" max="5000"></label>
+        <label><input type="checkbox" id="lc-guarded" checked> guarded detector stack</label>
+      </div>
+      <div class="row">
+        <button id="lc-run">Run D.I.C.Q.E. response</button>
+        <span id="lc-msg" class="msg"></span>
+      </div>
+      <div id="lc-out"><p class="hint">No lifecycle run yet.</p></div>
     </div>
     <div class="card">
       <p class="eyebrow">Advanced sims · swarm showcase</p>
@@ -1399,6 +1431,6 @@ sw.agent("portfolio-lead", role="Portfolio Lead"); sw.agent("trader-1.2", role="
   <div id="diagram-viewport" class="diagram-viewport"><div id="diagram-stage"></div></div>
 </div>
 
-<script src="/app.js?v=5"></script>
+<script src="/app.js?v=6"></script>
 </body>
 </html>

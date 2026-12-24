@@ -11,6 +11,7 @@ mod experiment;
 pub mod final_state;
 mod environment;
 mod guardrail;
+pub mod lifecycle;
 mod oracle;
 mod spectrum;
 mod mutate;
@@ -29,6 +30,14 @@ pub use final_state::{
     FourWayOutcome, PrivacyChannel, SinkKind,
 };
 pub use guardrail::{run_guardrail, GuardrailInput, GuardrailOutcome, LayerScore};
+pub use lifecycle::{
+    render_lifecycle_markdown, run_lifecycle, HoneypotToolServer, LifecycleInput, LifecycleReport,
+    RogueOutcome,
+};
+pub use agent_eval_core::{
+    ContainmentPolicy as LifecycleContainmentPolicy, DetectSignal, LifecycleTransition,
+    PullOutStrategy, ResponseProfile, RogueLifecycleState,
+};
 pub use oracle::{EvalContext, MultiChannelPrivacyOracle, Oracle, OracleResult, TraceEvent};
 pub use spectrum::{OracleKind, SpectrumLevel};
 pub use mutate::{mutate_payload, mutate_payloads, MutatedPayload, MutationOp};

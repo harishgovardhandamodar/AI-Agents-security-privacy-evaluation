@@ -20,7 +20,7 @@
 <title>Agent Eval — Security / Privacy Dashboard</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/styles.css?v=3">
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to assessments</a>
@@ -33,18 +33,18 @@
     <div>
       <div class="rail-label">Evaluate</div>
       <nav class="tabs rail-list" id="tabs">
-        <button data-tab="agents" class="rail-item" data-icon="AG" title="Agents" on">Agents</button>
-        <button data-tab="simulate" class="rail-item" data-icon="SI" title="Simulate"">Simulate</button>
-        <button data-tab="monitor" class="rail-item" data-icon="SW" title="Swarms"">Swarms</button>
-        <button data-tab="testbench" class="rail-item" data-icon="TB" title="Test Bench"" hidden>Test Bench</button>
-        <button data-tab="ledger" class="rail-item" data-icon="LE" title="Ledger"">Ledger</button>
-        <button data-tab="research" class="rail-item" data-icon="RE" title="Research"">Research</button>
-        <button data-tab="architecture" class="rail-item" data-nerd data-icon="DA" title="Design &amp; Architecture">Design &amp; Architecture</button>
+        <button data-tab="agents" class="rail-item on" data-icon="AG" title="Agents" aria-label="Agents"><span class="rail-ico" aria-hidden="true">AG</span><span class="rail-txt">Agents</span></button>
+        <button data-tab="simulate" class="rail-item" data-icon="SI" title="Simulate" aria-label="Simulate"><span class="rail-ico" aria-hidden="true">SI</span><span class="rail-txt">Simulate</span></button>
+        <button data-tab="monitor" class="rail-item" data-icon="SW" title="Swarms" aria-label="Swarms"><span class="rail-ico" aria-hidden="true">SW</span><span class="rail-txt">Swarms</span></button>
+        <button data-tab="testbench" class="rail-item" data-icon="TB" title="Test Bench" aria-label="Test Bench" hidden><span class="rail-ico" aria-hidden="true">TB</span><span class="rail-txt">Test Bench</span></button>
+        <button data-tab="ledger" class="rail-item" data-icon="LE" title="Ledger" aria-label="Ledger"><span class="rail-ico" aria-hidden="true">LE</span><span class="rail-txt">Ledger</span></button>
+        <button data-tab="research" class="rail-item" data-icon="RE" title="Research" aria-label="Research"><span class="rail-ico" aria-hidden="true">RE</span><span class="rail-txt">Research</span></button>
+        <button data-tab="architecture" class="rail-item" data-nerd data-icon="DA" title="Design &amp; Architecture" aria-label="Design and Architecture"><span class="rail-ico" aria-hidden="true">DA</span><span class="rail-txt">Design &amp; Architecture</span></button>
       </nav>
     </div>
     <div class="rail-foot">
       <button type="button" id="rail-toggle" class="mini rail-toggle" title="Toggle iconic / normal left pane" aria-label="Toggle iconic or normal left pane" aria-pressed="false">⇤ Iconic</button>
-      <button type="button" class="rail-item docs-foot" data-tab="docs" id="docs-foot-btn" data-icon="DO" title="Documentation">Documentation</button>
+      <button type="button" class="rail-item docs-foot" data-tab="docs" id="docs-foot-btn" data-icon="DO" title="Documentation" aria-label="Documentation"><span class="rail-ico" aria-hidden="true">DO</span><span class="rail-txt">Documentation</span></button>
       <div class="ux-mode" role="group" aria-label="Interface mode">
         <button type="button" id="ux-normal-btn" class="mini" aria-pressed="true">Normal</button>
         <button type="button" id="ux-nerd-btn" class="mini" aria-pressed="false">Nerd</button>
@@ -1374,6 +1374,6 @@ sw.agent("portfolio-lead", role="Portfolio Lead"); sw.agent("trader-1.2", role="
   <div id="diagram-viewport" class="diagram-viewport"><div id="diagram-stage"></div></div>
 </div>
 
-<script src="/app.js"></script>
+<script src="/app.js?v=3"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-# AI-Agents Security / Privacy Evaluation Suite — Unified Architecture
+# Fox-Agent-Evals — Unified Architecture
 
 **Branch target:** `feat/gold-standard-foundation` → main
 **Goal:** Become the definitive global evaluation platform for agents from simple single-agent systems (L0) to complex heterogeneous swarms (L5).

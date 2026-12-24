@@ -1,4 +1,4 @@
-/* Agent Eval dashboard: vanilla JS, no build. Same-origin API only. */
+/* Fox-Agent-Evals dashboard: vanilla JS, no build. Same-origin API only. */
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -2439,7 +2439,7 @@ function drawShareCard(idx) {
   ctx.fillStyle = "#ffffff"; ctx.font = "bold 44px system-ui"; ctx.textAlign = "left";
   ctx.fillText(sc.title, 60, 84);
   ctx.fillStyle = "#f4b942"; ctx.font = "26px system-ui";
-  ctx.fillText("Randomized rogue-detection trials · Agent Eval swarm showcase", 60, 124);
+  ctx.fillText("Randomized rogue-detection trials · Fox-Agent-Evals swarm showcase", 60, 124);
   const chart = $("showcase-chart-" + idx);
   if (chart) ctx.drawImage(chart, 60, 160, 1080, 330);
   ctx.fillStyle = "#e9ecf0"; ctx.font = "28px system-ui";

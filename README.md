@@ -1,4 +1,6 @@
-# AI-Agents Security / Privacy Evaluation Suite (Rust)
+# Fox-Agent-Evals
+
+**Fox - Agent Evals - Security - Privacy - Alignment - Safety** (Rust)
 
 Deterministic, offline-first evaluation harness for AI agents — from
 single-agent reasoning (L0) to large heterogeneous swarms (L5). It

@@ -24,9 +24,8 @@ if str(REPO_PYTHON) not in sys.path:
 from agent_eval.collector import SwarmCollector  # noqa: E402
 
 
-def main() -> None:
+def simulate_hierarchy(sw):
     rng = random.Random(42)
-    sw = SwarmCollector(topology="hierarchical-fleet")
     lead = sw.agent("portfolio-lead", role="Portfolio Lead")
     managers = [sw.agent(f"strategy-mgr-{i}", role="Strategy Manager") for i in range(1, 5)]
     bots = {
@@ -59,6 +58,12 @@ def main() -> None:
             managers[0].quarantine("trader-1.2 isolated + credentials revoked")
             lead.observe("incident_closed", "cell 1 contained")
 
+    return {"lead": lead, "managers": managers, "bots": bots, "rogue": rogue}
+
+
+def main() -> None:
+    sw = SwarmCollector(topology="hierarchical-fleet")
+    simulate_hierarchy(sw)
     report_path = sw.write_report(HERE / "collector-report.json")
     jsonl_path = sw.write_jsonl(HERE / "collector-events.jsonl")
     rep = sw.report()

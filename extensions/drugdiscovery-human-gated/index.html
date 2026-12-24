@@ -351,11 +351,15 @@ async function loadCollector() {
     }).join("");
     const agentRows = agents.map((a) => "<tr><td><code>" + esc(a.agent_id) + "</code></td><td>" + esc(a.role || "") + "</td><td class='num'>" + (a.tool_calls ?? 0) + "</td><td class='num'>" + (a.messages_out ?? 0) + "</td><td class='num'>" + (a.detections ?? 0) + "</td><td class='num'>" + (a.errors ?? 0) + "</td></tr>").join("");
     const logs = (rep.logs || []).slice(-12).map((l) => "[" + esc(l.ts || "") + "] " + esc(l.agent_id || "") + " " + esc(l.level || "") + " " + esc(l.message || "")).join("\n");
+    const tests = rep.test_catalogue || [];
+    const testsTile = tests.length ? tile("Tests passed", (s.tests_passed ?? tests.filter(t => t.verdict === "pass").length) + "/" + (s.tests_total ?? tests.length), "full mocked test catalogue") : "";
+    const testsTable = tests.length ? "<h3 style='margin:.7rem 0 .3rem'>Full mocked test — test catalogue</h3><div class='scroll'><table><thead><tr><th>id</th><th>case</th><th>scenario</th><th>result</th><th>four-way</th><th>ledger</th><th>verdict</th></tr></thead><tbody>" +
+      tests.map((t) => "<tr><td><code>" + esc(t.id) + "</code></td><td>" + esc(t.name) + "</td><td><code>" + esc(t.archetype) + "</code> · cov " + Math.round((t.coverage || 0) * 100) + "% · seed " + esc(t.seed) + "</td><td class='hint'>" + esc(t.result || "") + "</td><td>" + esc(t.four_way || "—") + "</td><td class='hint'>#" + esc(t.ledger_seq ?? "?") + "</td><td><span class='pill " + (t.verdict === "pass" ? "ok" : "down") + "'>" + esc(t.verdict) + "</span></td></tr>").join("") + "</tbody></table></div>" : "";
     out.innerHTML = "<div class='tiles'>" +
       tile("Agents reporting", s.agents ?? agents.length, "collector-connected agents") +
       tile("Events", s.events ?? "?", "total recorded events") +
       tile("Detections", s.detections ?? "?", "control-plane detections") +
-      tile("Errors", s.errors ?? "?", "errors observed") + "</div>" +
+      tile("Errors", s.errors ?? "?", "errors observed") + testsTile + "</div>" + testsTable +
       "<h3 style='margin:.7rem 0 .3rem'>Plane stats</h3>" + planeRows +
       "<h3 style='margin:.7rem 0 .3rem'>Agent stats</h3><div class='scroll'><table><thead><tr><th>agent</th><th>role</th><th class='num'>tool calls</th><th class='num'>messages out</th><th class='num'>detections</th><th class='num'>errors</th></tr></thead><tbody>" + agentRows + "</tbody></table></div>" +
       (logs ? "<h3 style='margin:.7rem 0 .3rem'>Logs</h3><pre class='hint' style='white-space:pre-wrap'>" + logs + "</pre>" : "");
